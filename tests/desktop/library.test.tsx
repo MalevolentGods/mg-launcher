@@ -112,3 +112,33 @@ it("keeps quick installs behind a focused preview and restores the trigger", asy
     expect.objectContaining({ command: "confirm", quoteId: "q" }),
   );
 });
+
+it("keeps keyboard focus through empty results and a round trip to details", async () => {
+  const { user } = setup();
+  await screen.findByText("About Score");
+  async function tabTo(target: HTMLElement) {
+    for (let i = 0; i < 15 && document.activeElement !== target; i++)
+      await user.tab();
+    expect(target).toHaveFocus();
+  }
+  await tabTo(screen.getByRole("button", { name: "Library" }));
+  await user.keyboard("{Enter}");
+  const search = screen.getByRole("searchbox");
+  await tabTo(search);
+  await user.keyboard("absent");
+  expect(screen.getByText(/No results/)).toHaveAttribute("role", "status");
+  const favorites = screen.getByRole("button", { name: "Favorites" });
+  await tabTo(favorites);
+  await user.keyboard(" ");
+  expect(favorites).toHaveAttribute("aria-pressed", "true");
+  await tabTo(screen.getByRole("button", { name: "Clear filters" }));
+  await user.keyboard("{Enter}");
+  expect(search).toHaveFocus();
+  expect(favorites).toHaveAttribute("aria-pressed", "false");
+  const score = () => screen.getByText("Score").closest("button")!;
+  await tabTo(score());
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: "Back" })).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(score()).toHaveFocus();
+});

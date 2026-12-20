@@ -1,6 +1,6 @@
 import { UpdateAll } from "./UpdateAll";
 import { QuickAction, Status, update } from "./QuickAction";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { category, type Browse } from "../bridge/models";
 import { Artwork } from "../components/Artwork";
@@ -8,6 +8,7 @@ import { Button } from "../components/ui/button";
 import { Favorite } from "./Discover";
 export function Library(browse: Browse) {
   const { products, open, favorite } = browse;
+  const field = useRef<HTMLInputElement>(null);
   const [query, search] = useState(""),
     [kind, select] = useState(""),
     [filters, set] = useState<string[]>([]);
@@ -29,6 +30,7 @@ export function Library(browse: Browse) {
         <label>
           <Search size={16} />
           <input
+            ref={field}
             type="search"
             aria-label="Search library"
             value={query}
@@ -68,15 +70,18 @@ export function Library(browse: Browse) {
       <UpdateAll browse={browse} />
       {!visible.length && (
         <div className="empty">
-          {query.trim()
-            ? "No results for “" + query.trim() + "”"
-            : "No products match these filters."}
+          <span role="status">
+            {query.trim()
+              ? "No results for “" + query.trim() + "”"
+              : "No products match these filters."}
+          </span>
           <Button
             variant="outline"
             onClick={() => {
               set([]);
               search("");
               select("");
+              field.current?.focus();
             }}
           >
             Clear filters
@@ -85,7 +90,7 @@ export function Library(browse: Browse) {
       )}
       {visible.map((p) => (
         <div key={p.id} className="row" data-product={p.id}>
-          <button onClick={() => open(p.id)}>
+          <button data-details={p.id} onClick={() => open(p.id)}>
             <span className="mini">
               <Artwork product={p} />
             </span>

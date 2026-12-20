@@ -878,3 +878,108 @@ async fn library_fingerprint(d: &Desktop, profile: &Path) -> String {
     });
     catalog::sha(&serde_json::to_vec(&(snapshot, trees)).unwrap())
 }
+
+#[tokio::test]
+#[ignore = "tests/fixtures/stress.ts supplies a private profile and loopback service"]
+async fn regression_cycle() {
+    let id = std::env::var("MG_REGRESSION_ID")
+        .unwrap()
+        .parse::<Uuid>()
+        .unwrap();
+    let profile = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("mg-regression-{id}"));
+    let phase = std::env::var("MG_PHASE").unwrap();
+    let desktop = Desktop::open(profile.clone()).unwrap();
+    let d = &desktop;
+    call(d, json!({"command":"refresh"})).await.unwrap();
+    let folder = profile.join("Library");
+    let personal = folder.join("personal.txt");
+    let version = match phase.as_str() {
+        "install" => 1,
+        "interrupted" | "retry" => 2,
+        "upgrade" => 3,
+        _ => panic!("unknown regression phase"),
+    };
+    let action = if version == 1 { "install" } else { "update" };
+    if version == 1 {
+        fs::write(&personal, b"keep me").unwrap();
+    }
+    assert_eq!(fs::read(&personal).unwrap(), b"keep me");
+    if phase == "interrupted" {
+        // Neither a disappearing root nor a change of available space may consume a stale preview.
+        let before = fs::read(bin(&profile, "Score")).unwrap();
+        let q = preview(d, SCORE, action, json!({})).await.unwrap();
+        let peak = q["peak"].as_u64().unwrap();
+        d.limit_space(Some(peak - 1)).await;
+        assert!(matches!(
+            preview(d, SCORE, action, json!({})).await.unwrap_err().code,
+            crate::protocol::Code::InsufficientSpace
+        ));
+        assert!(submit(d, &q).await.is_err());
+        d.limit_space(Some(peak)).await;
+        let q = preview(d, SCORE, action, json!({})).await.unwrap();
+        d.limit_space(None).await;
+        let missing = profile.join("offline-root");
+        fs::rename(&folder, &missing).unwrap();
+        assert!(submit(d, &q).await.is_err());
+        assert!(preview(d, SCORE, action, json!({})).await.is_err());
+        assert!(!folder.exists());
+        fs::rename(&missing, &folder).unwrap();
+        let snapshot = call(d, json!({"command":"snapshot"})).await.unwrap();
+        assert_eq!(snapshot["operations"].as_array().unwrap().len(), 3);
+        let q = preview(d, SCORE, action, json!({})).await.unwrap();
+        assert!(submit(d, &q).await.is_err());
+        assert_eq!(fs::read(bin(&profile, "Score")).unwrap(), before);
+        assert_eq!(item(d, SCORE).await["installed"], "1.0.0");
+        assert_eq!(fs::read(&personal).unwrap(), b"keep me");
+        println!("REGRESSION verified {phase}");
+        return;
+    }
+    let score = async {
+        if phase == "retry" {
+            let state = call(d, json!({"command":"snapshot"})).await.unwrap();
+            let op = state["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|op| op["productId"] == SCORE && op["phase"] == "failed")
+                .unwrap();
+            let receipt = call(
+                d,
+                json!({"command":"control","operationId":op["id"],"action":"retry"}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(receipt, op["id"]);
+        } else {
+            change(d, SCORE, action, json!({})).await;
+        }
+    };
+    let parts = if version == 1 {
+        json!({"components":["vst3","presets"]})
+    } else {
+        json!({})
+    };
+    tokio::join!(
+        score,
+        change(d, UTILITY, action, json!({})),
+        change(d, GAIN, action, parts)
+    );
+    let state = call(d, json!({"command":"snapshot"})).await.unwrap();
+    let operations = state["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), version * 3);
+    assert!(operations.iter().all(|op| op["phase"] == "complete"));
+    for product in [SCORE, UTILITY, GAIN] {
+        verify(d, product).await;
+        let p = item(d, product).await;
+        assert_eq!(p["installed"], format!("{version}.0.0"));
+        assert_eq!(p["health"], "ready");
+        if version > 1 {
+            assert_eq!(p["backup"], format!("{}.0.0", version - 1));
+        }
+    }
+    assert_eq!(fs::read(&personal).unwrap(), b"keep me");
+    println!("REGRESSION verified {phase}");
+}

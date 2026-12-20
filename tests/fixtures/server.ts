@@ -19,6 +19,8 @@ const defaults = () => ({
   chunkDelay: 30,
   ranges: 0,
   requests: 0,
+  inflight: 0,
+  maxInflight: 0,
   launcherChecks: 0,
   launcherDownloads: 0,
   corruptLauncher: false,
@@ -62,6 +64,11 @@ export async function serve(port = 1432, files: Packages = {}) {
     if (!catalog && !Object.hasOwn(assets, path)) return fail(404);
     if (!catalog) {
       state.requests++;
+      state.inflight++;
+      state.maxInflight = Math.max(state.maxInflight, state.inflight);
+      res.once("close", () => {
+        state.inflight--;
+      });
       if (req.headers.range) state.ranges++;
     }
     let body = catalog ? Buffer.from(JSON.stringify(valid)) : assets[path];

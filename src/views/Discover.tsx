@@ -38,7 +38,9 @@ export function Discover(browse: Browse) {
             <Status offline={browse.offline} p={first} />
           </div>
           <h2>
-            <button onClick={() => open(first.id)}>{first.name}</button>
+            <button data-details={first.id} onClick={() => open(first.id)}>
+              {first.name}
+            </button>
           </h2>
           <p>{first.description}</p>
           <div className="flex gap-3 items-center">
@@ -55,7 +57,12 @@ export function Discover(browse: Browse) {
           <h2 className="subhead">More to discover</h2>
           <div className="more">
             {more.map((p) => (
-              <button key={p.id} className="tile" onClick={() => open(p.id)}>
+              <button
+                key={p.id}
+                data-details={p.id}
+                className="tile"
+                onClick={() => open(p.id)}
+              >
                 <span className="thumbnail">
                   <Artwork product={p} />
                 </span>

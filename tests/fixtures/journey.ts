@@ -1,8 +1,16 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { serve } from "./server.ts";
 import { packages } from "./portable.ts";
+// The Rust phases create sibling profiles and reopen them across processes.
+const scratch = mkdtempSync(join(tmpdir(), "mg-lifecycle-"));
+process.once("exit", () => {
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
+});
 let name = "mg-journey-" + randomUUID();
 async function run(phase: string) {
   const proc = spawn(
@@ -28,6 +36,9 @@ async function run(phase: string) {
       stdio: "inherit",
       env: {
         ...process.env,
+        TMPDIR: scratch,
+        TMP: scratch,
+        TEMP: scratch,
         MG_TEST_PROBE: "1",
         MG_JOURNEY: ["override", "corrupt"].includes(phase)
           ? "mg-journey-" + randomUUID()

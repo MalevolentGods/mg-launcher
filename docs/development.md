@@ -203,6 +203,59 @@ identifies the binaries by SHA-256. A string scan cannot establish provenance.
 Production signatures, Windows account permissions, elevated helper identity
 and installer contents still require qualification.
 
+## Repeatable fixture regression
+
+Run from the repository root on both Apple Silicon Mac and Windows x64.
+Use the pinned tools above with npm dependencies installed and the locked
+Rust dependencies cached. The runner puts npm and Cargo in offline mode.
+Leave ports 1432 and 1433 free and allow at least 10 GiB free in the temp
+volume for the desktop harness, plus room for builds. Use a signed-in
+desktop session for the full run or the desktop portion. On Windows use
+an ordinary x64 developer prompt in that session.
+
+```sh
+npm run test:regression
+```
+
+For separate jobs on the same checkout run these in order.
+
+```sh
+npm run test:regression -- core
+npm run test:regression -- desktop
+```
+
+- **Core** runs type and lint checks, renderer keyboard journeys, integration
+  and Rust workspace tests, synthetic publication, stress, lifecycle and
+  offline cache tests, then the development build audit and local packaging.
+  The packaging check compares the executable with its audit digest, creates
+  a fixture ZIP, checks its exact contents, extracts to a temporary directory
+  and verifies every file. It also verifies the unpacked ad hoc Mac signature.
+  Windows fixtures remain unsigned. No installer or public release is created.
+- **Stress** can also run alone with `npm run test:stress`. Three fresh profiles
+  each run four processes. Install three products, interrupt a version 2
+  transfer, reopen and retry the same operation, then update to version 3.
+  Check two overlapping downloads, verified versions, rollback copies and a
+  personal file. The test temporarily renames its own library and simulates
+  available space at the quoted peak and one byte below it in a test build.
+- **Desktop** runs the two-size review below, checks control names, current
+  navigation, focus restoration, IDs and capture dimensions, then searches
+  a 100-product Library and times 20 warm launches with a stalled service.
+  Compare p95 with the two-second planning target. The timer ends at cached
+  product details. The separate multi-gigabyte transfer run is described above.
+
+Find `full.json` or both `core.json` and `desktop.json` under
+`artifacts/regression/darwin/` or `artifacts/regression/win32/`. Each run
+replaces its previous report and stage logs. Check the start time, mode and
+top-level `passed`. A failure stops the run. Inspect the named local log,
+correct the issue and rerun that mode. Logs can include local paths.
+The `running` directory prevents overlapping suites. After a forced exit,
+remove only that empty directory once all fixture processes have stopped.
+
+The automation drives synthetic controls and disposable libraries. Keep
+human first-use and assistive technology checks separate. Native plugin
+installation, host loading, elevated actions, production signing and live
+publication remain outside this suite.
+
 ## Desktop review and readiness
 
 Run `npm run test:review` from a logged-in desktop with the other fixture

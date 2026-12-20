@@ -397,6 +397,13 @@ impl Session {
                 }
             }
         }
+        #[cfg(test)]
+        if self
+            .available_bytes
+            .is_some_and(|available| !space.fits(root.identity().0, available))
+        {
+            return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
+        }
         space.check(&root)?;
         let peak = space.required(root.identity().0);
         let binding = Binding {

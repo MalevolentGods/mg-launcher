@@ -84,6 +84,8 @@ pub struct Desktop {
     slots: tokio::sync::Semaphore,
 }
 struct Session {
+    #[cfg(test)]
+    available_bytes: Option<u64>,
     db: Store,
     profile: PathBuf,
     manifest: Value,
@@ -167,6 +169,8 @@ impl Desktop {
         Ok(Self {
             updater: None,
             session: Mutex::new(Session {
+                #[cfg(test)]
+                available_bytes: None,
                 db,
                 profile,
                 manifest,
@@ -818,5 +822,12 @@ mod audio_tests {
         assert_eq!(count, 12);
         assert_eq!(temp.path().read_dir().unwrap().count(), 0);
         println!("Verified 12 isolated audio archives, no host installation");
+    }
+}
+
+#[cfg(test)]
+impl Desktop {
+    pub(super) async fn limit_space(&self, bytes: Option<u64>) {
+        self.session.lock().await.available_bytes = bytes;
     }
 }

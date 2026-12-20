@@ -31,6 +31,34 @@ The renderer suite covers keyboard interaction and recovery guidance. The
 automated walkthrough cannot substitute for the three uncoached answers from
 each first-time participant in T128.
 
+## Fixture regression baseline
+
+The working tree based on `f359b5f` passed both portions of the
+[regression suite](../development.md#repeatable-fixture-regression) on
+Apple Silicon and Zeus. Run `npm run test:regression -- core` followed by
+`npm run test:regression -- desktop` to repeat these measurements.
+
+| Measurement | Mac | Windows |
+| --- | ---: | ---: |
+| Stages passed | 12/12 | 12/12 |
+| Verified product operations in three stress cycles | 27 | 27 |
+| Peak simultaneous transfers | 2 | 2 |
+| Offline cache and card serialization p95 | 38 ms | 63 ms |
+| Warm launch to cached product details p95 | 499 ms | 677 ms |
+| WebView captures checked | 52 | 52 |
+
+Both timings use 20 samples with 100 products and 1,000 releases. The
+desktop measurement includes the app process starting and opening details
+while refresh stalls. It does not measure launching an installed product.
+The desktop driver also checked the last product by search, focus on the
+search field after clearing filters and focus on the Gain tile after Back.
+Renderer tests used Tab, Space and Enter to repeat the Library path.
+
+The release rehearsal verified eight eligible synthetic releases, then
+checked the local fixture launcher ZIP against the audited build. Neither
+archive qualifies as a signed updater candidate. The separate 2 GiB
+transfer test is outside these measurements.
+
 ## Security findings
 
 | Boundary | Review and evidence | Remaining risk |

@@ -24,6 +24,15 @@ window.addEventListener("DOMContentLoaded", async () => {
   };
   const click = async (label, scope = () => document) =>
     (await wait(label, () => scope() && button(label, scope()))).click();
+  const searchFor = (query) => {
+    const search = document.querySelector("input[type=search]");
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    ).set.call(search, query);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    return search;
+  };
   const row = (name = "Score") =>
     document.querySelector('.downloads section[aria-label="' + name + '"]');
   const install = async () => {
@@ -39,6 +48,19 @@ window.addEventListener("DOMContentLoaded", async () => {
         "100 cards",
         () => document.querySelectorAll("button.tile").length === 99,
       );
+      if (phase === "seed") {
+        await click("Library");
+        const rows = () => document.querySelectorAll(".row[data-product]");
+        await wait("full library", () => rows().length === 100);
+        searchFor("profile-99");
+        await wait(
+          "last product",
+          () =>
+            rows().length === 1 &&
+            rows()[0].querySelector("strong")?.textContent === "profile-99",
+        );
+        await click("Discover");
+      }
       await click("profile-0");
       await wait(
         "local details",
@@ -60,6 +82,22 @@ window.addEventListener("DOMContentLoaded", async () => {
       const shot = async (name) => {
         await document.fonts.ready;
         await new Promise((resolve) => setTimeout(resolve, 300));
+        if (document.querySelectorAll('nav [aria-current="page"]').length !== 1)
+          throw Error(name + " missing current page");
+        const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
+        if (new Set(ids).size !== ids.length)
+          throw Error(name + " duplicate id");
+        for (const el of document.querySelectorAll(
+          "button, input, select, progress, dialog[open]",
+        )) {
+          const labelled = el.getAttribute("aria-labelledby");
+          const named = labelled
+            ? document.getElementById(labelled)?.textContent?.trim()
+            : el.getAttribute("aria-label")?.trim() ||
+              (el.matches("button") && el.textContent.trim()) ||
+              [...(el.labels ?? [])].some((label) => label.textContent.trim());
+          if (!named) throw Error(name + " unnamed " + el.tagName);
+        }
         if (document.documentElement.scrollWidth > innerWidth + 1)
           throw Error(name + " horizontal overflow at " + innerWidth);
         if (
@@ -85,15 +123,11 @@ window.addEventListener("DOMContentLoaded", async () => {
       await shot("discover");
       await click("Library");
       await shot("library");
-      const search = document.querySelector("input[type=search]");
-      Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value",
-      ).set.call(search, "No match");
-      search.dispatchEvent(new Event("input", { bubbles: true }));
+      const search = searchFor("No match");
       await wait("empty search", () => button("Clear filters"));
       await shot("empty");
       await click("Clear filters");
+      await wait("search focus", () => document.activeElement === search);
       await click("Discover");
       (
         await wait("Gain", () =>
@@ -127,6 +161,13 @@ window.addEventListener("DOMContentLoaded", async () => {
       await shot("install");
       await click("Cancel");
       await wait("restore focus", () => document.activeElement === trigger);
+      await click("Back");
+      await wait(
+        "tile focus",
+        () =>
+          document.activeElement?.querySelector("strong")?.textContent ===
+            "Gain" && document.activeElement.matches("button.tile"),
+      );
       await click("Settings");
       scrollTo(0, 0);
       await click("Open folder");

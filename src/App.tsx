@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Compass,
   CloudDownload,
@@ -38,6 +44,18 @@ export function App({ send = request }: { send?: Send }) {
     [error, setError] = useState(""),
     [errorSource, source] = useState<string>(),
     [loading, busy] = useState(false);
+  const returnTo = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (id || !returnTo.current) return;
+    const target = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("[data-details]"),
+    ).find((button) => button.dataset.details === returnTo.current);
+    (
+      target ??
+      document.querySelector<HTMLButtonElement>('nav [aria-current="page"]')
+    )?.focus();
+    returnTo.current = undefined;
+  }, [id]);
   const native = send === request;
   const load = useCallback(
     async () => (await send({ command: "snapshot" })) as Snapshot,
@@ -234,7 +252,10 @@ export function App({ send = request }: { send?: Send }) {
               (o) => o.productId === current.id,
             )}
             run={run}
-            back={() => open(undefined)}
+            back={() => {
+              returnTo.current = current.id;
+              open(undefined);
+            }}
             favorite={favorite}
           />
         ) : (
