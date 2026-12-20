@@ -291,8 +291,61 @@ fn second_component_recovery_is_guarded_and_repeatable() {
                 .is_err()
             );
         }
+        // Reverse in descending order. Lose the first root after the second
+        // has been touched, including the post-commit cleanup boundary.
+        if stop >= 7 {
+            let base = rig.path().canonicalize().unwrap();
+            let first = base.join("first");
+            let detached = base.join("detached");
+            let second = rig.path().join("second");
+            let before = transaction::observe(&first).unwrap();
+            fs::rename(&first, &detached).unwrap();
+            for attempt in 0..3 {
+                drop(db);
+                db = Store::open(&dbpath).unwrap();
+                if attempt == 1 {
+                    fs::create_dir(&first).unwrap();
+                    fs::write(first.join("live"), "someone else").unwrap();
+                }
+                assert!(recovery::reconcile(&mut db, &op, "tester", || Ok(())).is_err());
+                assert_eq!(transaction::observe(&detached).unwrap(), before);
+                if attempt == 0 {
+                    assert!(!first.exists());
+                } else {
+                    assert_eq!(fs::read(first.join("live")).unwrap(), b"someone else");
+                    assert_eq!(fs::read_dir(&first).unwrap().count(), 1);
+                }
+                assert_eq!(
+                    fs::read_to_string(second.join("live")).unwrap(),
+                    if stop == 12 { "verified" } else { "damaged" }
+                );
+                assert!(!second.join("undo").exists());
+                assert_eq!(fs::read(second.join("user")).unwrap(), b"mine");
+            }
+            fs::rename(&first, rig.path().join("neighbor")).unwrap();
+            fs::rename(detached, first).unwrap();
+            drop(db);
+            db = Store::open(&dbpath).unwrap();
+            // Reconnecting the right volume still requires permission.
+            assert!(
+                recovery::reconcile(&mut db, &op, "tester", || Err(manager::store::Error::Io(
+                    std::io::ErrorKind::PermissionDenied.into()
+                )))
+                .is_err()
+            );
+            assert_eq!(transaction::observe(&base.join("first")).unwrap(), before);
+        }
         for _ in 0..2 {
+            drop(db);
+            db = Store::open(&dbpath).unwrap();
             recovery::reconcile(&mut db, &op, "tester", || Ok(())).unwrap();
+            let phase: String = db
+                .conn()
+                .query_row("SELECT phase FROM operations WHERE id=?", [&op], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(phase, if stop == 12 { "complete" } else { "failed" });
             for root in &roots {
                 let dir = root.check().unwrap();
                 assert_eq!(

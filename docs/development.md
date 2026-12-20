@@ -256,6 +256,59 @@ human first-use and assistive technology checks separate. Native plugin
 installation, host loading, elevated actions, production signing and live
 publication remain outside this suite.
 
+### Comparing two runs
+
+Collect `artifacts/regression/<platform>/full.json`, the matching
+`full-warm.log` and `artifacts/review/<platform>/` on one machine for each
+of `darwin` and `win32`. Keep the same display settings and compare the same
+machines. Use a unique baseline name before rerunning tests, since the
+gallery and logs are replaced in place.
+
+```sh
+npm run regression:baseline -- before-change
+# Run npm run test:regression on both machines and collect both sets again.
+npm run regression:compare -- before-change
+```
+
+Append `--split` to the command reading a split run if using `core.json`,
+`desktop.json` and `desktop-warm.log` instead. The local baseline named
+`ffb6a46` was saved this way. The baseline command refuses to overwrite an
+existing directory. Keep the baseline and comparison outputs under
+`artifacts/` local. The comparison reads successful stage results, checks
+the same stage order and records each duration. A failed run should be
+investigated through its stage log before comparing.
+
+Read `artifacts/comparisons/<name>/comparison.md` for metric changes
+and before/after image links. The JSON alongside includes per-stage
+timings and counts for every capture. The after links point to the latest
+gallery. Save a new baseline before replacing captures you want to keep.
+The decoder compares all RGBA pixels and separately counts pixels with
+any channel difference greater than 12. This helps distinguish subtle
+rasterization changes from larger differences. Animated progress, elapsed
+time and transfer rates may vary. Review differences before promoting a
+new baseline. Timing and pixel deltas are observations without pass limits.
+
+Warm peak bytes are the largest observed launcher process memory reading
+over 20 warm launches, excluding the seed. The Mac samples RSS every
+200 ms. Windows records peak working set. These readings exclude separate
+WebView processes and do not measure the multi-gigabyte transfer run.
+
+### Recovery and facilitator checks
+
+The manager foundation test exits child processes at 13 boundaries.
+At six later boundaries it reopens the journal with a detached first
+root, a foreign replacement, and a permission refusal before finishing
+recovery twice. This uses directory renames on one filesystem. Physical
+volume removal and privileged helper checks remain separate. The lifecycle
+journey tests a second blocked restart, stale uninstall retry after reinstall
+and a backup altered between rollback preview and confirmation. It sets
+an 8 MiB Rust worker stack for the debug test processes.
+
+For first-use sessions follow the [facilitator guide](release/usability-fixtures.md).
+The interactive command `npm run test:usability` needs a signed-in desktop
+and a participant. Automated runs test the facilitator controls separately
+and never create a human acceptance record.
+
 ## Desktop review and readiness
 
 Run `npm run test:review` from a logged-in desktop with the other fixture

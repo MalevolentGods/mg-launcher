@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
+import { warmMemory } from "./measurements.ts";
 import { screens } from "./gallery.ts";
 const args = process.argv.slice(2);
 const mode = args[0] ?? "full";
@@ -111,6 +112,11 @@ try {
       report.metrics.verifiedProductOperations = peaks.length * 3;
     });
     script("test:journey", (log) => {
+      assert.match(
+        log,
+        /Verified restart and stale uninstall retry after reinstall/,
+      );
+      assert.match(log, /Passed rollback in disposable profile/);
       assert.match(log, /Validated resume after process restart/);
       assert.match(log, /Populated library and retained archives unchanged/);
     });
@@ -151,6 +157,7 @@ try {
         const result = log.match(/Warm launches in ms (\[.*\]) p95 (\d+)/);
         assert.ok(result);
         assert.equal(JSON.parse(result[1]).length, 20);
+        report.metrics.warmPeakBytes = warmMemory(log);
         report.metrics.desktopP95ms = Number(result[2]);
       },
     );

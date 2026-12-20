@@ -59,6 +59,39 @@ checked the local fixture launcher ZIP against the audited build. Neither
 archive qualifies as a signed updater candidate. The separate 2 GiB
 transfer test is outside these measurements.
 
+## Recovery and comparison follow-up
+
+The working tree based on `ffb6a46` passed `npm run test:regression` on
+both platforms, including 23 renderer and 22 integration tests per machine.
+The repeat recovery tests covered detached and replaced roots, denied
+permission after reconnection and restart during a blocked uninstall.
+They also verified that retrying a previous uninstall left the reinstalled
+product healthy, and that altering a backup after preview prevented restore.
+These tests used temporary directories and synthetic host activity.
+
+| Metric | Mac | Windows |
+| --- | ---: | ---: |
+| Stages passed | 12/12 | 12/12 |
+| Cache p95 | 37 ms | 61 ms |
+| Warm launch p95 | 662 ms | 1,165 ms |
+| Two subsequent warm p95 measurements | 621, 696 ms | 767, 739 ms |
+| Warm peak process memory | 152.8 MiB | 44.0 MiB |
+| Changed captures / total | 21/52 | 8/52 |
+
+Each warm measurement used 20 launches. Both repeat sets used the same
+test binary as their platform's full run. All p95 values were above the
+prior baseline and within the two-second advisory target. The Windows
+increase narrowed considerably on repeat. The cause is undetermined.
+Mac RSS was sampled and Windows used peak working set. These figures
+cover launcher startup only.
+
+The [local comparison](../../artifacts/comparisons/ffb6a46/comparison.md)
+links the captures. Spot checks showed a different hover highlight in
+Library, a scroll and focus difference on the Mac repair path and changed
+Windows transfer progress. Review capture variability before adopting a
+pixel threshold. The [first-use protocol](usability-fixtures.md) is ready.
+Uncoached participant evidence remains outstanding on both platforms.
+
 ## Security findings
 
 | Boundary | Review and evidence | Remaining risk |

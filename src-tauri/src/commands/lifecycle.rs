@@ -168,6 +168,8 @@ async fn lifecycle() {
             | "recover-gain"
             | "remove-interrupt"
             | "remove-retry"
+            | "remove-blocked"
+            | "remove-reopen"
             | "maintenance"
             | "parts"
             | "pause"
@@ -243,6 +245,9 @@ async fn lifecycle() {
             }
             pref(d, UTILITY, json!({"type":"favorite","value":true})).await;
             pref(d, UTILITY, json!({"type":"pinCurrent"})).await;
+            pref(d, UTILITY, json!({"type":"automatic","value":true})).await;
+            pref(d, SCORE, json!({"type":"favorite","value":true})).await;
+            fs::write(profile.join("Library/notes.txt"), b"private").unwrap();
             let path = bin(&profile, "Utility");
             let original = fs::read(&path).unwrap();
             let _cancelled = preview(d, UTILITY, "uninstall", json!({})).await.unwrap();
@@ -295,7 +300,31 @@ async fn lifecycle() {
             assert!(!bin(&profile, "Utility").exists());
             return;
         }
-        "remove-retry" => {
+        "remove-reopen" => {
+            let p = item(d, UTILITY).await;
+            assert!(p["installed"].is_null() && p["backup"].is_null() && p["pin"].is_null());
+            assert_eq!(p["favorite"], true);
+            assert_eq!(p["automatic"], true);
+            assert!(!bin(&profile, "Utility").exists());
+            assert!(preview(d, UTILITY, "uninstall", json!({})).await.is_err());
+            change(d, UTILITY, "install", json!({})).await;
+            let op = fs::read_to_string(profile.join("old-removal")).unwrap();
+            let retry = json!({"command":"control","operationId":op,"action":"retry"});
+            let _ = call(d, retry).await;
+            verify(d, UTILITY).await;
+            let p = item(d, UTILITY).await;
+            assert_eq!(p["installed"], "1.0.0");
+            assert_eq!(p["health"], "ready");
+            assert!(p["pin"].is_null());
+            assert_eq!(item(d, SCORE).await["favorite"], true);
+            assert_eq!(
+                fs::read(profile.join("Library/notes.txt")).unwrap(),
+                b"private"
+            );
+            println!("Verified restart and stale uninstall retry after reinstall");
+            return;
+        }
+        "remove-blocked" | "remove-retry" => {
             let snap = call(d, json!({"command":"snapshot"})).await.unwrap();
             let op = snap["operations"]
                 .as_array()
@@ -305,6 +334,20 @@ async fn lifecycle() {
                 .unwrap();
             let retry = json!({"command":"control","operationId":op["id"],"action":"retry"});
             assert!(call(d, retry.clone()).await.is_err());
+            let saved = profile.join("old-removal");
+            verify(d, SCORE).await;
+            assert_eq!(item(d, SCORE).await["health"], "ready");
+            assert_eq!(item(d, UTILITY).await["pin"], "1.0.0");
+            assert_eq!(
+                fs::read(profile.join("Library/notes.txt")).unwrap(),
+                b"private"
+            );
+            if phase == "remove-blocked" {
+                fs::write(saved, op["id"].as_str().unwrap()).unwrap();
+                assert!(!bin(&profile, "Utility").exists());
+                return;
+            }
+            assert_eq!(op["id"], fs::read_to_string(saved).unwrap());
             fs::remove_file(profile.join("fixture-utility.busy")).unwrap();
             call(d, retry.clone()).await.unwrap();
             let path = bin(&profile, "Utility");
@@ -707,7 +750,17 @@ async fn lifecycle() {
                 .join("library.payloads")
                 .join(format!("{token}.part"));
             let original = fs::read(&path).unwrap();
+            let live = profile.join("Library/Plugins/Gain.vst3");
+            let before = manager::transaction::observe(&live).unwrap().unwrap();
+            let stale = preview(d, GAIN, "restore", json!({})).await.unwrap();
             fs::write(&path, vec![0u8; original.len()]).unwrap();
+            assert!(submit(d, &stale).await.is_err());
+            assert_eq!(
+                manager::transaction::observe(&live).unwrap().unwrap(),
+                before
+            );
+            assert_eq!(item(d, GAIN).await["installed"], "3.0.0");
+            assert_eq!(fs::read(&personal).unwrap(), b"personal");
             assert!(preview(d, GAIN, "restore", json!({})).await.is_err());
             assert!(item(d, GAIN).await["backup"].is_null());
             fs::write(&path, original).unwrap();
@@ -719,6 +772,9 @@ async fn lifecycle() {
                 assert_eq!(p["installed"], version);
                 assert_eq!(p["pin"], version);
                 assert_eq!(p["backup"], other);
+                verify(d, GAIN).await;
+                assert_eq!(item(d, GAIN).await["health"], "ready");
+                assert_eq!(fs::read(&personal).unwrap(), b"personal");
             }
             assert!(
                 preview(d, GAIN, "restore", json!({"releaseId":301}))
