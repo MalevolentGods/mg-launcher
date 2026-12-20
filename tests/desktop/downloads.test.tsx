@@ -51,6 +51,7 @@ function fixture() {
               name: "Score",
               phase: "downloading",
               bytes: 25,
+              speed: 5,
               total: 100,
               position: 1,
               actions: ["pause", "cancel"],
@@ -87,6 +88,7 @@ it("routes independent controls by operation id and explains recovery", async ()
   await u.click(await screen.findByRole("button", { name: /Downloads/ }));
   const a = screen.getByRole("region", { name: "Score" });
   expect(within(a).getByRole("progressbar")).toHaveAttribute("value", "25");
+  expect(a).toHaveTextContent("25% · 25 B / 100 B · 5 B/s · About 15s left");
   await u.click(within(a).getByText("Pause"));
   expect(send).toHaveBeenCalledWith({
     command: "control",
@@ -125,5 +127,21 @@ it("manages optional parts, previews a newer local return and uses revisioned po
     productId: "fixture-gain",
     revision: 5,
     change: { type: "unpin" },
+  });
+});
+
+it("offers folder shortcuts only for installed components and sends IDs", async () => {
+  const { u, send } = fixture();
+  await u.click(await screen.findByRole("button", { name: "Settings" }));
+  expect(
+    screen.queryByRole("button", { name: /Open folder.*Docs/ }),
+  ).toBeNull();
+  await u.click(
+    screen.getByRole("button", { name: "Open folder for Gain VST3" }),
+  );
+  expect(send).toHaveBeenCalledWith({
+    command: "openFolder",
+    productId: "fixture-gain",
+    componentId: "vst3",
   });
 });

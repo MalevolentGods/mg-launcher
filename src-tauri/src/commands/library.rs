@@ -340,6 +340,14 @@ impl Desktop {
                         cached.as_ref().ok_or(Error::Conflict)?,
                         Intent::new(product_id.0, action, selection)?,
                     ),
+                    Request::OpenFolder {
+                        product_id,
+                        component_id,
+                    } => {
+                        let folder = s.component_folder(&product_id.0, &component_id.0)?;
+                        reveal(&folder)?;
+                        Ok(Value::Null)
+                    }
                     Request::Launch {
                         product_id,
                         component_id,
@@ -361,6 +369,33 @@ impl Desktop {
             }
         }
     }
+}
+fn reveal(folder: &Root) -> Result<()> {
+    let path = folder.check()?;
+    #[cfg(any(test, feature = "desktop-test"))]
+    let _ = path;
+    #[cfg(not(any(test, feature = "desktop-test")))]
+    {
+        #[cfg(target_os = "macos")]
+        let mut child = std::process::Command::new("/usr/bin/open")
+            .arg(path)
+            .spawn()?;
+        #[cfg(windows)]
+        let mut child = std::process::Command::new(
+            PathBuf::from(std::env::var_os("SystemRoot").ok_or(Error::Conflict)?)
+                .join("explorer.exe"),
+        )
+        .arg(
+            path.to_str()
+                .ok_or(Error::Conflict)?
+                .trim_start_matches(r"\\?\"),
+        )
+        .spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    Ok(())
 }
 fn os() -> [u32; 3] {
     static VERSION: std::sync::LazyLock<[u32; 3]> =
@@ -454,6 +489,39 @@ impl Session {
             return Err(Error::Conflict);
         }
         Ok(r)
+    }
+    // Only a ready, installed fixture may reveal a folder. Never open a bundle.
+    fn component_folder(&self, id: &str, component: &str) -> Result<Root> {
+        let expected = match (id, component) {
+            ("fixture-gain", "vst3") => "Plugins/Gain.vst3",
+            ("fixture-gain", "presets") => "Content/Gain-presets",
+            ("fixture-gain", "docs") => "Content/Gain-docs",
+            ("fixture-gain", "portable") if cfg!(windows) => "Gain-bin",
+            ("fixture-gain", "portable") => "Gain.app",
+            _ => return Err(Error::Conflict),
+        };
+        let (root,dest):(String,String)=self.db.conn().query_row(
+        "SELECT c.root,c.destination FROM components c JOIN installations i ON c.generation=i.generation WHERE i.product=? AND c.component=? AND i.health='ready'",
+        params![id,component],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        if dest != expected {
+            return Err(Error::Conflict);
+        }
+        let root = self.location(Some(root.parse().map_err(|_| Error::Conflict)?))?;
+        let component_path = root.check()?.join(expected);
+        let installed = Root::portable(&component_path)?;
+        if installed.check()? != component_path {
+            return Err(Error::Conflict);
+        }
+        if matches!(component, "vst3" | "portable") {
+            let parent = component_path.parent().ok_or(Error::Conflict)?;
+            let folder = Root::portable(parent)?;
+            if folder.check()? != parent {
+                return Err(Error::Conflict);
+            }
+            Ok(folder)
+        } else {
+            Ok(installed)
+        }
     }
     fn launch(&self, id: &str, component: &str) -> Result<std::process::Child> {
         let (root,dest,entry,tree,digest):(String,String,String,String,String)=self.db.conn().query_row("SELECT root,destination,entry,tree_digest,build_digest FROM components c JOIN installations i ON c.generation=i.generation WHERE i.product=? AND c.component=? AND i.health='ready'",params![id,component],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;

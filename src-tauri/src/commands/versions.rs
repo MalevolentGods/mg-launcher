@@ -647,7 +647,10 @@ impl Desktop {
             }
         }
         s.emit();
-        result
+        result.map_err(|mut failure| {
+            failure.operation_id = Some(op);
+            failure
+        })
     }
     async fn perform(&self, op: Uuid, i: &Intent, binding: &Binding, attempt: i64) -> Reply {
         let mut s = self.session.lock().await;
@@ -724,6 +727,14 @@ impl Desktop {
                         fs::create_dir(&shadow)?;
                         fs::write(shadow.join("neighbor"), b"unowned")?;
                     }
+                }
+                #[cfg(feature = "desktop-test")]
+                if i.id == "fixture-score"
+                    && i.action == "update"
+                    && profile.join("review-interrupt").try_exists()?
+                    && !binding.destinations[0].try_exists()?
+                {
+                    fs::write(profile.join("fixture-score.busy"), b"scanner")?;
                 }
                 // The test runner introduces a late scanner after the outgoing move.
                 #[cfg(test)]

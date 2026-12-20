@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import { useState } from "react";
 import { UpdateSettings } from "./UpdateSettings";
 import { FolderOpen, RefreshCw } from "lucide-react";
@@ -50,7 +51,7 @@ export function Settings({
     if (picked) await run({ command: "setDefaultRoot", rootId: picked.rootId });
   }
   return (
-    <>
+    <div className="settings">
       <section className="setting">
         <div>
           <h2>Default library</h2>
@@ -82,14 +83,34 @@ export function Settings({
         .filter((p) => p.category === "plugin")
         .map((p) => (
           <section className="setting" key={p.id}>
-            <div>
+            <div className="grow">
               <h2>{p.name} locations</h2>
               {p.parts
                 ?.filter((part) => !p.installed || part.selected)
                 .map((part) => (
-                  <p key={part.id}>
-                    {part.label} · {part.location}
-                  </p>
+                  <div className="location" key={part.id}>
+                    <p>
+                      {part.label} · {part.location}
+                    </p>
+                    {p.installed && p.health === "ready" && part.selected && (
+                      <Button
+                        variant="outline"
+                        aria-label={
+                          "Open folder for " + p.name + " " + part.label
+                        }
+                        onClick={() =>
+                          run({
+                            command: "openFolder",
+                            productId: p.id,
+                            componentId: part.id,
+                          })
+                        }
+                      >
+                        <FolderOpen size={16} />
+                        Open folder
+                      </Button>
+                    )}
+                  </div>
                 ))}
             </div>
           </section>
@@ -97,7 +118,7 @@ export function Settings({
       <section className="setting">
         <div>
           <h2>Launcher update rehearsal</h2>
-          <p>Check signed test data without replacing the app.</p>
+          <p>Installed version {version} · Signed test data only.</p>
           <p role="status">{offer?.notes || message}</p>
         </div>
         {offer ? (
@@ -108,6 +129,6 @@ export function Settings({
           </Button>
         )}
       </section>
-    </>
+    </div>
   );
 }

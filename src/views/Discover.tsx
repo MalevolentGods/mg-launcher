@@ -1,3 +1,4 @@
+import { QuickAction, Status } from "./QuickAction";
 import { ArrowUpRight, ArrowRight, Heart } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Artwork } from "../components/Artwork";
@@ -21,7 +22,8 @@ export function Favorite({
     </Button>
   );
 }
-export function Discover({ products, open, favorite }: Browse) {
+export function Discover(browse: Browse) {
+  const { products, open, favorite } = browse;
   const [first, ...more] = [...products].sort(
     (a, b) => (a.featuredRank ?? Infinity) - (b.featuredRank ?? Infinity),
   );
@@ -32,14 +34,15 @@ export function Discover({ products, open, favorite }: Browse) {
         <Artwork product={first} />
         <div className="hero-copy">
           <div className="eyebrow">
-            <i /> Featured {category[first.category]}
+            <i /> Featured {category[first.category]} · <Status p={first} />
           </div>
           <h2>
             <button onClick={() => open(first.id)}>{first.name}</button>
           </h2>
           <p>{first.description}</p>
           <div className="flex gap-3 items-center">
-            <Button onClick={() => open(first.id)}>
+            <QuickAction p={first} browse={browse} />
+            <Button variant="outline" onClick={() => open(first.id)}>
               View details <ArrowRight size={17} />
             </Button>
             <Favorite p={first} click={favorite} />
@@ -58,6 +61,7 @@ export function Discover({ products, open, favorite }: Browse) {
                 <span className="tile-copy">
                   <small>{category[p.category]}</small>
                   <strong>{p.name}</strong>
+                  <Status p={p} />
                   <span>{p.description}</span>
                 </span>
                 <ArrowUpRight size={18} />

@@ -97,8 +97,14 @@ pub fn reconcile(
         }
     }
     db.db.execute(
-        "UPDATE operations SET phase=? WHERE id=?",
-        params![if committed { "complete" } else { "failed" }, op],
+        "UPDATE operations SET phase=?, guidance=? WHERE id=?",
+        params![
+            if committed { "complete" } else { "failed" },
+            (!committed).then_some(
+                "Recovery complete. The previous state was restored. Retry to start again."
+            ),
+            op
+        ],
     )?;
     Ok(())
 }

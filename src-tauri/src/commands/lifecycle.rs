@@ -552,6 +552,8 @@ async fn lifecycle() {
             return;
         }
         "parts" => {
+            let folder = |component: &str| json!({"command":"openFolder","productId":GAIN,"componentId":component});
+            assert!(call(d, folder("vst3")).await.is_err());
             assert!(
                 preview(d, GAIN, "install", json!({"scope":"system"}))
                     .await
@@ -570,6 +572,20 @@ async fn lifecycle() {
             submit(d, &q).await.unwrap();
             assert!(profile.join("Library/Plugins/Gain.vst3").is_dir());
             assert!(presets.join("Half.json").is_file());
+            call(d, folder("vst3")).await.unwrap();
+            call(d, folder("presets")).await.unwrap();
+            assert!(call(d, folder("docs")).await.is_err());
+            assert!(call(d, folder("unknown")).await.is_err());
+            #[cfg(unix)]
+            {
+                let moved = presets.with_extension("away");
+                fs::rename(&presets, &moved).unwrap();
+                std::os::unix::fs::symlink(&moved, &presets).unwrap();
+                let denied = call(d, folder("presets")).await.is_err();
+                fs::remove_file(&presets).unwrap();
+                fs::rename(&moved, &presets).unwrap();
+                assert!(denied);
+            }
             fs::write(&personal, "personal").unwrap();
             assert!(!bin(&profile, "Gain").exists());
             let docs = profile.join("Library/Content/Gain-docs");

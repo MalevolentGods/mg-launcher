@@ -87,6 +87,10 @@ pub enum Request {
         operation_id: Uuid,
         action: Control,
     },
+    OpenFolder {
+        product_id: Id,
+        component_id: Id,
+    },
     Launch {
         product_id: Id,
         component_id: Id,

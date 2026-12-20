@@ -35,6 +35,7 @@ export function App({ send = request }: { send?: Send }) {
     [page, go] = useState("Discover"),
     [id, open] = useState<string>(),
     [error, setError] = useState(""),
+    [errorSource, source] = useState<string>(),
     [loading, busy] = useState(false);
   const native = send === request;
   const load = useCallback(
@@ -43,6 +44,7 @@ export function App({ send = request }: { send?: Send }) {
   );
   const run: Send = useCallback(
     async (req) => {
+      source(undefined);
       setError("");
       try {
         const result = await send(req);
@@ -59,6 +61,11 @@ export function App({ send = request }: { send?: Send }) {
           replace(await load());
         return result;
       } catch (e) {
+        source(
+          req.command === "refresh"
+            ? "refresh"
+            : (e as { operationId?: string })?.operationId,
+        );
         setError(
           (e as { message?: string })?.message ??
             "The library is unavailable. Start the isolated test profile and retry.",
@@ -144,11 +151,27 @@ export function App({ send = request }: { send?: Send }) {
       change: { type: "favorite", value: !p.favorite },
     });
   }
-  const browse = { products: data.products, open, favorite };
   const offline =
     data.status === "offline" ||
     data.status === "invalid" ||
     data.status === "throttled";
+  const inlineError =
+    (offline && errorSource === "refresh") ||
+    (!current &&
+      page === "Downloads" &&
+      data.operations?.some(
+        (op) =>
+          op.id === errorSource &&
+          ["recovering", "committed", "failed", "waiting"].includes(op.phase),
+      ));
+  const browse = {
+    products: data.products,
+    open,
+    favorite,
+    run,
+    offline,
+    operations: data.operations,
+  };
   return (
     <>
       <header>
@@ -176,7 +199,7 @@ export function App({ send = request }: { send?: Send }) {
         </div>
       </header>
       <main className="frame">
-        {error && <div role="alert">{error}</div>}
+        {error && !inlineError && <div role="alert">{error}</div>}
         {offline && (
           <div className="offline" role="status">
             <CloudOff size={16} />
@@ -184,8 +207,8 @@ export function App({ send = request }: { send?: Send }) {
               ? "Rate limited · Retry after " + time(data.retryAt)
               : data.status === "invalid"
                 ? "Verification failed"
-                : "Offline"}{" "}
-            · {time(data.lastSuccess)}
+                : "Offline · Installed apps still work"}{" "}
+            · Last check · {time(data.lastSuccess)}
             <Button variant="outline" onClick={refresh}>
               Retry
             </Button>

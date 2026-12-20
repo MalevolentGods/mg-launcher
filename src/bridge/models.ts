@@ -50,6 +50,9 @@ export type Quote = {
 };
 export type Location = { rootId: string; path: string };
 export type Browse = {
+  run: Send;
+  offline: boolean;
+  operations?: Operation[];
   products: ProductData[];
   open: (id: string) => void;
   favorite: (p: ProductData) => void;

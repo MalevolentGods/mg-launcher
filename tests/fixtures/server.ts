@@ -15,6 +15,7 @@ const defaults = () => ({
   corrupt: false,
   interrupt: false,
   slow: false,
+  chunkDelay: 30,
   ranges: 0,
   requests: 0,
   launcherChecks: 0,
@@ -36,9 +37,14 @@ export async function serve(port = 1432, files: Packages = {}) {
       state.launcherChecks++;
       const data = readFileSync("artifacts/fixtures/launcher-v1.json", "utf8");
       res.setHeader("Content-Type", "application/json");
-      return res.end(data.replaceAll("https://fixtures.invalid/", "http://127.0.0.1:1432/"));
+      return res.end(
+        data.replaceAll("https://fixtures.invalid/", "http://127.0.0.1:1432/"),
+      );
     }
-    if (req.url === "/darwin-aarch64.txt" || req.url === "/windows-x86_64.txt") {
+    if (
+      req.url === "/darwin-aarch64.txt" ||
+      req.url === "/windows-x86_64.txt"
+    ) {
       state.launcherDownloads++;
       const body = readFileSync("artifacts/fixtures" + req.url);
       if (state.corruptLauncher) body[0] ^= 1;
@@ -61,7 +67,10 @@ export async function serve(port = 1432, files: Packages = {}) {
     const etag = '"' + sha(body) + '"';
     res.setHeader("ETag", etag);
     if (req.headers["if-none-match"] === etag) return fail(304);
-    if (!catalog && state.corrupt) body[0] ^= 1;
+    if (!catalog && state.corrupt) {
+      body = Buffer.from(body);
+      body[0] ^= 1;
+    }
     if (
       state.range &&
       req.headers.range &&
@@ -96,7 +105,7 @@ export async function serve(port = 1432, files: Packages = {}) {
           clearInterval(timer);
           res.end();
         }
-      }, 30);
+      }, state.chunkDelay);
       res.on("close", () => clearInterval(timer));
       return;
     }

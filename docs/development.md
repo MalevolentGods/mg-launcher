@@ -212,7 +212,17 @@ the signed-in interactive session for WebView2. Ordinary SSH sessions can
 fail with an invalid window handle. Images stay under
 `artifacts/review/<platform>/`. Run `node tests/fixtures/gallery.ts` after
 collecting both platform folders to rebuild `artifacts/review/index.html`.
-The [review](release/fixture-review.md) describes the checks and limitations.
+Each platform contributes 15 states at two sizes. The driver changes only
+loopback responses and temporary profile markers. It corrupts one response,
+retries with the original bytes, interrupts an update after the outgoing move,
+then clears the simulated scanner and verifies rollback guidance. It finishes
+with an offline catalog and the cached Library.
+
+In the interactive fixture build, Open folder resolves installed Gain component
+IDs under Library or Alternate. It opens the containing directory for bundles
+and the content folder for presets and documentation. Automated builds verify
+the directory without starting Finder or Explorer. The
+[review](release/fixture-review.md) describes the checks and limitations.
 
 Run `npm run readiness` to rebuild `artifacts/story/readiness.md` and
 `artifacts/story/readiness.json`. Use `npm run readiness -- --check` to exit

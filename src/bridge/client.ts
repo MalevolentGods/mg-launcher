@@ -33,7 +33,7 @@ export type Request =
       operationId: string;
       action: "pause" | "resume" | "cancel" | "retry";
     }
-  | { command: "launch"; productId: string; componentId: string }
+  | { command: "launch" | "openFolder"; productId: string; componentId: string }
   | { command: "applyLauncher"; updateId: string };
 
 export type Event = {

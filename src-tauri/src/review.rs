@@ -3,7 +3,21 @@ use tauri::WebviewWindow;
 pub fn snapshot(window: WebviewWindow, name: &str) {
     if !matches!(
         name,
-        "discover" | "library" | "install" | "components" | "settings" | "downloads" | "update"
+        "discover"
+            | "library"
+            | "install"
+            | "components"
+            | "settings"
+            | "active"
+            | "downloads"
+            | "failed"
+            | "installed"
+            | "locations"
+            | "updates"
+            | "recovery"
+            | "recovered"
+            | "offline"
+            | "update"
     ) {
         return;
     }

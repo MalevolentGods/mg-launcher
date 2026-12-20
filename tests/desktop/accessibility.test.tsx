@@ -105,10 +105,10 @@ it("completes a keyboard-only install with a named result and usable focus", asy
   expect(screen.getByRole("button", { name: "Install" })).toHaveFocus();
   await user.keyboard("{Enter}");
   const dialog = await screen.findByRole("dialog");
-  expect(dialog).toHaveTextContent((2 ** 31 + 1).toLocaleString());
+  expect(dialog).toHaveTextContent("2 GiB");
   expect(within(dialog).getByText("Cancel")).toHaveFocus();
   await user.tab();
-  expect(within(dialog).getByText("Confirm")).toHaveFocus();
+  expect(within(dialog).getByText("Confirm install")).toHaveFocus();
   await user.keyboard("{Enter}");
   expect(await screen.findByRole("button", { name: "Play" })).toHaveFocus();
   expect(

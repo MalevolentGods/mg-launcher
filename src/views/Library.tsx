@@ -1,18 +1,12 @@
+import { QuickAction, Status, update } from "./QuickAction";
 import { useState } from "react";
 import { Search } from "lucide-react";
-import { category, type Browse, type ProductData } from "../bridge/models";
+import { category, type Browse } from "../bridge/models";
 import { Artwork } from "../components/Artwork";
 import { Button } from "../components/ui/button";
 import { Favorite } from "./Discover";
-function update(p: ProductData) {
-  return (
-    p.update ??
-    (!!p.installed &&
-      !!p.version &&
-      p.version.localeCompare(p.installed, "en", { numeric: true }) > 0)
-  );
-}
-export function Library({ products, open, favorite }: Browse) {
+export function Library(browse: Browse) {
+  const { products, open, favorite } = browse;
   const [query, search] = useState(""),
     [kind, select] = useState(""),
     [filters, set] = useState<string[]>([]);
@@ -86,7 +80,7 @@ export function Library({ products, open, favorite }: Browse) {
         </div>
       )}
       {visible.map((p) => (
-        <div key={p.id} className="row">
+        <div key={p.id} className="row" data-product={p.id}>
           <button onClick={() => open(p.id)}>
             <span className="mini">
               <Artwork product={p} />
@@ -96,12 +90,9 @@ export function Library({ products, open, favorite }: Browse) {
               <small>{category[p.category]}</small>
             </span>
           </button>
-          <span>{p.installed ? "Installed · " + p.installed : p.version}</span>
-          {p.health && p.health !== "ready" && p.health !== "absent" && (
-            <span>{p.health}</span>
-          )}
+          <Status p={p} />
           {p.pin && <span>Pinned · {p.pin}</span>}
-          {update(p) && <span>Update available</span>}
+          <QuickAction p={p} browse={browse} />
           <Favorite p={p} click={favorite} />
         </div>
       ))}

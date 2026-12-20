@@ -39,7 +39,7 @@ it("shows fixture scope, required parts, preview totals and returns focus", asyn
   );
   expect(screen.getByLabelText("VST3")).toBeDisabled();
   await u.click(screen.getByLabelText("Documentation"));
-  expect(screen.getByText(/1,149 bytes/)).toBeVisible();
+  expect(screen.getByText(/1.12 KiB/)).toBeVisible();
   expect(screen.getByText(/Managed presets/)).toBeVisible();
   expect(screen.getByText(/No tested hosts/)).toBeVisible();
   const trigger = screen.getByRole("button", { name: "Review selection" });

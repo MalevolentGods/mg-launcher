@@ -1,3 +1,4 @@
+import { Confirmation } from "./Confirmation";
 import { PluginSelection } from "./PluginSelection";
 import { useState, useRef, useEffect } from "react";
 import { ArrowLeft, Download, Play } from "lucide-react";
@@ -16,17 +17,6 @@ import {
   type Operation,
 } from "../bridge/models";
 import { Downloads } from "./Downloads";
-function size(bytes: number) {
-  return bytes.toLocaleString() + " bytes";
-}
-const titles = {
-  install: "Install",
-  components: "Manage",
-  uninstall: "Uninstall",
-  restore: "Restore",
-  update: "Update",
-  repair: "Repair",
-};
 export function Product({
   p,
   back,
@@ -49,14 +39,7 @@ export function Product({
     [report, setReport] = useState("");
   const firstAction = useRef<HTMLButtonElement>(null),
     returnAfterInstall = useRef(false),
-    trigger = useRef<HTMLElement | null>(null),
-    dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (quote) {
-      dialog.current?.showModal?.();
-      dialog.current?.querySelector("button")?.focus();
-    }
-  }, [quote]);
+    trigger = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (returnAfterInstall.current && p.installed && !busy) {
       returnAfterInstall.current = false;
@@ -87,14 +70,8 @@ export function Product({
     if (q) setQuote({ ...q, action });
   };
   function close() {
-    dialog.current?.close?.();
     setQuote(undefined);
     trigger.current?.focus();
-  }
-  function componentNames(ids: string[]) {
-    return ids
-      .map((id) => p.parts?.find((part) => part.id === id)?.label ?? id)
-      .join(", ");
   }
   async function confirm() {
     if (!quote || busy || quote.elevation !== false) return;
@@ -318,77 +295,7 @@ export function Product({
         </>
       )}
       {quote && (
-        <dialog
-          ref={dialog}
-          open={
-            typeof HTMLDialogElement.prototype.showModal !== "function" ||
-            undefined
-          }
-          aria-labelledby="install-title"
-          onCancel={close}
-        >
-          <h2 id="install-title">
-            {titles[quote.action]} {p.name} {quote.version ?? p.version}
-          </h2>
-          {quote.action === "uninstall" && (
-            <p>
-              Remove managed files and the local backup. Personal files and
-              preferences stay in place. Any pin will be cleared.
-            </p>
-          )}
-          {quote.action === "restore" && (
-            <p>
-              This pins {quote.version} and replaces any existing pin.{" "}
-              {quote.healthy === false
-                ? "The verified backup stays available."
-                : "The current version becomes your local backup."}
-            </p>
-          )}
-          {quote.action === "update" && (
-            <p>
-              The current version replaces the previous backup.{" "}
-              {p.pin && "This clears your version pin."}
-            </p>
-          )}
-          <dl>
-            {[
-              ["Components", componentNames(quote.components) || "None"],
-              ...(quote.removed?.length
-                ? [["Remove", componentNames(quote.removed)]]
-                : []),
-              ...(quote.action === "uninstall" && quote.backup
-                ? [["Remove backup", quote.backup]]
-                : []),
-              ["Download", size(quote.bytes)],
-              ["Peak disk space", size(quote.peak)],
-              [
-                "Test location",
-                quote.destinations?.join("\n") ?? quote.destination,
-              ],
-              [
-                "Permissions",
-                quote.elevation === false
-                  ? "Current user · No administrator access"
-                  : quote.elevation === true
-                    ? "Administrator access required. Cannot confirm in this test profile."
-                    : "Permissions unavailable. Cannot confirm this action.",
-              ],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd className="whitespace-pre-line">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <footer>
-            <Button variant="ghost" onClick={close}>
-              Cancel
-            </Button>
-            {quote.elevation === false && (
-              <Button onClick={confirm}>Confirm</Button>
-            )}
-          </footer>
-        </dialog>
+        <Confirmation p={p} quote={quote} close={close} confirm={confirm} />
       )}
     </>
   );

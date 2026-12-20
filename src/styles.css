@@ -22,7 +22,7 @@
 :root {
   color-scheme: dark;
   --line: #2b2f33;
-  --muted: #a3a9b1;
+  --muted: #bec5cf;
   --panel: #1b1e22;
 }
 body {
@@ -322,7 +322,7 @@ dialog h2,
   overflow-wrap: anywhere;
 }
 .setting small {
-  font-size: 12px;
+  font-size: 14px;
 }
 .setting button {
   flex: none;
@@ -388,7 +388,7 @@ footer {
     gap: 12px;
   }
   .tile-copy > span {
-    font-size: 12px;
+    font-size: 13px;
   }
   .filters button {
     padding: 0 10px;
@@ -460,5 +460,163 @@ dialog p {
   }
   dialog dl > div {
     padding: 8px 0;
+  }
+}
+
+.settings > section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin: 12px 0;
+  padding: 16px 20px;
+}
+.location {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+/* WebView2 can retain activeElement while the window itself is inactive. */
+dialog footer button[data-focused="true"],
+dialog footer button:focus {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 3px;
+}
+.row,
+.location {
+  flex-wrap: wrap;
+}
+.row .availability,
+.tile .availability {
+  color: #e5ebf2;
+  font-weight: 600;
+}
+.hero .availability {
+  color: white;
+  letter-spacing: normal;
+  text-transform: none;
+  font-size: 13px;
+}
+.hero-copy > div {
+  flex-wrap: wrap;
+}
+.downloads section {
+  --tone: var(--color-primary);
+  border-left: 3px solid var(--tone);
+  padding: 14px 18px;
+  background: var(--panel);
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+.downloads [data-phase="paused"],
+.downloads [data-phase="waiting"] {
+  --tone: #ffd28a;
+}
+.downloads [data-phase="failed"] {
+  --tone: #ff998e;
+}
+.downloads [data-phase="recovering"],
+.downloads [data-phase="committed"] {
+  --tone: #c2b3ff;
+}
+.downloads [data-phase="cancelled"],
+.downloads [data-phase="complete"] {
+  --tone: #b8c6ce;
+}
+.downloads [role="status"] {
+  color: var(--tone);
+}
+.downloads [role="status"]::first-letter {
+  text-transform: uppercase;
+}
+progress {
+  appearance: none;
+  border: 0;
+  background: #414750;
+  overflow: hidden;
+  border-radius: 9px;
+}
+progress::-webkit-progress-bar {
+  background: #414750;
+}
+progress::-webkit-progress-value {
+  background: var(--tone);
+  transition: width 0.18s;
+}
+progress::-moz-progress-bar {
+  background: var(--tone);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .row,
+  .setting,
+  button {
+    transition:
+      background-color 0.16s,
+      border-color 0.16s,
+      color 0.16s;
+  }
+  dialog[open] {
+    animation: enter 0.15s ease-out;
+  }
+  @keyframes enter {
+    from {
+      opacity: 0.6;
+      transform: translateY(4px);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  progress::-webkit-progress-value {
+    transition: none;
+  }
+}
+@media (max-height: 650px) {
+  main {
+    padding-bottom: 18px;
+  }
+  .bar {
+    height: 58px;
+  }
+  .title {
+    margin: 10px 0;
+  }
+  .title h1 {
+    font-size: 26px;
+  }
+  .hero {
+    min-height: 205px;
+  }
+  .hero-copy {
+    padding: 16px 4%;
+  }
+  .hero h2,
+  .hero h1 {
+    font-size: 44px;
+    margin: 6px 0;
+  }
+  .hero p {
+    margin-bottom: 12px;
+    line-height: 1.4;
+  }
+  .subhead {
+    margin: 12px 0 8px;
+    font-size: 19px;
+  }
+  .tile {
+    padding: 10px;
+  }
+  .tile-copy {
+    gap: 1px;
+  }
+  .row {
+    padding: 10px;
+    gap: 10px;
+  }
+  .setting {
+    padding: 12px 0;
+  }
+  .parts .setting {
+    padding: 9px 0;
   }
 }

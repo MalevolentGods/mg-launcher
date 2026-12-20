@@ -1,4 +1,4 @@
-import { gallery } from "./gallery.ts";
+import { gallery, screens } from "./gallery.ts";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -38,9 +38,16 @@ const updater = await serve(1432).catch((error) => {
   server.close();
   throw error;
 });
-state.slow = true;
+
 try {
   for (const phase of ["review-small", "review"]) {
+    Object.assign(state, {
+      slow: true,
+      chunkDelay: 150,
+      version: 1,
+      corrupt: false,
+      offline: false,
+    });
     const id = randomUUID(),
       dir = join(tmpdir(), "mg-desktop-" + id);
     const dest = join("artifacts", "review", process.platform, phase);
@@ -61,7 +68,7 @@ try {
             MG_DESKTOP_TEST_ID: id,
           },
           stdio: ["ignore", "pipe", "inherit"],
-          timeout: 100000,
+          timeout: 240000,
         },
       );
       let buffer = "";
@@ -79,6 +86,19 @@ try {
           }
           const [, name, data] = line.split(" ");
           assert.match(name, /^[a-z]+$/);
+          if (name === "downloads") {
+            state.slow = false;
+            state.corrupt = true;
+          }
+          if (name === "failed") state.corrupt = false;
+          if (name === "locations") state.version = 2;
+          if (name === "updates")
+            writeFileSync(join(dir, "review-interrupt"), "");
+          if (name === "recovery") {
+            rmSync(join(dir, "review-interrupt"));
+            rmSync(join(dir, "fixture-score.busy"));
+          }
+          if (name === "recovered") state.offline = true;
           const png = join(dest, name + ".png");
           const bytes = Buffer.from(data, "base64");
           if (mac) {
@@ -99,15 +119,7 @@ try {
       });
       const [status] = await once(child, "close");
       assert.equal(status, 0);
-      assert.deepEqual(names, [
-        "discover",
-        "library",
-        "components",
-        "install",
-        "settings",
-        "update",
-        "downloads",
-      ]);
+      assert.deepEqual(names, screens);
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     }

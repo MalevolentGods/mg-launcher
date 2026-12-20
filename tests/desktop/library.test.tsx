@@ -63,7 +63,7 @@ it("starts a default install in two keyboard actions from details", async () => 
   screen.getByRole("button", { name: "Install" }).focus();
   await user.keyboard("{Enter}");
   expect(await screen.findByText("Test library")).toBeVisible();
-  screen.getByRole("button", { name: "Confirm" }).focus();
+  screen.getByRole("button", { name: "Confirm install" }).focus();
   await user.keyboard("{Enter}");
   expect(api.mock.calls.filter(([r]) => r.command === "confirm")).toHaveLength(
     1,
@@ -85,8 +85,30 @@ it.each([true, null, "false"])(
     expect(await screen.findByRole("dialog")).toHaveTextContent(
       /cannot confirm/i,
     );
-    expect(screen.queryByText("Confirm")).toBeNull();
+    expect(screen.queryByText("Confirm install")).toBeNull();
     expect(screen.queryByText(/No administrator access/)).toBeNull();
     expect(api.mock.calls.some(([r]) => r.command === "confirm")).toBe(false);
   },
 );
+
+it("keeps quick installs behind a focused preview and restores the trigger", async () => {
+  const { user, api } = setup();
+  const trigger = await screen.findByRole("button", { name: "Install Score" });
+  await user.click(trigger);
+  expect(screen.getByText("Cancel")).toHaveFocus();
+  await user.click(screen.getByText("Cancel"));
+  expect(trigger).toHaveFocus();
+  expect(api.mock.calls.some(([r]) => r.command === "confirm")).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Library" }));
+  await user.click(screen.getByRole("button", { name: "Install Utility" }));
+  expect(api).toHaveBeenCalledWith({
+    command: "preview",
+    action: "install",
+    productId: "fixture-utility",
+    selection: {},
+  });
+  await user.click(screen.getByText("Confirm install"));
+  expect(api).toHaveBeenCalledWith(
+    expect.objectContaining({ command: "confirm", quoteId: "q" }),
+  );
+});

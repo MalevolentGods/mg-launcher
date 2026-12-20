@@ -1,3 +1,4 @@
+import { size, eta } from "./format";
 import type { Operation, Send } from "../bridge/models";
 import { Button } from "../components/ui/button";
 export function Downloads({ items, run }: { items: Operation[]; run: Send }) {
@@ -8,7 +9,12 @@ export function Downloads({ items, run }: { items: Operation[]; run: Send }) {
   ) : (
     <div className="downloads">
       {items.map((op) => (
-        <section key={op.id} aria-label={op.name} className="setting">
+        <section
+          data-phase={op.phase}
+          key={op.id}
+          aria-label={op.name}
+          className="setting"
+        >
           <div className="grow min-w-0">
             <small>
               #{op.position} · {op.action}
@@ -24,22 +30,30 @@ export function Downloads({ items, run }: { items: Operation[]; run: Send }) {
             {op.retryAt && (
               <p>Retry after {new Date(op.retryAt * 1000).toLocaleString()}</p>
             )}
-            {op.total > 0 && (
-              <>
-                <progress
-                  aria-label={op.name + " transfer"}
-                  value={op.bytes}
-                  max={op.total}
-                />
-                <small>
-                  {op.bytes.toLocaleString()} / {op.total.toLocaleString()}{" "}
-                  bytes{" "}
-                  {op.speed
-                    ? " · " + Math.round(op.speed / 1024) + " KB/s"
-                    : ""}
-                </small>
-              </>
-            )}
+            {op.total > 0 &&
+              (op.bytes > 0 || !["cancelled", "failed"].includes(op.phase)) && (
+                <>
+                  <progress
+                    aria-label={op.name + " transfer"}
+                    value={op.bytes}
+                    max={op.total}
+                  />
+                  <small>
+                    Transfer · {Math.floor((100 * op.bytes) / op.total)}% ·{" "}
+                    {size(op.bytes)} / {size(op.total)}
+                    {op.phase === "downloading" &&
+                    op.speed &&
+                    op.speed > 0 &&
+                    op.bytes < op.total
+                      ? " · " +
+                        size(op.speed) +
+                        "/s · About " +
+                        eta((op.total - op.bytes) / op.speed) +
+                        " left"
+                      : ""}
+                  </small>
+                </>
+              )}
           </div>
           <div className="flex gap-2">
             {op.actions.map((action) => (

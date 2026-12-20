@@ -28,7 +28,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     document.querySelector('.downloads section[aria-label="' + name + '"]');
   const install = async () => {
     await click("Install");
-    await click("Confirm");
+    await click("Confirm install");
     await wait("active", () => document.querySelector(".downloads progress"));
   };
   try {
@@ -62,12 +62,25 @@ window.addEventListener("DOMContentLoaded", async () => {
         await new Promise((resolve) => setTimeout(resolve, 300));
         if (document.documentElement.scrollWidth > innerWidth + 1)
           throw Error(name + " horizontal overflow at " + innerWidth);
+        if (
+          ["offline", "failed", "recovery"].includes(name) &&
+          document.querySelector("[role=alert]")
+        )
+          throw Error("Duplicate alert " + name);
+        if (
+          name === "discover" &&
+          [...document.querySelectorAll("button.tile")].some(
+            (el) => el.getBoundingClientRect().bottom > innerHeight,
+          )
+        )
+          throw Error("Tiles clipped");
         const dlg = document.querySelector("dialog");
         if (dlg && dlg.scrollWidth > dlg.clientWidth + 1)
           throw Error("dialog overflow");
         window.mgCaptured = false;
         document.title = "MGTEST SHOT " + name;
         await wait("capture " + name, () => window.mgCaptured);
+        await new Promise((resolve) => setTimeout(resolve, 350));
       };
       await shot("discover");
       await click("Library");
@@ -96,6 +109,8 @@ window.addEventListener("DOMContentLoaded", async () => {
         throw Error("missing scope");
       if (document.activeElement !== button("Cancel", dlg))
         throw Error("unsafe default focus");
+      if (getComputedStyle(document.activeElement).outlineStyle === "none")
+        throw Error("Missing Cancel outline");
       if (dlg.scrollHeight > dlg.clientHeight + 1 || dlg.scrollTop > 0)
         throw Error("install preview clipped");
       if (dlg.textContent.includes("mg-desktop-"))
@@ -117,12 +132,76 @@ window.addEventListener("DOMContentLoaded", async () => {
       await install();
       await click("Downloads");
       scrollTo(0, 0);
-      await wait("progress", () => row()?.querySelector("progress")?.value > 0);
+      await wait(
+        "progress",
+        () => row()?.querySelector("progress")?.position > 0.12,
+      );
+      await shot("active");
       await click("Pause", () => row());
       await wait("paused", () => row()?.textContent.includes("paused"));
       await shot("downloads");
       await click("Cancel", () => row());
       await wait("cancelled", () => row()?.textContent.includes("cancelled"));
+      const product = (id) => () =>
+        document.querySelector('[data-product="fixture-' + id + '"]');
+      const operation = (phase) =>
+        document.querySelector('.downloads [data-phase="' + phase + '"]');
+      await click("Library");
+      await click("Install", product("utility"));
+      await click("Confirm install");
+      await click("Downloads");
+      await wait("failed", () => operation("failed"));
+      await shot("failed");
+      await click("Retry", () => operation("failed"));
+      await wait(
+        "utility ready",
+        () => row("Utility")?.dataset.phase === "complete",
+      );
+      await click("Library");
+      await click("Install", product("score"));
+      await click("Confirm install");
+      await wait("Score ready", () => button("Play", product("score")()));
+      await click("Choose parts", product("gain"));
+      await click("Install");
+      await click("Confirm install");
+      await wait("Gain ready", () => button("Manage"));
+      await click("Library");
+      scrollTo(0, 0);
+      await shot("installed");
+      await click("Settings");
+      const folder = await wait("open folder", () => button("Open folder"));
+      folder.scrollIntoView({ block: "center" });
+      folder.click();
+      await shot("locations");
+      if (document.querySelector("[role=alert]"))
+        throw Error("Folder lookup failed");
+      await click("Library");
+      scrollTo(0, 0);
+      await click("Catalog verified");
+      await wait("new version", () => button("Update", product("score")()));
+      await shot("updates");
+      await click("Update", product("score"));
+      await click("Confirm update");
+      await click("Downloads");
+      const recovering = () =>
+        operation("recovering") || operation("committed");
+      (await wait("recovery", recovering)).scrollIntoView({ block: "center" });
+      await shot("recovery");
+      await click("Retry", recovering);
+      await wait("reconciled", () => !recovering());
+      (await wait("restored", () => operation("failed"))).scrollIntoView({
+        block: "center",
+      });
+      if (!operation("failed").textContent.includes("Recovery complete"))
+        throw Error("Missing rollback guidance");
+      await shot("recovered");
+      await click("Library");
+      scrollTo(0, 0);
+      await click("Catalog verified");
+      await wait("offline", () =>
+        document.querySelector(".offline")?.textContent.includes("Offline"),
+      );
+      await shot("offline");
     } else if (phase === "pause" || phase === "small") {
       await click("Score");
       await install();

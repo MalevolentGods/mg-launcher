@@ -1,3 +1,4 @@
+import { size } from "./format";
 import { useRef, useState } from "react";
 import { Button } from "../components/ui/button";
 export type Part = {
@@ -44,7 +45,7 @@ export function PluginSelection({
           <h2>Components</h2>
           <p>VST3 · No tested hosts in this isolated profile</p>
         </div>
-        <strong>{total.toLocaleString("en-US")} bytes selected</strong>
+        <strong>{size(total)} selected</strong>
       </div>
       {parts.map((p) => (
         <div className="setting" key={p.id}>
@@ -69,7 +70,7 @@ export function PluginSelection({
               {required.has(p.id) ? " · Required" : ""}
             </p>
           </div>
-          <small>{p.bytes.toLocaleString("en-US")} bytes</small>
+          <small>{size(p.bytes)}</small>
         </div>
       ))}
       <Button
