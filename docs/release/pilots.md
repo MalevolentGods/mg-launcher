@@ -20,6 +20,17 @@ fixture Gain processor uses `4D47544553544741494E303030303031` for all three
 versions. Reserve a different ID for the native pilot. Neither machine has an
 approved test signer, disposable account or test location on record.
 
+## Native test approvals
+
+The register tracks public references only. Each decision covers the test signer,
+disposable account, allowed discovery and recovery locations, and distinct native
+class ID. Keep the scope unapproved until its evidence is reviewed.
+
+| Scope | Test environment | Current authorization |
+| --- | --- | --- |
+| Mac native pilot | Apple Silicon with OpenStudio and REAPER | Unapproved |
+| Windows native pilot | Zeus with Ableton Live | Unapproved |
+
 ## Public release inputs
 
 | Scope | Responsible role | Current authorization |

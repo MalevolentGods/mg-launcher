@@ -19,6 +19,8 @@ const controls = [
   "MG_DESKTOP_TEST_ID",
   "MG_DESKTOP_PHASE",
   "MGTEST PASS",
+  "MGSHOT ",
+  "window.mgCaptured=true",
   "MG_PHASE",
 ];
 const markers = [

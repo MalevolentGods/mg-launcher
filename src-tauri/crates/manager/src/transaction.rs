@@ -1,8 +1,9 @@
 use crate::{journal::Step, operation::Phase, store::*};
 use platform::roots::Root;
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::fs::File;
 use std::{
-    fs::File,
     io,
     path::{Path, PathBuf},
 };
@@ -96,8 +97,7 @@ pub fn observe(p: &Path) -> Result<Option<String>> {
     if !m.is_file() || m.is_symlink() {
         return Err(Error::Conflict);
     }
-    let mut file = File::open(p)?;
-    platform::roots::unique_file(&file)?;
+    let mut file = platform::roots::read_unique(p)?;
     let mut h = Sha256::new();
     io::copy(&mut file, &mut h)?;
     Ok(Some(hex::encode(h.finalize())))

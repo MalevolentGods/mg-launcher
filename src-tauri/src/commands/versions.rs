@@ -135,6 +135,7 @@ impl Session {
                 r.descriptor.product_id == *id && Some(&r.descriptor.version) == version.as_ref()
             }) && item.category == "plugin"
             {
+                let base = self.display_path(&base)?;
                 let parts=r.descriptor.components.iter().filter_map(|c|{
  let b=c.builds.iter().find(|b|b.target==NATIVE)?;
  let label=match c.role{Role::Vst3=>"VST3",Role::Presets=>"Factory presets",Role::Docs=>"Documentation",Role::Portable=>"Standalone"};
@@ -432,8 +433,13 @@ impl Session {
         self.intents
             .retain(|q, _| self.authority.binding(*q).is_some());
         self.intents.insert(quote, i);
+        let destinations = b
+            .destinations
+            .iter()
+            .map(|p| self.display_path(p))
+            .collect::<Result<Vec<_>>>()?;
         Ok(
-            json!({"backup":backup::get(&self.db,&b.product,true)?.map(|v|v.version.to_string()),"quoteId":quote,"action":b.action,"version":p.version,"components":b.closure,"removed":p.removed,"bytes":p.bytes,"peak":p.peak,"destination":b.destinations.first(),"destinations":b.destinations,"elevation":false,"healthy":p.healthy}),
+            json!({"backup":backup::get(&self.db,&b.product,true)?.map(|v|v.version.to_string()),"quoteId":quote,"action":b.action,"version":p.version,"components":b.closure,"removed":p.removed,"bytes":p.bytes,"peak":p.peak,"destination":destinations.first(),"destinations":destinations,"elevation":false,"healthy":p.healthy}),
         )
     }
 }

@@ -56,7 +56,74 @@ window.addEventListener("DOMContentLoaded", async () => {
       return;
     }
     await wait("catalog", () => button("Catalog verified"));
-    if (phase === "pause" || phase === "small") {
+    if (phase === "review" || phase === "review-small") {
+      const shot = async (name) => {
+        await document.fonts.ready;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (document.documentElement.scrollWidth > innerWidth + 1)
+          throw Error(name + " horizontal overflow at " + innerWidth);
+        const dlg = document.querySelector("dialog");
+        if (dlg && dlg.scrollWidth > dlg.clientWidth + 1)
+          throw Error("dialog overflow");
+        window.mgCaptured = false;
+        document.title = "MGTEST SHOT " + name;
+        await wait("capture " + name, () => window.mgCaptured);
+      };
+      await shot("discover");
+      await click("Library");
+      await shot("library");
+      await click("Discover");
+      (
+        await wait("Gain", () =>
+          [...document.querySelectorAll("button.tile")].find(
+            (b) => b.querySelector("strong")?.textContent === "Gain",
+          ),
+        )
+      ).click();
+      await wait("parts", () => document.querySelector(".parts"));
+      document.querySelector(".parts").scrollIntoView();
+      await shot("components");
+      const trigger = button("Install");
+      trigger.focus();
+      trigger.click();
+      const dlg = await wait("preview", () =>
+        document.querySelector("dialog[open]"),
+      );
+      if (
+        !dlg.textContent.includes("No administrator access") ||
+        !dlg.textContent.includes("Gain.vst3")
+      )
+        throw Error("missing scope");
+      if (document.activeElement !== button("Cancel", dlg))
+        throw Error("unsafe default focus");
+      if (dlg.scrollHeight > dlg.clientHeight + 1 || dlg.scrollTop > 0)
+        throw Error("install preview clipped");
+      if (dlg.textContent.includes("mg-desktop-"))
+        throw Error("private path in preview");
+      await shot("install");
+      await click("Cancel");
+      await wait("restore focus", () => document.activeElement === trigger);
+      await click("Settings");
+      scrollTo(0, 0);
+      await shot("settings");
+      await click("Check launcher");
+      const offer = await wait("offer", () =>
+        button("Simulate update to 0.2.0"),
+      );
+      offer.scrollIntoView();
+      await shot("update");
+      await click("Discover");
+      await click("Score");
+      await install();
+      await click("Downloads");
+      scrollTo(0, 0);
+      await wait("progress", () => row()?.querySelector("progress")?.value > 0);
+      await click("Pause", () => row());
+      await wait("paused", () => row()?.textContent.includes("paused"));
+      await shot("downloads");
+      await click("Cancel", () => row());
+      await wait("cancelled", () => row()?.textContent.includes("cancelled"));
+    } else if (phase === "pause" || phase === "small") {
       await click("Score");
       await install();
       if (phase === "small") {

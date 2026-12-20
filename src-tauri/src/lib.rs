@@ -43,6 +43,11 @@ pub fn run() {
             let builder = {
                 use tauri::Manager;
                 let phase = std::env::var("MG_DESKTOP_PHASE")?;
+                let builder = if phase == "review-small" {
+                    builder.inner_size(800., 560.)
+                } else {
+                    builder
+                };
                 let driver = include_str!("../../tests/fixtures/desktop-driver.js");
                 builder
                     .initialization_script(format!(
@@ -51,6 +56,10 @@ pub fn run() {
                     ))
                     .on_document_title_changed(|window, title| {
                         if let Some(result) = title.strip_prefix("MGTEST ") {
+                            if let Some(name) = result.strip_prefix("SHOT ") {
+                                review::snapshot(window, name);
+                                return;
+                            }
                             println!("Desktop {result}");
                             if result == "READY warm" {
                                 return;
@@ -101,6 +110,8 @@ fn rejects_navigation() {
     assert!(local(&"tauri://localhost/".parse().unwrap()))
 }
 pub mod protocol;
+#[cfg(feature = "desktop-test")]
+mod review;
 
 #[cfg(all(windows, feature = "desktop-test"))]
 fn peak_working_set() -> usize {

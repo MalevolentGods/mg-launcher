@@ -91,8 +91,13 @@ export function Product({
     setQuote(undefined);
     trigger.current?.focus();
   }
+  function componentNames(ids: string[]) {
+    return ids
+      .map((id) => p.parts?.find((part) => part.id === id)?.label ?? id)
+      .join(", ");
+  }
   async function confirm() {
-    if (!quote || busy) return;
+    if (!quote || busy || quote.elevation !== false) return;
     returnAfterInstall.current = quote.action === "install";
     setBusy(true);
     close();
@@ -248,7 +253,17 @@ export function Product({
       {plugin && p.parts?.length && (!p.installed || manage) ? (
         <PluginSelection
           key={[p.installed, ...(p.selected ?? [])].join(",")}
-          parts={p.parts}
+          parts={
+            location
+              ? p.parts.map((part) => ({
+                  ...part,
+                  location: part.location.replace(
+                    /^(Library|Alternate)(?=[/\\])/,
+                    location.path,
+                  ),
+                }))
+              : p.parts
+          }
           installed={!!p.installed}
           disabled={blocked || (!p.installed && offline)}
           review={(components) =>
@@ -337,17 +352,27 @@ export function Product({
           )}
           <dl>
             {[
-              ["Components", quote.components.join(", ") || "None"],
+              ["Components", componentNames(quote.components) || "None"],
               ...(quote.removed?.length
-                ? [["Remove", quote.removed.join(", ")]]
+                ? [["Remove", componentNames(quote.removed)]]
                 : []),
               ...(quote.action === "uninstall" && quote.backup
                 ? [["Remove backup", quote.backup]]
                 : []),
               ["Download", size(quote.bytes)],
               ["Peak disk space", size(quote.peak)],
-              ["Location", quote.destinations?.join("\n") ?? quote.destination],
-              ["Permissions", "Current user · No administrator access"],
+              [
+                "Test location",
+                quote.destinations?.join("\n") ?? quote.destination,
+              ],
+              [
+                "Permissions",
+                quote.elevation === false
+                  ? "Current user · No administrator access"
+                  : quote.elevation === true
+                    ? "Administrator access required. Cannot confirm in this test profile."
+                    : "Permissions unavailable. Cannot confirm this action.",
+              ],
             ].map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>
@@ -359,7 +384,9 @@ export function Product({
             <Button variant="ghost" onClick={close}>
               Cancel
             </Button>
-            <Button onClick={confirm}>Confirm</Button>
+            {quote.elevation === false && (
+              <Button onClick={confirm}>Confirm</Button>
+            )}
           </footer>
         </dialog>
       )}

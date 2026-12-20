@@ -4,7 +4,9 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use manager::store::{Error, Result};
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
-use std::{fs, path::Path};
+#[cfg(test)]
+use std::fs;
+use std::path::Path;
 const PUBLIC: &str =
     "untrusted comment: fixture only\nRWRNR1VQREFURUUIoHqpQXB/PrLblMiJeoCywRl0drbeITrCc999hsT/";
 #[derive(Deserialize)]
@@ -42,11 +44,10 @@ pub fn check(current: &str) -> Result<Option<Offer>> {
 }
 fn bounded(p: &Path) -> Result<Vec<u8>> {
     use std::io::Read;
-    if !p.symlink_metadata()?.is_file() {
-        return Err(Error::Conflict);
-    }
     let mut data = vec![];
-    fs::File::open(p)?.take(65537).read_to_end(&mut data)?;
+    platform::roots::read_unique(p)?
+        .take(65537)
+        .read_to_end(&mut data)?;
     if data.len() > 65536 {
         return Err(Error::Conflict);
     }
@@ -134,6 +135,19 @@ fn invalid_updater_inputs() {
     assert!(read(base, "1.0.0", PUBLIC).unwrap().is_none());
     assert!(read(base, "0.1.0", &PUBLIC.replace("oHqp", "dHqp")).is_err());
     let path = base.join("launcher-v1.json");
+    let alias = base.join("alias");
+    for name in [
+        "launcher-v1.json",
+        "windows-x86_64.txt",
+        "darwin-aarch64.txt",
+    ] {
+        fs::hard_link(base.join(name), &alias).unwrap();
+        assert!(
+            read(base, "0.1.0", PUBLIC).is_err(),
+            "accepted linked {name}"
+        );
+        fs::remove_file(&alias).unwrap();
+    }
     let feed = fs::read_to_string(&path).unwrap();
     for wrong in [
         "{}".into(),

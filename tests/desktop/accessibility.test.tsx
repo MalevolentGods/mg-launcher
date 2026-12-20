@@ -28,6 +28,7 @@ it("reviews and cancels by keyboard, restores focus and announces verification",
         destination: "Library",
         version: "2.0.0",
         bytes: 25,
+        elevation: false,
         peak: 50,
       };
     if (r.command === "verify")
@@ -85,6 +86,7 @@ it("completes a keyboard-only install with a named result and usable focus", asy
         components: ["portable"],
         destination: "Library",
         bytes: 2 ** 31 + 1,
+        elevation: false,
         peak: 2 ** 32 + 1,
       };
     if (r.command === "confirm") {

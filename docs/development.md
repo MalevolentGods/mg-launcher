@@ -202,3 +202,24 @@ and unsigned Windows development binaries. The report in `artifacts/story/releas
 identifies the binaries by SHA-256. A string scan cannot establish provenance.
 Production signatures, Windows account permissions, elevated helper identity
 and installer contents still require qualification.
+
+## Desktop review and readiness
+
+Run `npm run test:review` from a logged-in desktop with the other fixture
+services stopped. The test uses loopback ports 1432 and 1433, launches two
+disposable profiles and captures only the test WebView. Windows requires
+the signed-in interactive session for WebView2. Ordinary SSH sessions can
+fail with an invalid window handle. Images stay under
+`artifacts/review/<platform>/`. Run `node tests/fixtures/gallery.ts` after
+collecting both platform folders to rebuild `artifacts/review/index.html`.
+The [review](release/fixture-review.md) describes the checks and limitations.
+
+Run `npm run readiness` to rebuild `artifacts/story/readiness.md` and
+`artifacts/story/readiness.json`. Use `npm run readiness -- --check` to exit
+with code 1 when blockers remain. The report reads the task list, pilot
+register and qualification decision. It inventories expected evidence,
+rejects missing or duplicate task IDs and flags uncommitted changes. The
+current plan has 131 tasks. Reconcile the expected ID range when revising it.
+Approval rows require an explicit Approved status and separate supporting
+records. The best automatic outcome is REVIEW REQUIRED. File presence
+does not verify signatures, identity, revision agreement or test outcomes.

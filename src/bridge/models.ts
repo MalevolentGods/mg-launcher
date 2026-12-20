@@ -35,6 +35,7 @@ export type Snapshot = {
   lastSuccess?: number;
 };
 export type Quote = {
+  elevation: boolean;
   backup?: string;
   action: import("./client").Action;
   version?: string;

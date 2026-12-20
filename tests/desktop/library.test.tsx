@@ -13,7 +13,7 @@ const products = ["Score", "Utility", "Gain"].map((name, i) => ({
   favorite: false,
   revision: 0,
 }));
-function setup(unsupported = false) {
+function setup(unsupported = false, elevation: unknown = false) {
   const local = structuredClone(products);
   if (unsupported)
     Object.assign(local[0], {
@@ -34,6 +34,7 @@ function setup(unsupported = false) {
     if (r.command === "preview")
       return {
         quoteId: "q",
+        elevation,
         destination: "Test library",
         bytes: 123,
         peak: 456,
@@ -74,3 +75,18 @@ it("explains an incompatible target without offering Install", async () => {
   expect(screen.getByText("No compatible processor build")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
 });
+
+it.each([true, null, "false"])(
+  "blocks an unsupported or unknown permission requirement (%s)",
+  async (elevation) => {
+    const { user, api } = setup(false, elevation);
+    await user.click(await screen.findByText("Score"));
+    await user.click(screen.getByRole("button", { name: "Install" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      /cannot confirm/i,
+    );
+    expect(screen.queryByText("Confirm")).toBeNull();
+    expect(screen.queryByText(/No administrator access/)).toBeNull();
+    expect(api.mock.calls.some(([r]) => r.command === "confirm")).toBe(false);
+  },
+);

@@ -1,7 +1,7 @@
 # MG Launcher qualification review
 
 **Release blocked.** This is a development review of 0.1.0 based on
-`935ae93` plus local changes. The fixture runs used Apple Silicon macOS
+`f713060` plus local changes. The fixture runs used Apple Silicon macOS
 27.2 and Windows 11 x64 build 22631 on Zeus. They used a disposable library,
 synthetic signing identities and a loopback catalog. The Mac app uses ad hoc
 signing. The Windows app is unsigned. No production action is authorized by
@@ -61,6 +61,13 @@ Both platforms passed the disposable journey and development binary audit.
 | --- | --- |
 | Mac arm64 | `7f7392d03531a2361907066876dd0d8af1af8c3bc0d143559854790cc9225ab9` |
 | Zeus x64 | `d85d553128ac987823bee7e3bdf1d01a29c69d6fc4be7db692b8d40cee20b226` |
+
+## Desktop and security follow-up
+
+The [fixture review](fixture-review.md) covers both rendered sizes on Mac
+and Zeus, permission disclosure, update inputs and recovery. The local
+[readiness inventory](../../artifacts/story/readiness.md) lists missing
+evidence and open tasks. No approval status changed during this review.
 
 ## Scenarios
 

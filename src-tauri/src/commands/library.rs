@@ -290,7 +290,7 @@ impl Desktop {
                         let folder = s
                             .location(None)
                             .ok()
-                            .and_then(|r| r.check().ok().map(|p| p.to_owned()));
+                            .and_then(|r| r.check().ok().and_then(|p| s.display_path(p).ok()));
                         Ok(
                             json!({"profile":"Isolated test profile","retryAt":retry_at,"revision":revision,"status":status,"lastSuccess":last,"products":products,"folder":folder,"operations":manager::queue::snapshot(&s.db)?}),
                         )
@@ -435,7 +435,15 @@ impl Session {
             |r| r.get(0),
         )?;
         self.location(Some(id.parse().map_err(|_| Error::Conflict)?))?;
-        Ok(json!({"rootId":id,"path":path}))
+        Ok(json!({"rootId":id,"path":self.display_path(path)?}))
+    }
+    // Never send private temporary paths or OS user names to the display.
+    // Authority continues to use native root IDs and absolute paths.
+    fn display_path(&self, path: &Path) -> Result<PathBuf> {
+        Ok(path
+            .strip_prefix(&self.profile)
+            .map_err(|_| Error::Conflict)?
+            .to_owned())
     }
     fn location(&self, id: Option<Uuid>) -> Result<Root> {
         let r = self.db.location(id, OWNER)?;

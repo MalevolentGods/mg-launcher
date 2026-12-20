@@ -74,6 +74,7 @@ function fixture() {
             components: ["vst3"],
             version: "3.0.0",
             bytes: 0,
+            elevation: false,
             peak: 23,
           }
         : null,

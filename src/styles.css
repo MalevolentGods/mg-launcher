@@ -442,3 +442,23 @@ dialog p {
 .setting > div {
   min-width: 0;
 }
+
+.parts .setting small,
+.parts .setting strong {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-height: 650px) {
+  .parts .setting {
+    padding: 14px 0;
+  }
+  dialog {
+    padding: 20px 24px;
+  }
+  dialog dl {
+    margin: 12px 0 16px;
+  }
+  dialog dl > div {
+    padding: 8px 0;
+  }
+}

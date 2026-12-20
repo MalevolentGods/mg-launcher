@@ -1,0 +1,39 @@
+# Desktop and security review
+
+Reviewed the isolated development workspace based on `f713060`. Release remains blocked.
+The runs used an Apple Silicon Mac and Windows 11 x64 on Zeus. Both used synthetic
+identities and disposable folders. No system helper, real host, production signer,
+installer or publishing workflow ran.
+
+## Desktop observations
+
+The [local gallery](../../artifacts/review/index.html) contains seven views at
+800 × 560 and 1152 × 768 for each platform. WebKit captured the Mac window
+contents. WebView2 captured the hidden test window in the signed-in Windows
+session. The comparison covers the rendered client area. It does not measure
+window decorations, screen-reader use, high-contrast modes or continuous resizing.
+
+| Area | Initial observation | Result after changes |
+| --- | --- | --- |
+| Discover and Library | Navigation and filters fit the minimum width. More products require vertical scrolling. | Both widths passed the horizontal overflow check. |
+| Gain components | Temporary prefixes repeated on every row and exposed profile paths. The Windows byte counts wrapped. | The profile root and component path stay visible. Byte counts fit on one line. |
+| Installation | Focus on Cancel scrolled the heading out of view on Mac. Windows showed the low-level path prefix and cramped controls. | The title, selected components, space, destination, permission and buttons fit at both sizes. Cancel has initial focus and restores focus to Install. |
+| Updates | The offer lacked its release notes. | Settings shows the notes and offered version. Two explicit checks per platform downloaded no packages. |
+| Downloads | A paused transfer needs clear recovery controls. | The exercise waited for nonzero progress, paused Score, verified Resume and Cancel in the captures and cancelled the operation. |
+
+The renderer suite covers keyboard interaction and recovery guidance. The
+automated walkthrough cannot substitute for the three uncoached answers from
+each first-time participant in T128.
+
+## Security findings
+
+| Boundary | Review and evidence | Remaining risk |
+| --- | --- | --- |
+| Installation and permission | The dialog previously asserted current-user access regardless of the quote. Three negative renderer tests reproduced the issue. Only a boolean false now permits confirmation. System scope remains rejected by the Rust dispatcher. | Production escalation and caller identity need a signed helper and disposable accounts. |
+| Paths and ownership | The bridge strips the validated fixture profile prefix for display. The native plan retains absolute destinations, root IDs and ownership checks. A late competing bundle blocked removal and reversal until cleared. | Real scan roots, protected inventory and concurrent host access remain unqualified. |
+| Updates | The local manifest accepted a second hard link in the initial test. The reader now rejects linked inputs for the feed and both payloads. The plugin checks a fixed loopback origin, disallows redirects, and compares the offer, signature and payload before simulated activation. | HTTP is development-only. The local read limit does not establish a bound on the plugin's network buffering. Production HTTPS, trust roots, real package limits and installer handoff need separate verification. |
+| Recovery | Both systems rejected a corrupt update, recovered an interrupted transaction and preserved the populated library. The ownership suite covers refusal, replay and missing acknowledgements. | Separate physical volumes and privileged recovery have no qualifying evidence. |
+| Test instrumentation | The capture code is compiled only for the desktop-test feature. The audit scans ordinary development builds for automation and capture markers and checks the disabled helper and local-only capabilities. | A marker scan cannot prove the absence of every test path. Repeat the audit against signed installers. |
+
+Run the [development checks](../development.md) to reproduce the observations.
+The [pilot register](pilots.md) records the outstanding decisions.

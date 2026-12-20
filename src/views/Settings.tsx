@@ -20,6 +20,7 @@ export function Settings({
   const [offer, offerUpdate] = useState<{
       updateId: string;
       version: string;
+      notes?: string;
     }>(),
     [message, setMessage] = useState("");
   async function check() {
@@ -97,7 +98,7 @@ export function Settings({
         <div>
           <h2>Launcher update rehearsal</h2>
           <p>Check signed test data without replacing the app.</p>
-          <p role="status">{message}</p>
+          <p role="status">{offer?.notes || message}</p>
         </div>
         {offer ? (
           <Button onClick={apply}>Simulate update to {offer.version}</Button>
