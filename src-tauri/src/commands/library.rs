@@ -32,6 +32,7 @@ use tauri::{State, WebviewWindow, ipc::Channel};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 use versions::Intent;
+const TRANSFER_SLOTS: u32 = 2;
 const OWNER: &str = "development";
 const FEED: Feed = Feed {
     key_id: "catalog",
@@ -172,24 +173,24 @@ impl Desktop {
                 channel: None,
             }),
             refreshing: AtomicBool::new(false),
-            slots: tokio::sync::Semaphore::new(2),
+            slots: tokio::sync::Semaphore::new(TRANSFER_SLOTS as usize),
         })
     }
     async fn refresh(&self) -> Reply {
-        if !manager::schedule::allowed(&self.session.lock().await.db, now() as i64, true)? {
-            return Err(fail(Code::Throttled));
-        }
-        let tag: Option<String> = self
-            .session
-            .lock()
-            .await
-            .db
-            .conn()
-            .query_row("SELECT etag FROM library", [], |r| r.get(0))
-            .map_err(Error::from)?;
-        if self.refreshing.swap(true, Ordering::SeqCst) {
-            return Ok(json!("refresh"));
-        }
+        let tag: Option<String> = {
+            let s = self.session.lock().await;
+            if !manager::schedule::allowed(&s.db, now() as i64, true)? {
+                return Err(fail(Code::Throttled));
+            }
+            let tag =
+                s.db.conn()
+                    .query_row("SELECT etag FROM library", [], |r| r.get(0))
+                    .map_err(Error::from)?;
+            if self.refreshing.swap(true, Ordering::SeqCst) {
+                return Ok(json!("refresh"));
+            }
+            tag
+        };
         let input = root(tag.as_deref()).await;
         let mut s = self.session.lock().await;
         self.refreshing.store(false, Ordering::SeqCst);
@@ -264,7 +265,17 @@ impl Desktop {
                 let items = library::items(&s.db, cached.as_ref(), os())?;
                 match request {
                     Request::CheckLauncher {} => s.launcher(None),
-                    Request::ApplyLauncher { update_id } => s.launcher(Some(update_id)),
+                    Request::ApplyLauncher { update_id } => {
+                        // Never wait for a worker that may itself need this session lock.
+                        let _slots = self
+                            .slots
+                            .try_acquire_many(TRANSFER_SLOTS)
+                            .map_err(|_| fail(Code::Busy))?;
+                        if self.refreshing.load(Ordering::SeqCst) {
+                            return Err(fail(Code::Busy));
+                        }
+                        s.launcher(Some(update_id))
+                    }
                     Request::Snapshot {} => {
                         let retry_at: Option<i64> =
                             s.db.conn()
@@ -506,6 +517,28 @@ mod tests {
     use super::*;
     async fn call(d: &Desktop, r: Value) -> Reply {
         d.handle(serde_json::from_value(r).unwrap()).await
+    }
+    #[tokio::test]
+    #[ignore = "requires synthetic launcher vectors"]
+    async fn updater_refuses_active_workers_and_refresh() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = Desktop::open(tmp.path().canonicalize().unwrap()).unwrap();
+        let offer = call(&d, json!({"command":"checkLauncher"})).await.unwrap();
+        let apply = json!({"command":"applyLauncher","updateId":offer["updateId"]});
+        // Simulate a paused operation whose transfer worker is still draining.
+        let slot = d.slots.acquire().await.unwrap();
+        assert!(matches!(
+            call(&d, apply.clone()).await.unwrap_err().code,
+            Code::Busy
+        ));
+        drop(slot);
+        d.refreshing.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            call(&d, apply.clone()).await.unwrap_err().code,
+            Code::Busy
+        ));
+        d.refreshing.store(false, Ordering::SeqCst);
+        assert_eq!(call(&d, apply).await.unwrap(), "simulated");
     }
     #[tokio::test]
     #[ignore = "run with the isolated fixture journey"]

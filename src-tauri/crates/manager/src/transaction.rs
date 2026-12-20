@@ -102,13 +102,54 @@ pub fn observe(p: &Path) -> Result<Option<String>> {
     io::copy(&mut file, &mut h)?;
     Ok(Some(hex::encode(h.finalize())))
 }
-pub(crate) fn move_checked(root: &Root, src: &str, dst: &str, expected: &str) -> Result<()> {
+/// A journal entry records intent, not continuing permission to move a path.
+/// Recheck the active generation and overlapping claims on the same root.
+pub(crate) fn check_claim(db: &Store, op: &str, root: &Root, live: &str) -> Result<()> {
+    let (source, current, committed): (Option<String>, Option<String>, bool) =
+        db.conn().query_row(
+            "SELECT o.source,i.generation,o.phase='committed'
+         FROM operations o LEFT JOIN installations i ON o.product=i.product WHERE o.id=?",
+            [op],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+    if !committed && source != current {
+        return Err(Error::Conflict);
+    }
+    if let Some(id) = &current {
+        crate::verify::check_owner(db, id)?;
+    }
+    let normalized = crate::archive::normalized(live);
+    if db
+        .conn()
+        .prepare(
+            "SELECT 1 FROM active_ownership WHERE root=?1 AND generation IS NOT ?2
+         AND (normalized=?3 OR instr(normalized,?3||'/')=1 OR instr(?3,normalized||'/')=1)",
+        )?
+        .exists(rusqlite::params![
+            root.id().to_string(),
+            current,
+            normalized
+        ])?
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+pub(crate) fn move_checked(
+    root: &Root,
+    src: &str,
+    dst: &str,
+    expected: &str,
+    guard: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let (from, to) = (path(root, src)?, path(root, dst)?);
     if observe(&from)?.as_deref() != Some(expected) || observe(&to)?.is_some() {
         return Err(Error::Conflict);
     }
     #[cfg(unix)]
     File::open(&from)?.sync_all()?;
+    guard()?;
+    root.check()?;
     platform::roots::move_exclusive(&from, &to)?;
     flush(&from)?;
     flush(&to)?;
@@ -174,13 +215,17 @@ pub fn apply(
     for (i, c) in changes.iter().enumerate() {
         c.preflight()?;
         if let Some(hash) = &c.before {
-            guard()?;
-            move_checked(c.root, c.live, c.undo, hash)?;
+            move_checked(c.root, c.live, c.undo, hash, || {
+                guard()?;
+                check_claim(db, op, c.root, c.live)
+            })?;
             checkpoint(db, "outgoing")
         }
         if let (Some(hash), Some(stage)) = (&c.after, c.staged) {
-            guard()?;
-            move_checked(c.root, stage, c.live, hash)?;
+            move_checked(c.root, stage, c.live, hash, || {
+                guard()?;
+                check_claim(db, op, c.root, c.live)
+            })?;
             checkpoint(db, "incoming")
         }
         db.observed(op, i as i64, false)?;
@@ -198,6 +243,9 @@ pub fn apply(
     }
     checkpoint(db, "verified");
     guard()?;
+    for c in changes {
+        check_claim(db, op, c.root, c.live)?;
+    }
     let tx = db.db.transaction()?;
     commit(&tx)?;
     if tx.execute(

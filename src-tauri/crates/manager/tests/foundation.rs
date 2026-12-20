@@ -195,21 +195,33 @@ fn extraction_is_bounded_and_private() {
 
 #[test]
 fn second_component_recovery_is_guarded_and_repeatable() {
-    for stop in 0..13 {
-        let rig = Rig::new();
-        let dbpath = rig.path().join("multi.db");
-        let mut db = Store::open(&dbpath).unwrap();
+    // The parent owns the temporary directory. Exit the child without
+    // unwinding Rust destructors or closing SQLite through its normal path.
+    if let Ok(stop) = std::env::var("MG_TEST_CRASH_AT") {
+        let stop = stop.parse::<usize>().unwrap();
+        let base = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let tmp = std::env::temp_dir().canonicalize().unwrap();
+        assert_eq!(base.parent(), Some(tmp.as_path()));
+        assert!(
+            base.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("mg-crash-")
+        );
+        assert_eq!(base.read_dir().unwrap().count(), 0);
+        let mut db = Store::open(&base.join("multi.db")).unwrap();
         let roots = ["first", "second"].map(|folder| {
-            let base = rig.path().join(folder);
-            fs::create_dir(&base).unwrap();
+            let dir = base.join(folder);
+            fs::create_dir(&dir).unwrap();
             for (name, value) in [
                 ("live", "damaged"),
                 ("incoming", "verified"),
                 ("user", "mine"),
             ] {
-                fs::write(base.join(name), value).unwrap();
+                fs::write(dir.join(name), value).unwrap();
             }
-            let root = Root::portable(&base).unwrap();
+            let root = Root::portable(&dir).unwrap();
             db.remember_portable(&root, "tester").unwrap();
             root
         });
@@ -226,25 +238,46 @@ fn second_component_recovery_is_guarded_and_repeatable() {
             .unwrap()
         });
         let mut n = 0;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            transaction::apply(
-                &mut db,
-                &op,
-                &changes,
-                || Ok(()),
-                |_, _| {
-                    if n == stop {
-                        panic!("interruption");
-                    }
-                    n += 1
-                },
-                |_| Ok(()),
-            )
-            .unwrap()
-        }));
-        assert!(result.is_err());
-        drop(db);
+        transaction::apply(
+            &mut db,
+            &op,
+            &changes,
+            || Ok(()),
+            |_, _| {
+                if n == stop {
+                    std::process::exit(86);
+                }
+                n += 1;
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        panic!("missing crash boundary");
+    }
+    for stop in 0..13 {
+        let rig = tempfile::Builder::new()
+            .prefix("mg-crash-")
+            .tempdir()
+            .unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(rig.path())
+            .env("MG_TEST_CRASH_AT", stop.to_string())
+            .args([
+                "--exact",
+                "second_component_recovery_is_guarded_and_repeatable",
+            ])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(86), "boundary {stop}");
+        let dbpath = rig.path().join("multi.db");
+        let roots =
+            ["first", "second"].map(|folder| Root::portable(&rig.path().join(folder)).unwrap());
         let mut db = Store::open(&dbpath).unwrap();
+        let op: String = db
+            .conn()
+            .query_row("SELECT id FROM operations", [], |row| row.get(0))
+            .unwrap();
         if stop == 8 {
             let missing = rig.path().join("second");
             let disconnected = rig.path().join("missing");
@@ -270,5 +303,75 @@ fn second_component_recovery_is_guarded_and_repeatable() {
                 assert!(!dir.join("undo").exists());
             }
         }
+    }
+}
+
+#[test]
+fn late_ownership_conflicts_stop_moves_and_reversal() {
+    for boundary in ["replacing", "outgoing", "incoming", "committed"] {
+        let rig = Rig::new();
+        let base = rig.path().join("volume");
+        fs::create_dir(&base).unwrap();
+        let root = Root::portable(&base).unwrap();
+        let path = rig.path().join("library.db");
+        let mut db = Store::open(&path).unwrap();
+        db.remember_portable(&root, "tester").unwrap();
+        let op = test_operation(&mut db).unwrap();
+        fs::write(base.join("live"), "old").unwrap();
+        fs::write(base.join("stage"), "new").unwrap();
+        let change = transaction::Change::new(
+            &root,
+            "live",
+            Some("stage"),
+            "undo",
+            Some(catalog::sha(b"old")),
+            Some(catalog::sha(b"new")),
+        )
+        .unwrap();
+        let result = transaction::apply(
+            &mut db,
+            &op,
+            &[change],
+            || Ok(()),
+            |db, event| {
+                if event == boundary {
+                    db.conn().execute_batch("
+                INSERT INTO generations VALUES('foreign','other','Other','game','1',X'00','[]','[]');
+                INSERT INTO installations VALUES('other','foreign','1','ready',1);
+                INSERT INTO components SELECT 'foreign','portable',id,'live',NULL,lower(hex(zeroblob(32))),X'00',lower(hex(zeroblob(32))) FROM roots;
+                INSERT INTO owned SELECT 'foreign','portable',id,'Live','LIVE','file',3,lower(hex(zeroblob(32))),420,NULL FROM roots;
+                INSERT INTO active_ownership SELECT id,'LIVE','foreign' FROM roots;").unwrap();
+                }
+            },
+            |_| Ok(()),
+        );
+        assert_eq!(result.is_ok(), boundary == "committed", "{boundary}");
+        let live = || fs::read_to_string(base.join("live")).ok();
+        let expected = match boundary {
+            "replacing" => Some("old"),
+            "outgoing" => None,
+            _ => Some("new"),
+        };
+        assert_eq!(live().as_deref(), expected);
+        drop(db);
+        let mut db = Store::open(&path).unwrap();
+        if boundary != "replacing" {
+            assert!(recovery::reconcile(&mut db, &op, "tester", || Ok(())).is_err());
+            assert_eq!(live().as_deref(), expected);
+            assert_eq!(fs::read(base.join("undo")).unwrap(), b"old");
+        }
+        db.conn()
+            .execute("DELETE FROM installations WHERE product='other'", [])
+            .unwrap();
+        recovery::reconcile(&mut db, &op, "tester", || Ok(())).unwrap();
+        assert_eq!(
+            live().unwrap(),
+            if boundary == "committed" {
+                "new"
+            } else {
+                "old"
+            }
+        );
+        assert!(!base.join("undo").exists());
     }
 }

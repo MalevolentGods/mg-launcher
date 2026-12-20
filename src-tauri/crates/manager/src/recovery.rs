@@ -1,6 +1,6 @@
 use crate::{
     store::*,
-    transaction::{flush, move_checked, observe, path},
+    transaction::{check_claim, flush, move_checked, observe, path},
 };
 use rusqlite::params;
 pub fn reconcile(
@@ -42,6 +42,10 @@ pub fn reconcile(
         let undo: String = row.get(3)?;
         let before: Option<String> = row.get(4)?;
         let after: Option<String> = row.get(5)?;
+        let mut authorize = || {
+            guard()?;
+            check_claim(db, op, &root, &live)
+        };
         let live_path = path(&root, &live)?;
         let undo_path = path(&root, &undo)?;
         let current = observe(&live_path)?;
@@ -51,10 +55,10 @@ pub fn reconcile(
                 return Err(Error::Conflict);
             }
             if saved.is_some() {
-                guard()?;
                 if observe(&path(&root, &undo)?)? != before {
                     return Err(Error::Conflict);
                 }
+                authorize()?;
                 if undo_path.is_dir() {
                     std::fs::remove_dir_all(&undo_path)?;
                 } else {
@@ -77,12 +81,16 @@ pub fn reconcile(
             if current != after {
                 return Err(Error::Conflict);
             }
-            guard()?;
-            move_checked(&root, &live, stage.as_deref().ok_or(Error::Conflict)?, hash)?;
+            move_checked(
+                &root,
+                &live,
+                stage.as_deref().ok_or(Error::Conflict)?,
+                hash,
+                &mut authorize,
+            )?;
         }
         if let Some(hash) = &before {
-            guard()?;
-            move_checked(&root, &undo, &live, hash)?;
+            move_checked(&root, &undo, &live, hash, authorize)?;
         }
         if observe(&live_path)? != before {
             return Err(Error::Conflict);

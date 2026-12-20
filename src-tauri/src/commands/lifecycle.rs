@@ -61,6 +61,25 @@ async fn lifecycle() {
         fs::create_dir(&profile).unwrap();
     }
     let d = &Desktop::open(profile.clone()).unwrap();
+    if phase == "reopen-library" {
+        let before = fs::read_to_string(profile.join("handoff.sha256")).unwrap();
+        assert_eq!(library_fingerprint(d, &profile).await, before);
+        assert!(
+            call(d, json!({"command":"checkLauncher"}))
+                .await
+                .unwrap()
+                .is_null()
+        );
+        let score = item(d, SCORE).await;
+        assert_eq!(score["favorite"], true);
+        assert_eq!(score["pin"], "2.0.0");
+        assert_eq!(score["backup"], "1.0.0");
+        assert_eq!(score["automatic"], true);
+        println!(
+            "Populated library and retained archives unchanged across simulated launcher update"
+        );
+        return;
+    }
     let refresh = call(d, json!({"command":"refresh"})).await;
     assert_eq!(
         refresh.is_err(),
@@ -293,6 +312,32 @@ async fn lifecycle() {
         "manual" => {
             change(d, SCORE, "update", json!({})).await;
             assert_eq!(item(d, SCORE).await["installed"], "2.0.0");
+            pref(d, SCORE, json!({"type":"favorite","value":true})).await;
+            pref(d, SCORE, json!({"type":"pinCurrent"})).await;
+            change(d, GAIN, "install", json!({"components":["presets","docs"]})).await;
+            fs::write(&personal, "personal").unwrap();
+            let first = call(d, json!({"command":"checkLauncher"})).await.unwrap();
+            let offer = call(d, json!({"command":"checkLauncher"})).await.unwrap();
+            let fingerprint = library_fingerprint(d, &profile).await;
+            assert!(
+                call(
+                    d,
+                    json!({"command":"applyLauncher","updateId":first["updateId"]})
+                )
+                .await
+                .is_err()
+            );
+            assert_eq!(
+                call(
+                    d,
+                    json!({"command":"applyLauncher","updateId":offer["updateId"]})
+                )
+                .await
+                .unwrap(),
+                "simulated"
+            );
+            assert_eq!(library_fingerprint(d, &profile).await, fingerprint);
+            fs::write(profile.join("handoff.sha256"), fingerprint).unwrap();
             return;
         }
         "pause" => {
@@ -426,10 +471,39 @@ async fn lifecycle() {
             assert!(submit(d, &stale).await.is_err());
             pref(d, GAIN, json!({"type":"unpin"})).await;
             let marker = profile.join("fixture-gain.busy");
-            fs::write(&marker, "scanner").unwrap();
+            fs::write(&marker, "host").unwrap();
             let q = preview(d, GAIN, "update", json!({})).await.unwrap();
             let op = submit(d, &q).await.unwrap();
-            assert_eq!(item(d, GAIN).await["installed"], "1.0.0");
+            for (state, reason) in [
+                ("host", "host"),
+                ("scanner", "scanner"),
+                ("unknown", "verify"),
+            ] {
+                if state != "host" {
+                    fs::write(&marker, state).unwrap();
+                    assert_eq!(
+                        call(
+                            d,
+                            json!({"command":"control","operationId":op,"action":"retry"})
+                        )
+                        .await
+                        .unwrap(),
+                        op
+                    );
+                }
+                let snap = call(d, json!({"command":"snapshot"})).await.unwrap();
+                let row = snap["operations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v["id"] == op)
+                    .unwrap();
+                assert_eq!(row["phase"], "waiting");
+                assert!(row["guidance"].as_str().unwrap().contains(reason), "{row}");
+                assert_eq!(row["bytes"], 0);
+                assert_eq!(item(d, GAIN).await["installed"], "1.0.0");
+                assert_eq!(item(d, UTILITY).await["health"], "ready");
+            }
             fs::remove_file(marker).unwrap();
             call(
                 d,
@@ -511,6 +585,12 @@ async fn lifecycle() {
             assert!(submit(d, &quote).await.is_err());
             assert_eq!(item(d, SCORE).await["health"], "recovering");
             assert_eq!(item(d, UTILITY).await["health"], "ready");
+            let probe = std::process::Command::new(bin(&profile, "Utility"))
+                .output()
+                .unwrap();
+            assert!(
+                probe.status.success() && String::from_utf8_lossy(&probe.stdout).contains("1.0.0")
+            );
             assert_eq!(item(d, SCORE).await["backup"], "2.0.0");
         }
         "rescue" => {
@@ -617,4 +697,16 @@ async fn updater_rehearsal() {
     drop(d);
     let d = Desktop::open(profile).unwrap();
     assert!(call(&d, check).await.unwrap().is_null());
+}
+
+// Include preferences, component selections, queue, paths, active files,
+// personal neighbors and every retained payload. Persist only a digest.
+async fn library_fingerprint(d: &Desktop, profile: &Path) -> String {
+    let snapshot = call(d, json!({"command":"snapshot"})).await.unwrap();
+    let trees = ["Library", "Alternate", "library.payloads"].map(|name| {
+        manager::transaction::observe(&profile.join(name))
+            .unwrap()
+            .unwrap()
+    });
+    catalog::sha(&serde_json::to_vec(&(snapshot, trees)).unwrap())
 }

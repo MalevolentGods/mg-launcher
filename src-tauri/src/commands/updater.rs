@@ -21,11 +21,21 @@ impl Session {
             if self.offer.as_ref() != Some(&(id, offer.digest)) {
                 return Err(fail(Code::StaleQuote));
             }
-            if self.db.conn().prepare("SELECT 1 FROM operations WHERE phase NOT IN ('paused','cancelled','failed','complete','waiting')").map_err(Error::from)?.exists([]).map_err(Error::from)?{return Err(fail(Code::Busy))}
-            self.db
-                .conn()
-                .execute("UPDATE fixture_launcher SET version=?", [offer.version])
+            // Transfers sync payloads before committing their cursors. Flush
+            // SQLite while the session and all worker permits are held.
+            let db = self.db.conn();
+            db.cache_flush().map_err(Error::from)?;
+            let changed = db
+                .execute(
+                    "UPDATE fixture_launcher SET version=? WHERE id=1 AND version=?
+                 AND NOT EXISTS (SELECT 1 FROM operations WHERE phase NOT IN
+                 ('paused','cancelled','failed','complete','waiting'))",
+                    params![offer.version, current],
+                )
                 .map_err(Error::from)?;
+            if changed != 1 {
+                return Err(fail(Code::Busy));
+            }
             self.offer = None;
             self.emit();
             return Ok(json!("simulated"));

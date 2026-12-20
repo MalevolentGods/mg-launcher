@@ -441,10 +441,31 @@ impl Session {
         )
     }
 }
-pub(super) fn clear(profile: &Path, id: &str) -> Result<()> {
-    if profile.join(format!("{id}.busy")).try_exists()? {
-        return Err(Error::Io(std::io::ErrorKind::ResourceBusy.into()));
+// Only simulated host state lives here. Unknown or inaccessible observations
+// defer writes and never supply text, commands or paths to the renderer.
+fn obstruction(profile: &Path, id: &str) -> Option<&'static str> {
+    use std::io::Read;
+    let path = profile.join(format!("{id}.busy"));
+    let unknown = Some("Unable to verify host activity. Check the test profile and retry.");
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Ok(m) if m.is_file() && m.len() <= 16 => (),
+        _ => return unknown,
     }
+    let mut state = Vec::new();
+    if fs::File::open(path)
+        .and_then(|f| f.take(17).read_to_end(&mut state))
+        .is_err()
+    {
+        return unknown;
+    }
+    match state.as_slice() {
+        b"host" => Some("Close the test host, then retry."),
+        b"scanner" => Some("Wait for the test scanner to finish, then retry."),
+        _ => unknown,
+    }
+}
+pub(super) fn clear(profile: &Path, id: &str) -> Result<()> {
     let name = match id {
         "fixture-score" => "Score",
         "fixture-utility" => "Utility",
@@ -457,8 +478,20 @@ pub(super) fn clear(profile: &Path, id: &str) -> Result<()> {
         format!("{name}.app/Contents/MacOS/{name}")
     };
     let paths = ["Library", "Alternate"].map(|base| profile.join(base).join(&rel));
-    if paths.iter().any(|p| p.exists()) {
-        platform::launch::ensure_idle(&paths)?;
+    let busy = || Error::Io(std::io::ErrorKind::ResourceBusy.into());
+    if obstruction(profile, id).is_some() {
+        return Err(busy());
+    }
+    let mut present = false;
+    for path in &paths {
+        match path.symlink_metadata() {
+            Ok(m) if m.is_file() => present = true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            _ => return Err(busy()),
+        }
+    }
+    if present {
+        platform::launch::ensure_idle(&paths).map_err(|_| busy())?;
     }
     Ok(())
 }
@@ -567,7 +600,8 @@ impl Desktop {
                 _ => "transfer",
             };
             let guidance = if busy {
-                "Close the test host or scanner, then retry."
+                obstruction(&s.profile, &i.id)
+                    .unwrap_or("Close the running test application and retry.")
             } else {
                 e.message
             };
@@ -739,4 +773,27 @@ impl Desktop {
             let _ = self.confirm(q, Uuid::new_v4()).await;
         }
     }
+}
+
+#[test]
+fn fixture_busy_probe_defers_on_uncertainty() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let marker = base.join("fixture-gain.busy");
+    for state in ["host", "scanner", "unknown", ""] {
+        fs::write(&marker, state).unwrap();
+        assert!(clear(base, "fixture-gain").is_err());
+        assert!(clear(base, "fixture-score").is_ok());
+    }
+    fs::remove_file(&marker).unwrap();
+    fs::create_dir(&marker).unwrap();
+    assert!(clear(base, "fixture-gain").is_err());
+    fs::remove_dir(&marker).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(base.join("absent"), &marker).unwrap();
+        assert!(clear(base, "fixture-gain").is_err());
+        fs::remove_file(&marker).unwrap();
+    }
+    assert!(clear(base, "fixture-gain").is_ok());
 }

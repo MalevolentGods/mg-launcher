@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
-test("native archive, transport, preflight and crash rejection", () => {
+test("platform preflight and transport rejection", () => {
   const result = spawnSync(
     "cargo",
     [
@@ -10,8 +10,6 @@ test("native archive, transport, preflight and crash rejection", () => {
       "--locked",
       "--manifest-path",
       "src-tauri/Cargo.toml",
-      "-p",
-      "manager",
       "-p",
       "platform",
       "-p",

@@ -154,3 +154,20 @@ On Zeus, the 2,149,081,282-byte fixture peaked at 42,876,928 bytes
 fixture peaked at 36,298,752 bytes (34.6 MiB). These are development
 measurements for the instrumented build based on `714f512`. See the
 local report in `artifacts/story/profile.md` for individual phases.
+
+## Recovery and update checks
+
+Run `node --test tests/integration/busy.test.ts tests/integration/crash.test.ts`
+to check simulated busy states, interrupted ownership changes and helper
+receipts. The crash test starts fresh child processes and exits each one at a
+different journal boundary. Exit code 86 is expected only from those children.
+Their parent reopens the databases and verifies the files. Both roots are
+temporary directories on one volume. No system helper is registered.
+
+`npm run test:journey` also simulates a scanner appearing during a move,
+runs Utility while Score is recovering, and verifies a populated library
+across a simulated launcher update. The update waits for idle workers and
+catalog refresh, then flushes SQLite before changing its profile-local version.
+The fixture compares the library snapshot and file hashes before application
+and after restart. See the [qualification review](release/qualification.md)
+for the remaining platform checks.

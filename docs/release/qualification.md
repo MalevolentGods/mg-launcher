@@ -1,0 +1,84 @@
+# MG Launcher qualification review
+
+**Release blocked.** This is a development review of 0.1.0 based on
+`4465963` plus local changes. The fixture runs used Apple Silicon macOS
+27.2 and Windows 11 x64 build 22631 on Zeus. They used a disposable library,
+synthetic signing identities and a loopback catalog. The Mac app uses ad hoc
+signing. The Windows app is unsigned. No production action is authorized by
+this report. See the [pilot register](pilots.md) for missing approvals.
+
+The [specification](../../specs/001-mg-launcher/spec.md) defines the scenarios.
+The [quickstart](../../specs/001-mg-launcher/quickstart.md) defines runs A–J.
+The observations below cover both fixture platforms unless a narrower scope
+is stated. Automated renderer tests ran on Mac. A result for a simulated
+host, test volume or inert updater cannot qualify its native counterpart.
+
+## Scenarios
+
+| ID | Expected result | Observed development evidence and gaps |
+| --- | --- | --- |
+| 1.1 | Search, combined filters and saved favorites | Renderer tests covered filtering. A favorite survived restart and uninstall. |
+| 1.2 | Install to selected folder and offer launch | Score and Utility installed without login. Default and alternate roots stayed separate. |
+| 1.3 | Explain and block incompatible builds | Manager rejected mismatched targets. Renderer withheld Install. |
+| 1.4 | Offline use independent of the launcher | Both probes ran with the service unavailable and survived launcher exit. |
+| 2.1 | Preview exact parts, hosts, space and permissions | Simulated Gain preview covered required and optional parts. Native consent and first-user comprehension are missing. |
+| 2.2 | Discover offline VST3 and presets without extras | Fixture files verified. OpenStudio and Live have not loaded the plugin. |
+| 2.3 | Add only docs at the same version | Added docs without adding standalone or changing the version. |
+| 2.4 | Remove docs and retain plugin and presets | File selection passed. Actual host usability remains untested. |
+| 2.5 | REAPER discovery, insert, playback and bypass | Missing on Mac. Inapplicable on Windows. |
+| 3.1 | Opted-in game updates while pinned plugin stays put | Score advanced and Gain stayed pinned. Release-note review remains a manual check. |
+| 3.2 | Default updates wait for a user decision | Utility waited. All three categories still need signed desktop acceptance. |
+| 3.3 | Defer while busy and retry after voluntary exit | Host, scanner and uncertain probe simulations deferred writes. Native sessions remain untested. |
+| 3.4 | Restore offline, pin and keep outgoing version | Gain restored 2 from 3, then returned to 3. Personal preset survived. Host recall is missing. |
+| 3.5 | Persist per-product automatic choice | Score alone opted in. Policy tests covered disabling it. |
+| 3.6 | Retain one backup and allow eligible older downloads | Utility restored 1 from 3 over loopback. Version 3 became the backup. |
+| 3.7 | Require consent for changed scope | Simulated destination change transferred zero bytes before approval. Actual elevation is missing. |
+| 4.1 | Control two downloads independently | Desktop paused Score and cancelled Utility without installing either prematurely. |
+| 4.2 | Reuse valid progress after interruption | Three-part archives above 2 GiB resumed at checked offsets. Only the corrupt final part was fetched again. |
+| 4.3 | Reconcile partial replacement before launch | Process exits at 13 journal boundaries recovered the old or committed set. |
+| 4.4 | Pause obstructed recovery and leave other products usable | Utility ran during interrupted Score rescue. Missing root and busy probes were simulated. Physical multi-volume and protected helper recovery are outstanding. |
+| 5.1 | Repair the installed release | Missing executables recovered their original digests. All three probes launched. |
+| 5.2 | Confirm removal and preserve personal files | Uninstall retained saves, favorite and personal preset. Cross-user system removal is untested. |
+| 5.3 | Rescue a withdrawn damaged installation | Interrupted rescue preserved the damaged source and backup. Retry restored and pinned the eligible version. |
+| 6.1 | List eligible registered releases on refresh | Fixture reconciliation and anonymous HTTP passed. Live source ingestion and Pages delivery are missing. |
+| 6.2 | Stop offers after withdrawal | Withdrawal survived source replay. Public propagation is untested. |
+| 6.3 | Reject altered or untrusted data | Negative signature, archive, digest, path and compatibility checks passed. |
+| 6.4 | Upgrade launcher without changing library state | Inert update and restart exercised queue persistence. No signed installer pair has run. |
+| 6.5 | Exclude invalid and unregistered releases | Negative publication vectors passed. Public workflow verification is missing. |
+
+## Requirement and outcome coverage
+
+The local reports under `artifacts/story/` are generated evidence outside
+version control. Reproduce them with the [development guide](../development.md).
+No signed candidate has been evaluated.
+
+| Requirements | Scenarios | Local evidence | Remaining release proof |
+| --- | --- | --- | --- |
+| FR-001, FR-002, FR-003, FR-004, FR-005 | 1.1–1.4, 2.1 | [Portable](../../artifacts/story/us1.md) | Signed clean installs, complete artwork review and minimum OS |
+| FR-006, FR-007 | 2.1–2.5 | [Gain](../../artifacts/story/us2-fixtures.md) | Native discovery, scoped permissions, host identity and loads |
+| FR-008, FR-012 | 4.1–4.4 | [Queue](../../artifacts/story/us4.md), [profile](../../artifacts/story/profile.md) | Physical volume and privileged recovery |
+| FR-009, FR-010, FR-011, FR-013 | 3.1–3.7, 5.3 | [Versions](../../artifacts/story/us3.md) | Active hosts, elevation and signed rollback |
+| FR-014 | 5.1–5.3 | [Maintenance](../../artifacts/story/us5.md) | System ownership and real shared locations |
+| FR-015, FR-016, FR-017 | 6.1–6.5 | [Publication](../../artifacts/story/us6.md) | Protected publication, production trust and installer handoff |
+
+| Outcome | Evidence needed to close |
+| --- | --- |
+| SC-001 | First-time users on both systems must confirm the three-action limit and zero sign-ins across categories. |
+| SC-002 | Complete OpenStudio and Ableton Live runs after install, update and restore. Record the separate Mac REAPER smoke result. |
+| SC-003 | Repeat policy and restore journeys with real busy sessions and verify zero unapproved changes. |
+| SC-004 | Repeat recovery and personal-file comparisons with the protected helper and separate volumes. |
+| SC-005 | Audit packaged boundaries and compare the entire library across a signed launcher upgrade. |
+| SC-006 | Record all three uncoached answers for run J on each platform. |
+| SC-007 | Demonstrate inclusion and exclusion on the first successful refresh from authorized public sources. |
+
+## Constitution and decision
+
+The [pre-research and post-design reviews](../../specs/001-mg-launcher/plan.md#constitution-check)
+both passed for the design. For the [constitution](../../.specify/memory/constitution.md),
+principles I and III still require offline native plugin use and component
+selection evidence. Principle II requires the protected helper and packaged
+capability audit. Principle IV requires separate production signers and
+verified publication. Principle V requires native busy, recovery and rollback
+checks. The [evidence rules](evidence.md) keep release blocked until every
+applicable result passes on the same candidate revision. Repeat this review
+after T120–T130 and link platform evidence before changing the decision.

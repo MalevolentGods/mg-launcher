@@ -122,6 +122,7 @@ try {
   await run("decline");
   if (count !== service.state.requests) throw Error("Unapproved transfer");
   await run("manual");
+  await run("reopen-library");
   console.log(
     "Approval wait, decline, no automatic retry and manual update passed",
   );

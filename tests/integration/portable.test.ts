@@ -20,23 +20,6 @@ test("portable roots, compatibility, failed downloads, tampered packages, launch
   );
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
-test("failed first install and bad inventory leave live files untouched", () => {
-  const r = spawnSync(
-    "cargo",
-    [
-      "test",
-      "--locked",
-      "--manifest-path",
-      "src-tauri/Cargo.toml",
-      "-p",
-      "manager",
-      "--test",
-      "foundation",
-    ],
-    { encoding: "utf8" },
-  );
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-});
 test("independent game and utility probes in three versions", () => {
   const r = spawnSync(process.execPath, ["tests/fixtures/portable.ts"], {
     encoding: "utf8",

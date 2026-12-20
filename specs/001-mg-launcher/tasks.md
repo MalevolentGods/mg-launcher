@@ -23,7 +23,9 @@ checkpoint has passed. Leave mixed qualification tasks open.
 
 - US2 uses simulated discovery and content folders, the actual component
   transaction and a fixture-only busy guard. Native scope and helper work
-  in T063–T071, B and C remain open.
+  in T063–T070, B and C remain open. T071 and T078 cover per-move
+  ownership checks, simulated host and scanner activity, unavailable
+  probes and retry in the fixture profile. Native observation is separate.
 - US3–US5 share the signed plan, journal and generation commit. The typed
   bridge lives in `src/bridge/client.ts` and `models.ts`. Component, repair,
   removal and version changes use `manager/src/components.rs` and
@@ -35,15 +37,19 @@ checkpoint has passed. Leave mixed qualification tasks open.
   a disconnected volume. Competing ownership stays in the fixture database.
   The desktop queue streams multipart archives. The WebView driver in
   `tests/fixtures/desktop-transfer.ts` exercises F and startup profiling.
-  Two-root journal fault tests use one volume. Physical volume and helper
-  recovery still need qualification. Keyboard feedback lives in the views.
+  T090 exits a child process at 13 boundaries across two roots on one
+  volume. It tests missing roots and simulated helper receipts. Physical
+  volume and privileged recovery still need qualification. Keyboard feedback lives in the views.
 - US6 has a local-only publisher and a signed text updater rehearsal.
   Registered source pagination and retry use an isolated adapter.
   T114 uses anonymous loopback HTTP on each native platform. T115
   uses fixture-only catalog keys and a verified previous snapshot.
   Production signing isolation and publication remain part of T117.
   T112 and T119 have inert update checks and queue recovery coverage.
-  Real updater artifacts and installer handoff remain open.
+  The update rehearsal waits for an idle queue and compares a populated
+  profile across restart. Real artifacts and installer handoff remain open.
+- The [qualification review](../../docs/release/qualification.md) records
+  gaps for T131. Signed candidate and per-platform evidence are pending.
   Public integrations and installer handoff remain disabled. Development
   evidence is in `artifacts/story/fixture-results.md` with reproduction
   instructions in [development setup](../../docs/development.md).
@@ -180,7 +186,7 @@ Keep the publisher CLI in this workspace. Paths under `distribution/templates/` 
 - [ ] T068 [US2] Authenticate helper requests, verify signed evidence again in protected staging, limit changes to owned VST3 entries and reconcile durable receipts in `src-tauri/crates/vst3-helper/src/main.rs`.
 - [ ] T069 [P] [US2] Integrate scoped ServiceManagement authorization, signed helper packaging and registration in `src-tauri/crates/platform/src/macos/helper.rs`.
 - [ ] T070 [P] [US2] Integrate signed helper packaging, elevation, secure caller binding and cancellation under UAC in `src-tauri/crates/platform/src/windows/helper.rs`.
-- [ ] T071 [US2] Add busy and ownership rechecks before all moves, including reversal and recovery, in `src-tauri/crates/manager/src/transaction.rs`. Return a retryable wait without terminating hosts.
+- [X] T071 [US2] Add busy and ownership rechecks before all moves, including reversal and recovery, in `src-tauri/crates/manager/src/transaction.rs`. Return a retryable wait without terminating hosts.
 - [X] T072 [US2] Implement same-release component edits, approved content locations, preserved choices and managed-only removals in `src-tauri/crates/manager/src/components.rs`. Extend `src-tauri/src/commands/library.rs` with component quotes and host details.
 - [X] T073 [US2] Wire Manage, standalone Launch, totals, consent, host scope and rescan guidance in `src/views/Product.tsx` and actual paths in `src/views/Settings.tsx`.
 - [ ] T074 [US2] Build the signed native profile, verify root restrictions, collision refusal and test-only identifiers per the quickstart, then execute B in OpenStudio on macOS and Ableton Live on Windows, inspecting the loaded version and path. Record per-host results and denied-permission behavior in `artifacts/story/us2-hosts.md`.
@@ -200,7 +206,7 @@ Keep the publisher CLI in this workspace. Paths under `distribution/templates/` 
 
 - [X] T076 [P] [US3] Test startup, elapsed 24 hours, manual refresh, policy changes, rejected stale quotes and zero unapproved transfers, automatic waits for destination changes or elevation, decline without requeue and manual retry in `tests/integration/policy.test.ts`.
 - [X] T077 [P] [US3] Test three versions, both restore routes, explicit offline return to the newer backup, withdrawn targets, missing selected builds and unchanged presets in `tests/integration/rollback.test.ts`.
-- [ ] T078 [P] [US3] Test active DAW, scanner, probe failure, late process start and retry after voluntary exit in `tests/integration/busy.test.ts`.
+- [X] T078 [P] [US3] Test active DAW, scanner, probe failure, late process start and retry after voluntary exit in `tests/integration/busy.test.ts`.
 
 ### Implementation for User Story 3
 
