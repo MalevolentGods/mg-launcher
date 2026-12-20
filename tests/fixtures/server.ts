@@ -17,6 +17,7 @@ const defaults = () => ({
   interrupt: false,
   slow: false,
   chunkDelay: 30,
+  holdAtBytes: 0,
   ranges: 0,
   requests: 0,
   inflight: 0,
@@ -111,8 +112,11 @@ export async function serve(port = 1432, files: Packages = {}) {
           clearInterval(timer);
           return;
         }
-        res.write(body.subarray(offset, offset + 8192));
-        offset += 8192;
+        const limit = state.holdAtBytes || body.length;
+        if (offset >= limit) return;
+        const end = Math.min(offset + 8192, limit);
+        res.write(body.subarray(offset, end));
+        offset = end;
         if (offset >= body.length) {
           clearInterval(timer);
           res.end();

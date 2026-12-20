@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { warmMemory } from "./measurements.ts";
+import { warmMemory, warmStages } from "./measurements.ts";
 import { screens } from "./gallery.ts";
 const args = process.argv.slice(2);
 const mode = args[0] ?? "full";
@@ -39,6 +39,7 @@ const report = {
   releaseQualified: false,
   passed: false,
   stages,
+  startupMs: undefined as ReturnType<typeof warmStages> | undefined,
   metrics: {} as Record<string, number>,
 };
 const save = () =>
@@ -157,6 +158,7 @@ try {
         const result = log.match(/Warm launches in ms (\[.*\]) p95 (\d+)/);
         assert.ok(result);
         assert.equal(JSON.parse(result[1]).length, 20);
+        report.startupMs = warmStages(log);
         report.metrics.warmPeakBytes = warmMemory(log);
         report.metrics.desktopP95ms = Number(result[2]);
       },

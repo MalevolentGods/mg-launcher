@@ -13,7 +13,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { facilitator } from "../fixtures/usability.ts";
-import { warmMemory } from "../fixtures/measurements.ts";
+import { warmMemory, warmStages } from "../fixtures/measurements.ts";
 test("facilitator holds one disposable session and releases it without resetting progress", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "mg-controls-")));
   try {
@@ -46,4 +46,26 @@ test("memory comparisons exclude seeding and require 20 valid measurements", () 
   assert.equal(warmMemory(log), 42);
   assert.throws(() => warmMemory(log.replace("rss: 42", "rss: 0")));
   assert.throws(() => warmMemory(log.replace("Desktop READY warm", "")));
+});
+
+test("startup durations use ordered milestones from each separate warm launch", () => {
+  const one = [
+    "entry",
+    "setup",
+    "profile",
+    "window",
+    "snapshot",
+    "catalog",
+    "items",
+    "described",
+    "ready",
+  ]
+    .map((name, i) => "MGSTART " + name + " " + i * 1000 + "\r\n")
+    .join("");
+  const log = one.repeat(19) + one.replace("ready 8000", "ready 12000");
+  const stats = warmStages(log);
+  assert.deepEqual(stats.nativeTotal, { p50: 8, p95: 8 });
+  assert.deepEqual(stats.readCatalog, { p50: 1, p95: 1 });
+  assert.throws(() => warmStages(log.replace("profile", "other")));
+  assert.throws(() => warmStages(log.replace("catalog 5000", "catalog 2000")));
 });

@@ -1,5 +1,21 @@
 //! Fixed, debug-only snapshots of our own test WebView.
 use tauri::WebviewWindow;
+
+// Monotonic milestones in the test binary only. The parent independently
+// times process spawn through the ready signal, including OS launch cost.
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+pub fn mark(stage: &str) {
+    let start = START.get_or_init(std::time::Instant::now);
+    if std::env::var("MG_DESKTOP_PHASE").as_deref() == Ok("warm") {
+        println!("MGSTART {stage} {}", start.elapsed().as_micros());
+    }
+}
+pub fn capturing() -> bool {
+    matches!(
+        std::env::var("MG_DESKTOP_PHASE").as_deref(),
+        Ok("review" | "review-small")
+    )
+}
 pub fn snapshot(window: WebviewWindow, name: &str) {
     if !matches!(
         name,

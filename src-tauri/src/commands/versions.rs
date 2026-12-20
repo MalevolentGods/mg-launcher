@@ -80,6 +80,11 @@ impl Session {
             value["approval"] = json!({"id":token,"reason":reason,"version":version})
         }
         let active = backup::get(&self.db, id, false)?;
+        // Only installed products and plugin component previews display paths.
+        // Confirmation still resolves and validates the actual destination.
+        if active.is_none() && item.category != "plugin" {
+            return Ok(value);
+        }
         let backup = backup::get(&self.db, id, true)?;
         let base = self
             .location(active.as_ref().map(|g| g.root))

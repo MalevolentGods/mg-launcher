@@ -79,7 +79,23 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
     await wait("catalog", () => button("Catalog verified"));
     if (phase === "review" || phase === "review-small") {
+      // Prevent the workstation pointer and transitions from affecting a
+      // scripted capture. Keep the dialog focus checks and outlines intact.
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(
+        "* { pointer-events: none !important; transition: none !important; }",
+      );
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
       const shot = async (name) => {
+        // WKWebView varies :focus-visible with the last input device. Take
+        // neutral page shots after checking focus and restore it afterwards.
+        const prior =
+          location.protocol === "tauri:" &&
+          !document.querySelector("dialog[open]") &&
+          document.activeElement instanceof HTMLButtonElement
+            ? document.activeElement
+            : null;
+        prior?.blur();
         await document.fonts.ready;
         await new Promise((resolve) => setTimeout(resolve, 300));
         if (document.querySelectorAll('nav [aria-current="page"]').length !== 1)
@@ -118,6 +134,7 @@ window.addEventListener("DOMContentLoaded", async () => {
         window.mgCaptured = false;
         document.title = "MGTEST SHOT " + name;
         await wait("capture " + name, () => window.mgCaptured);
+        if (prior?.isConnected) prior.focus({ preventScroll: true });
         await new Promise((resolve) => setTimeout(resolve, 350));
       };
       await shot("discover");
@@ -187,7 +204,9 @@ window.addEventListener("DOMContentLoaded", async () => {
       scrollTo(0, 0);
       await wait(
         "progress",
-        () => row()?.querySelector("progress")?.position > 0.12,
+        () =>
+          row()?.querySelector("progress")?.value === 256 * 1024 &&
+          row().textContent.includes("64 KiB/s"),
       );
       await shot("active");
       await click("Pause", () => row());
@@ -352,8 +371,24 @@ window.addEventListener("DOMContentLoaded", async () => {
       await previewShot("Restore local backup · 2.0.0", "rollback", "restore");
       await previewShot("Uninstall", "uninstall", "uninstall");
       await click("Verify");
-      (await wait("damaged", () => button("Repair"))).scrollIntoView({
-        block: "center",
+      // The health snapshot can enable Repair one render before Verify
+      // supplies the missing-file message. Wait for both before scrolling.
+      const repair = await wait(
+        "damaged inventory",
+        () =>
+          document
+            .querySelector('[aria-label="Verification result"]')
+            ?.textContent.includes("Missing · ") && button("Repair"),
+      );
+      repair.focus({ preventScroll: true });
+      await document.fonts.ready;
+      await wait("repair at bottom", () => {
+        const height = document.documentElement.scrollHeight;
+        scrollTo(0, height);
+        return (
+          Math.abs(scrollY + innerHeight - height) <= 1 &&
+          repair.getBoundingClientRect().bottom <= innerHeight + 1
+        );
       });
       await shot("damaged");
       await click("Repair");

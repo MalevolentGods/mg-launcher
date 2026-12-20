@@ -92,6 +92,60 @@ Windows transfer progress. Review capture variability before adopting a
 pixel threshold. The [first-use protocol](usability-fixtures.md) is ready.
 Uncoached participant evidence remains outstanding on both platforms.
 
+## Capture stability and startup investigation
+
+The working tree based on `e6e4769` added
+[`npm run test:review:repeat`](../development.md#verifying-screenshot-stability).
+The earlier 29 differences were between revisions. This check compares
+two successive runs at one revision on one machine. It decodes all 52 PNGs
+per run, including both sizes, and compares every pixel. The first Mac
+pair differed only in the focus rings on the small pinned and damaged
+screens. Neutral Mac page captures resolved both differences. An additional
+Mac regression run showed that Repair could become available before the
+verification text added a line to the page, shifting the damaged and repair
+screens. The review now waits for the missing-file result as well as the
+button before scrolling. Both 52-image pairs matched with zero changed pixels. Keep
+the scripted review separate from live pointer, rate and accessibility
+tests. The synthetic rate, timestamp and hover handling are described in
+the [capture procedure](../development.md#verifying-screenshot-stability).
+
+For startup, the first sample used the original product description path
+with timing instrumentation. The next two used the shorter path. Each
+sample launched the debug desktop 20 times with a stalled loopback catalog,
+100 uninstalled fixture products and 1,000 releases. The third sample
+also included the Mac-only review driver adjustment, inactive during
+timing. The per-stage statistics and sorted wall times are available
+locally for [Mac](../../artifacts/regression/darwin/startup-investigation.json)
+and [Windows](../../artifacts/regression/win32/startup-investigation.json).
+
+| Machine and sample | Window creation p50 | Catalog read p50 | Product descriptions p50 | Spawn to details p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Mac before | 86.4 ms | 113.0 ms | 11.7 ms | 675 ms |
+| Mac after | 208.6 ms | 114.0 ms | 3.4 ms | 689 ms |
+| Mac repeat | 185.9 ms | 114.1 ms | 3.3 ms | 743 ms |
+| Zeus before | 251.1 ms | 148.3 ms | 69.0 ms | 657 ms |
+| Zeus after | 268.0 ms | 195.4 ms | 18.0 ms | 754 ms |
+| Zeus repeat | 252.1 ms | 153.7 ms | 13.2 ms | 606 ms |
+
+Uninstalled games and apps no longer look up an unused backup, resolve
+the default destination or scan releases for plugin parts when generating
+descriptions. Installed-product checks, plugin previews and destination
+checks on confirmation still run. The description stage improved on both
+machines. The total launch measurements remain variable. Window creation
+was particularly variable on Mac. Zeus showed a slower catalog read and
+a longer interval from description to the details signal in the first
+follow-up. That interval includes the test driver's polling delay.
+
+All six p95 measurements met the two-second advisory target. A separate
+full Mac suite passed all 12 stages with a 613 ms launch p95 and 3.4 ms
+median product description time. The window creation median in that run
+was 82.7 ms, close to the first measurement. This sample
+does not establish a consistent end-to-end improvement or isolate the cause
+of WebView startup variance. Before changing window behavior, repeat with
+controlled foreground state and separate first-window and subsequent
+launch samples. These traces do not cover installed libraries or signed
+builds.
+
 ## Security findings
 
 | Boundary | Review and evidence | Remaining risk |

@@ -256,6 +256,26 @@ human first-use and assistive technology checks separate. Native plugin
 installation, host loading, elevated actions, production signing and live
 publication remain outside this suite.
 
+### Measuring startup
+
+The desktop regression report includes `startupMs` with p50 and p95 for
+each of 20 cached launches. The timing starts inside the desktop test
+binary. The phases cover framework setup, fixture profile opening, window
+creation, time until the first snapshot request acquires its lock, catalog
+read, item listing, product description and the remaining time to the
+product-details signal. This last interval includes serialization, IPC,
+rendering and driver polling at 40 ms. The separate `desktopP95ms` still
+starts in the parent before spawn. Compare distributions directly. Adding
+stage percentiles does not give the end-to-end percentile.
+
+Use `npm run test:desktop-large -- --warm-only` for a standalone sample.
+The debug-only `MGSTART` lines contain elapsed microseconds from the
+launcher's monotonic clock. Keep the raw log for diagnosing slow launches.
+The seed launch searches the 100-product Library. The measured launches
+use a stalled local catalog server and wait for usable cached details.
+Time to launch an installed executable and transfer throughput are separate
+measurements.
+
 ### Comparing two runs
 
 Collect `artifacts/regression/<platform>/full.json`, the matching
@@ -308,6 +328,29 @@ For first-use sessions follow the [facilitator guide](release/usability-fixtures
 The interactive command `npm run test:usability` needs a signed-in desktop
 and a participant. Automated runs test the facilitator controls separately
 and never create a human acceptance record.
+
+### Verifying screenshot stability
+
+Run `npm run test:review:repeat` on each signed-in reference desktop
+with ports 1432 and 1433 free. This runs the actual two-size WebView
+journey twice. It compares decoded RGBA pixels at the same size on the
+same machine, without masks or tolerance. Inspect `first/`, `second/` and
+`results.json` in `artifacts/repeat/<platform>/`. A single changed pixel
+fails the repeat test. Check the start time and the top-level passed flag.
+An interrupted run leaves the flag false.
+
+Only the scripted review suppresses pointer hover and CSS transitions,
+uses a fixed last-check timestamp and displays a fixture rate of 64 KiB/s.
+The local server stops sending at 256 KiB until the review pauses the
+transfer. The screen still uses the actual byte count and renders the
+remaining time from the fixture rate. The damaged-file capture waits for both
+Repair and the missing-file result, then focuses Repair and checks that
+the page reached the bottom. On Mac the driver temporarily blurs
+a focused page button during the snapshot, then restores focus without
+scrolling. Dialog focus and outline checks remain active. These captures do not test live speed,
+pointer interactions or transitions. Use the interactive fixture for
+those checks. Compare across runs with the same locale, time zone,
+window scaling, fonts and WebView version.
 
 ## Desktop review and readiness
 

@@ -271,10 +271,20 @@ impl Desktop {
             } => self.confirm(quote_id, request_id).await,
             request => {
                 let mut s = self.session.lock().await;
+                #[cfg(feature = "desktop-test")]
+                if matches!(request, Request::Snapshot {}) {
+                    crate::review::mark("snapshot");
+                }
                 let cached = FEED.cached(&s.db).ok().flatten();
+                #[cfg(feature = "desktop-test")]
+                if matches!(request, Request::Snapshot {}) {
+                    crate::review::mark("catalog");
+                }
                 let items = library::items(&s.db, cached.as_ref(), os())?;
                 match request {
                     Request::Snapshot {} => {
+                        #[cfg(feature = "desktop-test")]
+                        crate::review::mark("items");
                         let retry_at: Option<i64> =
                             s.db.conn()
                                 .query_row("SELECT retry_at FROM refresh_policy", [], |r| r.get(0))
@@ -295,6 +305,14 @@ impl Desktop {
                             .location(None)
                             .ok()
                             .and_then(|r| r.check().ok().and_then(|p| s.display_path(p).ok()));
+                        #[cfg(feature = "desktop-test")]
+                        crate::review::mark("described");
+                        #[cfg(feature = "desktop-test")]
+                        let last = if crate::review::capturing() {
+                            Some(1735732800_i64)
+                        } else {
+                            last
+                        };
                         Ok(
                             json!({"profile":"Isolated test profile","retryAt":retry_at,"revision":revision,"status":status,"lastSuccess":last,"products":products,"folder":folder,"operations":manager::queue::snapshot(&s.db)?}),
                         )

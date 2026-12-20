@@ -45,7 +45,8 @@ try {
   for (const phase of ["review-small", "review"]) {
     Object.assign(state, {
       slow: true,
-      chunkDelay: 150,
+      chunkDelay: 50,
+      holdAtBytes: 256 * 1024,
       version: 1,
       corrupt: false,
       corruptUtility: false,
@@ -90,6 +91,7 @@ try {
           const [, name, data] = line.split(" ");
           assert.match(name, /^[a-z]+$/);
           if (name === "downloads") {
+            state.holdAtBytes = 0;
             state.slow = false;
             state.corrupt = true;
           }

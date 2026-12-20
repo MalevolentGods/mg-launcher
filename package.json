@@ -34,6 +34,7 @@
     "test:product-release": "npm run fixtures:build && npm run test:publisher",
     "test:distribution": "npm run test:product-release && node tests/fixtures/publication.ts",
     "audit:fixtures": "npm run build:fixtures && cargo build --manifest-path src-tauri/Cargo.toml --release --locked -p mg-launcher -p vst3-helper --features custom-protocol && cargo test --manifest-path src-tauri/Cargo.toml --locked -p manager --test privacy && node --test tests/integration/release-boundary.test.ts && node tests/fixtures/audit.ts",
+    "test:review:repeat": "node tests/fixtures/repeat.ts",
     "test:review": "npm run build && node tests/fixtures/review.ts",
     "pretest:review": "node tests/fixtures/portable.ts --reuse",
     "readiness": "node tests/fixtures/readiness.ts"

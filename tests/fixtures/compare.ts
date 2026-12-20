@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { pixelCounts } from "./pixels.ts";
 import {
   copyFileSync,
   existsSync,
@@ -141,28 +141,7 @@ if (action === "save") {
       stages,
     };
   });
-  const counts: [number, number][] = JSON.parse(
-    execFileSync(
-      "cargo",
-      [
-        "run",
-        "--offline",
-        "--quiet",
-        "--locked",
-        "--manifest-path",
-        "src-tauri/Cargo.toml",
-        "--release",
-        "-p",
-        "catalog",
-        "--example",
-        "review_diff",
-      ],
-      {
-        encoding: "utf8",
-        input: JSON.stringify(images.map((p) => [prior(p), current(p)])),
-      },
-    ),
-  );
+  const counts = pixelCounts(images.map((p) => [prior(p), current(p)]));
   assert.equal(counts.length, images.length);
   const screenshots = images.map((path, i) => ({
     path,

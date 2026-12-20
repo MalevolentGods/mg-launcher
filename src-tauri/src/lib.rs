@@ -11,6 +11,8 @@ pub mod fixtures;
 #[cfg(feature = "fixtures")]
 mod updater;
 pub fn run() {
+    #[cfg(feature = "desktop-test")]
+    review::mark("entry");
     #[cfg(target_os = "windows")]
     assert!(
         windows_version::OsVersion::current().build >= 22000,
@@ -26,6 +28,8 @@ pub fn run() {
         ]);
     builder
         .setup(|app| {
+            #[cfg(feature = "desktop-test")]
+            review::mark("setup");
             let config = &app.config().app.windows[0];
             let builder = tauri::WebviewWindowBuilder::from_config(app, config)?
                 .on_navigation(local)
@@ -42,6 +46,7 @@ pub fn run() {
             #[cfg(feature = "desktop-test")]
             let builder = {
                 use tauri::Manager;
+                review::mark("profile");
                 let phase = std::env::var("MG_DESKTOP_PHASE")?;
                 let builder = if phase == "review-small" {
                     builder.inner_size(800., 560.)
@@ -60,6 +65,9 @@ pub fn run() {
                                 review::snapshot(window, name);
                                 return;
                             }
+                            if result == "READY warm" {
+                                review::mark("ready");
+                            }
                             println!("Desktop {result}");
                             if result == "READY warm" {
                                 return;
@@ -77,6 +85,8 @@ pub fn run() {
             #[cfg(all(feature = "desktop-test", windows))]
             let builder = builder.visible(false).focused(false);
             builder.build()?;
+            #[cfg(feature = "desktop-test")]
+            review::mark("window");
             Ok(())
         })
         .run(tauri::generate_context!())
