@@ -162,7 +162,10 @@ export function vectors(
   });
   const unregistered = products.pop()!;
   const root = {
-    sequence: count * 10 + Number(withdraw),
+    sequence:
+      count * 10 +
+      Number(withdraw) +
+      Math.max(0, Math.floor((now - epoch) / 86400000)) * 100,
     issuedAt,
     products,
     withdrawals: withdraw

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { serve } from "./server.ts";
 import { packages } from "./portable.ts";
-const name = "mg-journey-" + randomUUID();
+let name = "mg-journey-" + randomUUID();
 async function run(phase: string) {
   const proc = spawn(
     "cargo",
@@ -15,7 +15,11 @@ async function run(phase: string) {
       "--features",
       "fixtures",
       "--lib",
-      phase === "audio" ? "audio_archives" : "journey",
+      extended
+        ? "lifecycle::lifecycle"
+        : phase === "audio"
+          ? "audio_archives"
+          : "journey",
       "--",
       "--ignored",
       "--nocapture",
@@ -35,6 +39,7 @@ async function run(phase: string) {
   if ((await once(proc, "exit"))[0] !== 0)
     throw Error("Journey failed during " + phase);
 }
+let extended = false;
 await run("start");
 const { server, state } = await serve(1432, packages());
 try {
@@ -48,3 +53,53 @@ try {
 await run("offline");
 await run("independent");
 await run("audio");
+
+extended = true;
+name = "mg-journey-" + randomUUID();
+const service = await serve(1432, packages());
+try {
+  await run("maintenance");
+  name = "mg-journey-" + randomUUID();
+  await run("remove-start");
+  await run("remove-interrupt");
+  await run("remove-retry");
+  name = "mg-journey-" + randomUUID();
+  await run("parts");
+  service.state.version = 2;
+  await run("two");
+  service.state.version = 3;
+  await run("three");
+  service.state.offline = true;
+  await run("rollback");
+  service.state.offline = false;
+  service.state.withdraw = true;
+  await run("damage");
+  service.state.offline = true;
+  await run("interrupt");
+  await run("rescue");
+  await run("settled");
+  service.state.offline = false;
+  await run("cleanup");
+  service.state.withdraw = false;
+  service.state.version = 1;
+  service.state.slow = true;
+  name = "mg-journey-" + randomUUID();
+  await run("pause");
+  service.state.slow = false;
+  await run("resume");
+  if (!service.state.ranges) throw Error("No Range request on resume");
+  console.log("Validated resume after process restart");
+  name = "mg-journey-" + randomUUID();
+  await run("opt");
+  const count = service.state.requests;
+  service.state.version = 2;
+  await run("approve");
+  await run("decline");
+  if (count !== service.state.requests) throw Error("Unapproved transfer");
+  await run("manual");
+  console.log(
+    "Approval wait, decline, no automatic retry and manual update passed",
+  );
+} finally {
+  service.server.close();
+}

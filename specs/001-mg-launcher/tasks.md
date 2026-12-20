@@ -14,6 +14,35 @@ description: "Dependency-ordered implementation and qualification tasks for MG L
 
 Read each phase in order. Within a subsection, consecutive `[P]` tasks form one parallel group after the preceding work finishes. Join the group before continuing. `[USn]` identifies the owning story. A checkpoint requires its preceding tasks and passing evidence. Never mark an unrun check as passed.
 
+## Isolated implementation status
+
+The user authorized continued implementation in fixtures while deferring
+native plugin testing. Checked implementation tasks below describe the
+isolated profile. No native host, elevation, public workflow or release
+checkpoint has passed. Leave mixed qualification tasks open.
+
+- US2 uses simulated discovery and content folders, the actual component
+  transaction and a fixture-only busy guard. Native scope and helper work
+  in T063–T071, B and C remain open.
+- US3–US5 share the signed plan, journal and generation commit. The typed
+  bridge lives in `src/bridge/client.ts` and `models.ts`. Component, repair,
+  removal and version changes use `manager/src/components.rs` and
+  `src-tauri/src/commands/versions.rs` with the common library dispatcher.
+  The executable tests for those stories run through
+  `tests/fixtures/journey.ts` and `src-tauri/src/commands/lifecycle.rs`.
+  T099 and T100 use those process journeys and the withdrawal checks
+  in `tests/integration/rollback.test.ts`. A replaced directory simulates
+  a disconnected volume. Competing ownership stays in the fixture database.
+  The desktop queue streams multipart archives. The WebView driver in
+  `tests/fixtures/desktop-transfer.ts` exercises F and startup profiling.
+  Two-root journal fault tests use one volume. Physical volume and helper
+  recovery still need qualification. Keyboard feedback lives in the views.
+- US6 has a local-only publisher and a signed text updater rehearsal.
+  Registered source pagination and retry use an isolated adapter.
+  Public integrations and installer handoff remain disabled. Development
+  evidence is in `artifacts/story/fixture-results.md` with reproduction
+  instructions in [development setup](../../docs/development.md).
+
 ## Path Conventions
 
 Paths start at the launcher repository root. Model citations link to the canonical table and use its human-readable entity and field labels. The Release component row defines selection fields per component and version. Apply the shared identity, version, timestamp and byte-count rules across all records. Contract names in prose refer to the links above.
@@ -147,8 +176,8 @@ Keep the publisher CLI in this workspace. Paths under `distribution/templates/` 
 - [ ] T069 [P] [US2] Integrate scoped ServiceManagement authorization, signed helper packaging and registration in `src-tauri/crates/platform/src/macos/helper.rs`.
 - [ ] T070 [P] [US2] Integrate signed helper packaging, elevation, secure caller binding and cancellation under UAC in `src-tauri/crates/platform/src/windows/helper.rs`.
 - [ ] T071 [US2] Add busy and ownership rechecks before all moves, including reversal and recovery, in `src-tauri/crates/manager/src/transaction.rs`. Return a retryable wait without terminating hosts.
-- [ ] T072 [US2] Implement same-release component edits, approved content locations, preserved choices and managed-only removals in `src-tauri/crates/manager/src/components.rs`. Extend `src-tauri/src/commands/library.rs` with component quotes and host details.
-- [ ] T073 [US2] Wire Manage, standalone Launch, totals, consent, host scope and rescan guidance in `src/views/Product.tsx` and actual paths in `src/views/Settings.tsx`.
+- [X] T072 [US2] Implement same-release component edits, approved content locations, preserved choices and managed-only removals in `src-tauri/crates/manager/src/components.rs`. Extend `src-tauri/src/commands/library.rs` with component quotes and host details.
+- [X] T073 [US2] Wire Manage, standalone Launch, totals, consent, host scope and rescan guidance in `src/views/Product.tsx` and actual paths in `src/views/Settings.tsx`.
 - [ ] T074 [US2] Build the signed native profile, verify root restrictions, collision refusal and test-only identifiers per the quickstart, then execute B in OpenStudio on macOS and Ableton Live on Windows, inspecting the loaded version and path. Record per-host results and denied-permission behavior in `artifacts/story/us2-hosts.md`.
 - [ ] T075 [US2] Execute C on the local REAPER evaluation only. Record host and plugin versions, scan, insert, playback and bypass outcome in `artifacts/story/us2-reaper.md`. Limit the claim to basic compatibility.
 
@@ -164,21 +193,21 @@ Keep the publisher CLI in this workspace. Paths under `distribution/templates/` 
 
 ### Tests for User Story 3
 
-- [ ] T076 [P] [US3] Test startup, elapsed 24 hours, manual refresh, policy changes, rejected stale quotes and zero unapproved transfers, automatic waits for destination changes or elevation, decline without requeue and manual retry in `tests/integration/policy.test.ts`.
-- [ ] T077 [P] [US3] Test three versions, both restore routes, explicit offline return to the newer backup, withdrawn targets, missing selected builds and unchanged presets in `tests/integration/rollback.test.ts`.
+- [X] T076 [P] [US3] Test startup, elapsed 24 hours, manual refresh, policy changes, rejected stale quotes and zero unapproved transfers, automatic waits for destination changes or elevation, decline without requeue and manual retry in `tests/integration/policy.test.ts`.
+- [X] T077 [P] [US3] Test three versions, both restore routes, explicit offline return to the newer backup, withdrawn targets, missing selected builds and unchanged presets in `tests/integration/rollback.test.ts`.
 - [ ] T078 [P] [US3] Test active DAW, scanner, probe failure, late process start and retry after voluntary exit in `tests/integration/busy.test.ts`.
 
 ### Implementation for User Story 3
 
-- [ ] T079 [US3] Persist authenticated offline evidence and private backup pointers in `src-tauri/crates/manager/migrations/008_recovery.sql` and `src-tauri/crates/manager/src/backup.rs`. [data-model.md](data-model.md#local-records) — `Recovery copy.previous generation`, `Recovery copy.product`, `Recovery copy.private storage locations`, `Recovery copy.signed release evidence`.
-- [ ] T080 [P] [US3] Implement coalesced startup, daily and manual checks, server backoff and stale-data suppression in `src-tauri/crates/manager/src/schedule.rs`.
-- [ ] T081 [P] [US3] Resolve the highest compatible update, preserve selections, display missing parts and evaluate manual, automatic and pinned authorization in `src-tauri/crates/manager/src/policy.rs`.
-- [ ] T082 [US3] Recheck policy and release eligibility before mutation, cancel invalidated authorizations, persist approval waits and declined releases, and defer busy updates in `src-tauri/crates/manager/src/update.rs`. Keep launch available during transfer.
-- [ ] T083 [US3] Rotate the verified outgoing generation with the installation commit in `src-tauri/crates/manager/src/transaction.rs`. Rotate in either direction on healthy version changes only. Preserve the good backup on damage, failure or same-version edits.
-- [ ] T084 [US3] Implement confirmed offline restoration including explicit return to a newer local copy, compatible older online downloads, withdrawal checks and persistent restore pins in `src-tauri/crates/manager/src/restore.rs`. Preserve the automatic preference under the pin.
-- [ ] T085 [US3] Connect setPreference, update and restore quotes, history and approved busy retries through `src-tauri/src/commands/versions.rs` and `src/bridge/versions.ts`.
-- [ ] T086 [P] [US3] Show Update beside current actions, release notes, history source, backup rotation and pin replacement warnings, busy guidance and Awaiting approval with Review and Cancel in `src/views/VersionActions.tsx`.
-- [ ] T087 [P] [US3] Implement per-product automatic toggles and pin controls with revision conflicts in `src/views/UpdateSettings.tsx`.
+- [X] T079 [US3] Persist authenticated offline evidence and private backup pointers in `src-tauri/crates/manager/migrations/008_recovery.sql` and `src-tauri/crates/manager/src/backup.rs`. [data-model.md](data-model.md#local-records) — `Recovery copy.previous generation`, `Recovery copy.product`, `Recovery copy.private storage locations`, `Recovery copy.signed release evidence`.
+- [X] T080 [P] [US3] Implement coalesced startup, daily and manual checks, server backoff and stale-data suppression in `src-tauri/crates/manager/src/schedule.rs`.
+- [X] T081 [P] [US3] Resolve the highest compatible update, preserve selections, display missing parts and evaluate manual, automatic and pinned authorization in `src-tauri/crates/manager/src/policy.rs`.
+- [X] T082 [US3] Recheck policy and release eligibility before mutation, cancel invalidated authorizations, persist approval waits and declined releases, and defer busy updates in `src-tauri/crates/manager/src/update.rs`. Keep launch available during transfer.
+- [X] T083 [US3] Rotate the verified outgoing generation with the installation commit in `src-tauri/crates/manager/src/transaction.rs`. Rotate in either direction on healthy version changes only. Preserve the good backup on damage, failure or same-version edits.
+- [X] T084 [US3] Implement confirmed offline restoration including explicit return to a newer local copy, compatible older online downloads, withdrawal checks and persistent restore pins in `src-tauri/crates/manager/src/restore.rs`. Preserve the automatic preference under the pin.
+- [X] T085 [US3] Connect setPreference, update and restore quotes, history and approved busy retries through `src-tauri/src/commands/versions.rs` and `src/bridge/versions.ts`.
+- [X] T086 [P] [US3] Show Update beside current actions, release notes, history source, backup rotation and pin replacement warnings, busy guidance and Awaiting approval with Review and Cancel in `src/views/VersionActions.tsx`.
+- [X] T087 [P] [US3] Implement per-product automatic toggles and pin controls with revision conflicts in `src/views/UpdateSettings.tsx`.
 - [ ] T088 [US3] Mount the controls in `src/views/Product.tsx` and `src/views/Settings.tsx`. Run D and E using the isolated native profile with OpenStudio and Live including load after each restore. Save results in `artifacts/story/us3.md`.
 
 **Checkpoint** — Defaults remain manual. Only opted-in products update automatically and both restoration paths leave a pinned working version.
@@ -193,19 +222,19 @@ Keep the publisher CLI in this workspace. Paths under `distribution/templates/` 
 
 ### Tests for User Story 4
 
-- [ ] T089 [P] [US4] Exercise strong validators, 206, 200, 416, changed content, throttling, corrupt parts and interruption in `tests/integration/resume.test.ts`.
+- [X] T089 [P] [US4] Exercise strong validators, 206, 200, 416, changed content, throttling, corrupt parts and interruption in `tests/integration/resume.test.ts`.
 - [ ] T090 [P] [US4] Interrupt every journal boundary including second-component replacement, cross-volume moves, declined permission, missing volume, busy host, unaffected product availability, obstruction clearance, retry and helper acknowledgement in `tests/integration/crash.test.ts`.
-- [ ] T091 [P] [US4] Test queue order, independent controls, state announcements and event-gap reloads in `tests/desktop/downloads.test.tsx`.
+- [X] T091 [P] [US4] Test queue order, independent controls, state announcements and event-gap reloads in `tests/desktop/downloads.test.tsx`.
 
 ### Implementation for User Story 4
 
-- [ ] T092 [US4] Persist transfer checkpoints and validate partial identities in `src-tauri/crates/manager/migrations/009_transfers.sql` and `src-tauri/crates/manager/src/transfer.rs`. [data-model.md](data-model.md#local-records) — `Transfer.Operation`, `Transfer.component`, `Transfer.part index`, `Transfer.expected digest`, `Transfer.length`, `Transfer.downloaded bytes`, `Transfer.strong validator`, `Transfer.private partial file ID`, `Transfer.state`.
-- [ ] T093 [P] [US4] Implement Range and If-Range validation, expiring URL refresh, manager-authorized part reuse and explained restarts in `src-tauri/crates/provider/src/resume.rs`.
-- [ ] T094 [P] [US4] Implement queue scheduling, progress and speed, pause, cancel, retry authorization, waiting-item fairness and restart persistence in `src-tauri/crates/manager/src/queue.rs`.
-- [ ] T095 [US4] Route all product transfers through the scheduler, serialize live changes, repeat T052 verification on resumed bytes, block unsafe cancellation, persist Recovery paused and revalidate on Retry before completing recovery in `src-tauri/crates/manager/src/operation.rs`.
-- [ ] T096 [US4] Implement control, allowed actions, coalesced progress and immediate state changes in `src-tauri/src/commands/downloads.rs`. Keep the retry history tied to the original operation and reauthorize each attempt.
-- [ ] T097 [US4] Mount queue, retry timing, recovery explanations and independent controls in `src/views/Downloads.tsx` and `src/main.tsx`. Verify unaffected products remain accessible.
-- [ ] T098 [US4] Generate a multipart archive above 2 GiB in `tests/fixtures/large.ts`. Run F and compare hashes and records across both restarts in `artifacts/story/us4.md`.
+- [X] T092 [US4] Persist transfer checkpoints and validate partial identities in `src-tauri/crates/manager/migrations/009_transfers.sql` and `src-tauri/crates/manager/src/transfer.rs`. [data-model.md](data-model.md#local-records) — `Transfer.Operation`, `Transfer.component`, `Transfer.part index`, `Transfer.expected digest`, `Transfer.length`, `Transfer.downloaded bytes`, `Transfer.strong validator`, `Transfer.private partial file ID`, `Transfer.state`.
+- [X] T093 [P] [US4] Implement Range and If-Range validation, expiring URL refresh, manager-authorized part reuse and explained restarts in `src-tauri/crates/provider/src/resume.rs`.
+- [X] T094 [P] [US4] Implement queue scheduling, progress and speed, pause, cancel, retry authorization, waiting-item fairness and restart persistence in `src-tauri/crates/manager/src/queue.rs`.
+- [X] T095 [US4] Route all product transfers through the scheduler, serialize live changes, repeat T052 verification on resumed bytes, block unsafe cancellation, persist Recovery paused and revalidate on Retry before completing recovery in `src-tauri/crates/manager/src/operation.rs`.
+- [X] T096 [US4] Implement control, allowed actions, coalesced progress and immediate state changes in `src-tauri/src/commands/downloads.rs`. Keep the retry history tied to the original operation and reauthorize each attempt.
+- [X] T097 [US4] Mount queue, retry timing, recovery explanations and independent controls in `src/views/Downloads.tsx` and `src/main.tsx`. Verify unaffected products remain accessible.
+- [X] T098 [US4] Generate a multipart archive above 2 GiB in `tests/fixtures/large.ts`. Run F and compare hashes and records across both restarts in `artifacts/story/us4.md`.
 
 **Checkpoint** — Interrupted transfers either resume verified bytes or explain a restart. Incomplete products never appear ready.
 
@@ -219,17 +248,17 @@ Keep the publisher CLI in this workspace. Paths under `distribution/templates/` 
 
 ### Tests for User Story 5
 
-- [ ] T099 [P] [US5] Compare before and after inventories for missing, modified, foreign and conflicting files, disconnected volumes, unavailable repairs, revoked restore targets, interrupted rescue and backup survival in `tests/integration/repair.test.ts`.
-- [ ] T100 [P] [US5] Verify uninstall cancellation, shared-owner conflicts, retained favorites, pin clearing and interrupted recovery in `tests/integration/uninstall.test.ts`.
+- [X] T099 [P] [US5] Compare before and after inventories for missing, modified, foreign and conflicting files, disconnected volumes, unavailable repairs, revoked restore targets, interrupted rescue and backup survival in `tests/integration/repair.test.ts`.
+- [X] T100 [P] [US5] Verify uninstall cancellation, shared-owner conflicts, retained favorites, pin clearing and interrupted recovery in `tests/integration/uninstall.test.ts`.
 
 ### Implementation for User Story 5
 
-- [ ] T101 [P] [US5] Implement read-only inventory comparisons, health distinctions and actionable reports in `src-tauri/crates/manager/src/verify.rs`.
-- [ ] T102 [P] [US5] Implement removal previews for active and backup ownership, preserving personal neighbors and suppressing transfer in `src-tauri/crates/manager/src/removal.rs`.
-- [ ] T103 [US5] Restore only the selected same-version components through verified staging and journaled replacement in `src-tauri/crates/manager/src/repair.rs`. When repair is blocked, route separately confirmed rescue through `src-tauri/crates/manager/src/restore.rs`. Stage from a verified eligible copy, journal damaged pre-state, preserve the backup on success and failure, and never silently change versions.
+- [X] T101 [P] [US5] Implement read-only inventory comparisons, health distinctions and actionable reports in `src-tauri/crates/manager/src/verify.rs`.
+- [X] T102 [P] [US5] Implement removal previews for active and backup ownership, preserving personal neighbors and suppressing transfer in `src-tauri/crates/manager/src/removal.rs`.
+- [X] T103 [US5] Restore only the selected same-version components through verified staging and journaled replacement in `src-tauri/crates/manager/src/repair.rs`. When repair is blocked, route separately confirmed rescue through `src-tauri/crates/manager/src/restore.rs`. Stage from a verified eligible copy, journal damaged pre-state, preserve the backup on success and failure, and never silently change versions.
 - [ ] T104 [US5] Commit confirmed uninstall through the shared busy, elevation and recovery path in `src-tauri/crates/manager/src/uninstall.rs`. Clear the pin and retain unrelated preferences.
-- [ ] T105 [US5] Expose verify and maintenance previews through `src-tauri/src/commands/maintenance.rs`. Add damage reporting, retry, repair, explicit local rescue and removal confirmation to `src/views/Product.tsx`.
-- [ ] T106 [US5] Execute G for each pilot including a personal file inside a managed directory and compare file hashes, remaining records and launch behavior in `artifacts/story/us5.md`.
+- [X] T105 [US5] Expose verify and maintenance previews through `src-tauri/src/commands/maintenance.rs`. Add damage reporting, retry, repair, explicit local rescue and removal confirmation to `src/views/Product.tsx`.
+- [X] T106 [US5] Execute G for each pilot including a personal file inside a managed directory and compare file hashes, remaining records and launch behavior in `artifacts/story/us5.md`.
 
 **Checkpoint** — No saved game, project, preference, user preset or unrelated neighbor was removed or altered.
 
@@ -243,16 +272,16 @@ Keep the publisher CLI in this workspace. Paths under `distribution/templates/` 
 
 ### Tests for User Story 6
 
-- [ ] T107 [P] [US6] Test registration changes, tag and repository mismatch, duplicate IDs, pagination, credential-free public reads, stale sources and withdrawn reappearance in `src-tauri/crates/publisher/tests/reconcile.rs`.
-- [ ] T108 [P] [US6] Test signing vectors, key overlap, modified descriptors, anonymous access failures, incompatible assets and invalid inventories, inline and overflow limits, history integrity and hard-cap behavior in `tests/integration/publication.test.ts`.
-- [ ] T109 [P] [US6] Test malformed feeds, wrong updater key, invalid platform entries, downgrade attempts, active work and persisted state after restart in `tests/integration/launcher-update.test.ts`.
+- [X] T107 [P] [US6] Test registration changes, tag and repository mismatch, duplicate IDs, pagination, credential-free public reads, stale sources and withdrawn reappearance in `src-tauri/crates/publisher/tests/reconcile.rs`.
+- [X] T108 [P] [US6] Test signing vectors, key overlap, modified descriptors, anonymous access failures, incompatible assets and invalid inventories, inline and overflow limits, history integrity and hard-cap behavior in `tests/integration/publication.test.ts`.
+- [X] T109 [P] [US6] Test malformed feeds, wrong updater key, invalid platform entries, downgrade attempts, active work and persisted state after restart in `tests/integration/launcher-update.test.ts`.
 
 ### Implementation for User Story 6
 
-- [ ] T110 [P] [US6] Define reviewed source registrations, retained identities, allowed keys and withdrawal records in `distribution/templates/catalog/registry.json` and `distribution/templates/catalog/withdrawals.json`. Supply synthetic examples only.
-- [ ] T111 [P] [US6] Implement inventory creation from final signed bytes, ZIP64 packaging, ordered part hashes and release descriptor generation in `src-tauri/crates/publisher/src/package.rs`.
+- [X] T110 [P] [US6] Define reviewed source registrations, retained identities, allowed keys and withdrawal records in `distribution/templates/catalog/registry.json` and `distribution/templates/catalog/withdrawals.json`. Supply synthetic examples only.
+- [X] T111 [P] [US6] Implement inventory creation from final signed bytes, ZIP64 packaging, ordered part hashes and release descriptor generation in `src-tauri/crates/publisher/src/package.rs`.
 - [ ] T112 [P] [US6] Implement the separate Tauri update feed client with explicit check and apply, target matching, signature checks and newer-version enforcement in `src-tauri/src/updater.rs`.
-- [ ] T113 [US6] Implement registered-source enumeration, stable filtering, retries, retention and previous-snapshot reconciliation in `src-tauri/crates/publisher/src/reconcile.rs`.
+- [X] T113 [US6] Implement registered-source enumeration, stable filtering, retries, retention and previous-snapshot reconciliation in `src-tauri/crates/publisher/src/reconcile.rs`.
 - [ ] T114 [US6] Validate every new advertised download anonymously, enforce descriptor, component, platform, file and asset limits and recheck existing identities in `src-tauri/crates/publisher/src/validate.rs`. Never execute downloaded code.
 - [ ] T115 [US6] Implement deterministic snapshot assembly, bounded digest-addressed history pages, overflow alerts, durable withdrawal precedence, change-only sequencing, isolated signing and key rotation in `src-tauri/crates/publisher/src/sign.rs` and `src-tauri/crates/publisher/src/main.rs`.
 - [ ] T116 [P] [US6] Create the product packaging workflow in `distribution/templates/product/.github/workflows/release.yml`. Sign platform code, notarize Mac builds, sign descriptors, verify all assets before stable publication and restrict signing credentials.
@@ -272,9 +301,9 @@ Keep the publisher CLI in this workspace. Paths under `distribution/templates/` 
 **Purpose** — Verify the assembled product against every release gate on the planned targets.
 
 - [ ] T123 [P] Audit key separation, capability scope, signatures, helper identity, database privacy and absence of fixture switches in packaged builds in `tests/integration/release-boundary.test.ts`.
-- [ ] T124 [P] Exercise the complete keyboard flow, focus restoration, status announcements and non-color feedback in `tests/desktop/accessibility.test.tsx`. Address findings in `src/components/Feedback.tsx`.
-- [ ] T125 [P] Measure warm startup, blocked network, concurrent transfer memory and multipart throughput per the profiling guide in `tests/integration/profile.ts`. Record required measurements and follow-up for advisory misses in `artifacts/story/profile.md`.
-- [ ] T126 [P] Document product registration, signer rotation, release withdrawal, safe retry, rollback, support evidence and host rescan instructions in `docs/release/runbook.md` and `docs/user-guide.md`.
+- [X] T124 [P] Exercise the complete keyboard flow, focus restoration, status announcements and non-color feedback in `tests/desktop/accessibility.test.tsx`. Address findings in `src/components/Feedback.tsx`.
+- [X] T125 [P] Measure warm startup, blocked network, concurrent transfer memory and multipart throughput per the profiling guide in `tests/integration/profile.ts`. Record required measurements and follow-up for advisory misses in `artifacts/story/profile.md`.
+- [X] T126 [P] Document product registration, signer rotation, release withdrawal, safe retry, rollback, support evidence and host rescan instructions in `docs/release/runbook.md` and `docs/user-guide.md`.
 - [ ] T127 Verify that scripts match the guide, then run the locked checks and all automated failure cases from `specs/001-mg-launcher/quickstart.md`. Resolve regressions, rebuild the signed version pair after any fixes and revalidate the feed. Record exact revisions, test commands, versions and digests in `artifacts/story/candidate.json`.
 - [ ] T128 Run J (2.1 and 3.3, SC-006) with a first-time user on each platform without coaching. Record all three answers against displayed state in `artifacts/story/usability.md`.
 - [ ] T129 Execute applicable quickstart A–I with signed builds on Apple Silicon, including minimum macOS 14 coverage, OpenStudio full qualification and local REAPER smoke only. Archive per-build evidence and link it in `artifacts/qualification/macos.md`.

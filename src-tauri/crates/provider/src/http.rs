@@ -15,6 +15,32 @@ pub enum Failure {
     TooLarge,
     Storage,
 }
+pub(crate) fn retry_delay(h: &header::HeaderMap) -> u64 {
+    let now = SystemTime::now();
+    let delay = h
+        .get(header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            v.parse::<u64>().ok().or_else(|| {
+                httpdate::parse_http_date(v)
+                    .ok()?
+                    .duration_since(now)
+                    .ok()
+                    .map(|d| d.as_secs() + 1)
+            })
+        })
+        .or_else(|| {
+            Some(
+                h.get("x-ratelimit-reset")?
+                    .to_str()
+                    .ok()?
+                    .parse::<u64>()
+                    .ok()?
+                    .saturating_sub(now.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs()),
+            )
+        });
+    delay.unwrap_or(60).max(1)
+}
 pub struct Response {
     pub bytes: u64,
     pub status: u16,
@@ -91,34 +117,7 @@ impl Http {
                     404 | 410 => return Err(Failure::Missing),
                     429 | 403 => {
                         let h = response.headers();
-                        let now = SystemTime::now();
-                        let delay = h
-                            .get(header::RETRY_AFTER)
-                            .and_then(|v| v.to_str().ok())
-                            .and_then(|v| {
-                                v.parse::<u64>().ok().or_else(|| {
-                                    httpdate::parse_http_date(v)
-                                        .ok()?
-                                        .duration_since(now)
-                                        .ok()
-                                        .map(|d| d.as_secs() + 1)
-                                })
-                            })
-                            .or_else(|| {
-                                Some(
-                                    h.get("x-ratelimit-reset")?
-                                        .to_str()
-                                        .ok()?
-                                        .parse::<u64>()
-                                        .ok()?
-                                        .saturating_sub(
-                                            now.duration_since(SystemTime::UNIX_EPOCH)
-                                                .ok()?
-                                                .as_secs(),
-                                        ),
-                                )
-                            });
-                        return Err(Failure::Throttled(delay.unwrap_or(60).max(1)));
+                        return Err(Failure::Throttled(retry_delay(h)));
                     }
                     500..=599 => {}
                     _ => return Err(Failure::Denied),

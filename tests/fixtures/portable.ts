@@ -1,3 +1,4 @@
+import { updater } from "./updater.ts";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -157,3 +158,4 @@ if (
       JSON.stringify(vectors(version, undefined, false, files).valid),
     );
 }
+if (import.meta.main) updater(output);

@@ -421,3 +421,24 @@ footer {
 .parts .setting {
   padding: 14px 0;
 }
+progress {
+  width: 100%;
+  display: block;
+  accent-color: var(--color-primary);
+  height: 10px;
+  margin: 10px 0;
+}
+.setting input {
+  accent-color: var(--color-primary);
+  margin-right: 6px;
+}
+dialog {
+  max-height: 90vh;
+  overflow: auto;
+}
+dialog p {
+  margin-top: 12px;
+}
+.setting > div {
+  min-width: 0;
+}

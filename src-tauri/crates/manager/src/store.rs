@@ -13,6 +13,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Store {
     pub(crate) db: Connection,
     _lock: File,
+    pub(crate) cache: Root,
 }
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_library.sql"),
@@ -22,6 +23,10 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/005_ownership.sql"),
     include_str!("../migrations/006_operations.sql"),
     include_str!("../migrations/007_steps.sql"),
+    include_str!("../migrations/008_recovery.sql"),
+    include_str!("../migrations/009_transfers.sql"),
+    include_str!("../migrations/010_streaming.sql"),
+    include_str!("../migrations/011_attempts.sql"),
 ];
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -55,7 +60,22 @@ impl Store {
         } else {
             validate(&db)?
         }
-        Ok(Store { db, _lock: lock })
+        let dir = path.with_extension("payloads");
+        if !dir.try_exists()? {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+            }
+            #[cfg(windows)]
+            std::fs::create_dir(&dir)?;
+        }
+        let cache = Root::portable(&dir)?;
+        Ok(Store {
+            db,
+            _lock: lock,
+            cache,
+        })
     }
     pub fn conn(&self) -> &Connection {
         &self.db

@@ -64,7 +64,7 @@ fn upgrade_and_failed_migration() {
         assert_eq!(
             db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            if broken { 1 } else { 7 }
+            if broken { 1 } else { 11 }
         );
         assert_eq!(db.prepare("SELECT * FROM preferences").is_err(), broken);
         assert!(path.with_extension("db.before-1").exists());

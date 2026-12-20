@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { UpdateSettings } from "./UpdateSettings";
 import { FolderOpen, RefreshCw } from "lucide-react";
 import { Button } from "../components/ui/button";
 import type { Location, Snapshot, Send } from "../bridge/models";
@@ -15,6 +17,30 @@ export function Settings({
   run: Send;
   refresh: () => void;
 }) {
+  const [offer, offerUpdate] = useState<{
+      updateId: string;
+      version: string;
+    }>(),
+    [message, setMessage] = useState("");
+  async function check() {
+    const result = (await run({ command: "checkLauncher" })) as
+      typeof offer | null;
+    offerUpdate(result ?? undefined);
+    setMessage(
+      result === null ? "Rehearsal complete. No newer fixture version." : "",
+    );
+  }
+  async function apply() {
+    if (
+      offer &&
+      (await run({ command: "applyLauncher", updateId: offer.updateId }))
+    ) {
+      offerUpdate(undefined);
+      setMessage(
+        "Update rehearsal complete. The launcher binary is unchanged.",
+      );
+    }
+  }
   async function choose() {
     const picked = (await run({
       command: "chooseRoot",
@@ -45,6 +71,41 @@ export function Settings({
         <Button variant="outline" onClick={refresh}>
           <RefreshCw size={16} /> Refresh
         </Button>
+      </section>
+      {data.products
+        .filter((p) => p.installed)
+        .map((p) => (
+          <UpdateSettings key={p.id} run={run} p={p} />
+        ))}
+      {data.products
+        .filter((p) => p.category === "plugin")
+        .map((p) => (
+          <section className="setting" key={p.id}>
+            <div>
+              <h2>{p.name} locations</h2>
+              {p.parts
+                ?.filter((part) => !p.installed || part.selected)
+                .map((part) => (
+                  <p key={part.id}>
+                    {part.label} · {part.location}
+                  </p>
+                ))}
+            </div>
+          </section>
+        ))}
+      <section className="setting">
+        <div>
+          <h2>Launcher update rehearsal</h2>
+          <p>Check signed test data without replacing the app.</p>
+          <p role="status">{message}</p>
+        </div>
+        {offer ? (
+          <Button onClick={apply}>Simulate update to {offer.version}</Button>
+        ) : (
+          <Button variant="outline" onClick={check}>
+            Check launcher
+          </Button>
+        )}
       </section>
     </>
   );

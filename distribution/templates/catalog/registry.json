@@ -1,0 +1,83 @@
+{
+  "profile": "fixtures",
+  "products": [
+    {
+      "id": "fixture-score",
+      "repositoryId": 1000,
+      "repo": "fixture-score",
+      "owner": "fixture",
+      "name": "Score",
+      "category": "game",
+      "description": "Collect a point every time you play. Your score stays on this device, even when you’re offline.",
+      "featuredRank": 1,
+      "media": [],
+      "keys": [
+        {
+          "id": "fixture-score",
+          "publicKey": "t9SXsDREZuVQtGDpjZQrDaPTtpPiaoORblTprKbG18E="
+        }
+      ],
+      "platformPublishers": {
+        "darwin-aarch64": [
+          "MGTEST0001"
+        ],
+        "windows-x86_64": [
+          "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"
+        ]
+      },
+      "releases": []
+    },
+    {
+      "id": "fixture-utility",
+      "repositoryId": 1001,
+      "repo": "fixture-utility",
+      "owner": "fixture",
+      "name": "Utility",
+      "category": "application",
+      "description": "Switch between light and dark mode and keep your preference.",
+      "featuredRank": 2,
+      "media": [],
+      "keys": [
+        {
+          "id": "fixture-utility",
+          "publicKey": "ihWhGDEETCHkE99CkD5KcDOggqfuqP2hF+JX84AOdXc="
+        }
+      ],
+      "platformPublishers": {
+        "darwin-aarch64": [
+          "MGTEST0001"
+        ],
+        "windows-x86_64": [
+          "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"
+        ]
+      },
+      "releases": []
+    },
+    {
+      "id": "fixture-gain",
+      "repositoryId": 1002,
+      "repo": "fixture-gain",
+      "owner": "fixture",
+      "name": "Gain",
+      "category": "plugin",
+      "description": "A VST3 effect with factory presets and a standalone app.",
+      "featuredRank": 3,
+      "media": [],
+      "keys": [
+        {
+          "id": "fixture-gain",
+          "publicKey": "zIz2RWrGfkAOYTAQotM2PgAZ7nWVKh7KBY566It9+PY="
+        }
+      ],
+      "platformPublishers": {
+        "darwin-aarch64": [
+          "MGTEST0001"
+        ],
+        "windows-x86_64": [
+          "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"
+        ]
+      },
+      "releases": []
+    }
+  ]
+}

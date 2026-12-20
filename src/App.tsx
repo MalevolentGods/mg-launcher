@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Compass,
+  CloudDownload,
   LibraryBig,
   Settings2,
   RefreshCw,
@@ -13,11 +14,13 @@ import type { Send, Snapshot, ProductData } from "./bridge/models";
 import { Discover } from "./views/Discover";
 import { Library } from "./views/Library";
 import { Settings, time } from "./views/Settings";
+import { Downloads } from "./views/Downloads";
 import { Product } from "./views/Product";
 
 const pages = [
   ["Discover", Compass],
   ["Library", LibraryBig],
+  ["Downloads", CloudDownload],
   ["Settings", Settings2],
 ] as const;
 const initial: Snapshot = {
@@ -44,9 +47,14 @@ export function App({ send = request }: { send?: Send }) {
       try {
         const result = await send(req);
         if (
-          ["confirm", "refresh", "setDefaultRoot", "setPreference"].includes(
-            req.command,
-          )
+          [
+            "confirm",
+            "control",
+            "verify",
+            "refresh",
+            "setDefaultRoot",
+            "setPreference",
+          ].includes(req.command)
         )
           replace(await load());
         return result;
@@ -79,7 +87,22 @@ export function App({ send = request }: { send?: Send }) {
       (s) => {
         if (active) replace(s);
       },
-      () => {
+      (event) => {
+        if (
+          active &&
+          event.kind === "operationChanged" &&
+          Array.isArray(event.payload)
+        ) {
+          replace((current) =>
+            event.revision < current.revision
+              ? current
+              : {
+                  ...current,
+                  operations: event.payload as Snapshot["operations"],
+                },
+          );
+          return;
+        }
         if (active)
           void load()
             .then(replace)
@@ -99,7 +122,16 @@ export function App({ send = request }: { send?: Send }) {
       if (active)
         setError("Open the isolated fixture build to connect to a library.");
     });
+    const timer = native
+      ? window.setInterval(
+          () => {
+            if (active) void refresh();
+          },
+          24 * 60 * 60 * 1000,
+        )
+      : undefined;
     return () => {
+      window.clearInterval(timer);
       active = false;
     };
   }, [load, native, refresh]);
@@ -113,7 +145,10 @@ export function App({ send = request }: { send?: Send }) {
     });
   }
   const browse = { products: data.products, open, favorite };
-  const offline = data.status === "offline" || data.status === "invalid";
+  const offline =
+    data.status === "offline" ||
+    data.status === "invalid" ||
+    data.status === "throttled";
   return (
     <>
       <header>
@@ -145,9 +180,12 @@ export function App({ send = request }: { send?: Send }) {
         {offline && (
           <div className="offline" role="status">
             <CloudOff size={16} />
-            {data.status === "invalid"
-              ? "Verification failed"
-              : "Offline"} · {time(data.lastSuccess)}
+            {data.status === "throttled"
+              ? "Rate limited · Retry after " + time(data.retryAt)
+              : data.status === "invalid"
+                ? "Verification failed"
+                : "Offline"}{" "}
+            · {time(data.lastSuccess)}
             <Button variant="outline" onClick={refresh}>
               Retry
             </Button>
@@ -157,6 +195,10 @@ export function App({ send = request }: { send?: Send }) {
           <Product
             key={current.id}
             p={current}
+            offline={offline}
+            operations={data.operations?.filter(
+              (o) => o.productId === current.id,
+            )}
             run={run}
             back={() => open(undefined)}
             favorite={favorite}
@@ -182,7 +224,9 @@ export function App({ send = request }: { send?: Send }) {
                     : "Refresh catalog"}
               </button>
             </div>
-            {page === "Settings" ? (
+            {page === "Downloads" ? (
+              <Downloads items={data.operations ?? []} run={run} />
+            ) : page === "Settings" ? (
               <Settings run={run} data={data} refresh={refresh} />
             ) : !data.products.length ? (
               <div className="empty">

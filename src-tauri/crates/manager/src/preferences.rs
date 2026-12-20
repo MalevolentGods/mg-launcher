@@ -69,8 +69,14 @@ impl Store {
         }
         tx.execute("INSERT OR IGNORE INTO preferences(product) VALUES(?)", [id])?;
         if tx.execute("UPDATE preferences SET favorite=?,automatic=?,pin=?,declined=?,revision=revision+1 WHERE product=? AND revision=?",params![p.favorite,p.automatic,p.pin,p.declined,id,rev])?!=1{return Err(Error::Conflict)}
+        if p.pin.is_some() || !p.automatic {
+            tx.execute("DELETE FROM approval_waits WHERE product=?", [id])?;
+        }
+        tx.execute("UPDATE operations SET phase='cancelled',guidance='Preferences changed. Review a new preview.' WHERE product=? AND phase IN ('queued','downloading','paused','waiting')",[id])?;
+        tx.execute("DELETE FROM transfers WHERE operation IN (SELECT id FROM operations WHERE phase='cancelled' AND product=?)",[id])?;
         tx.execute("UPDATE library SET revision=revision+1", [])?;
         tx.commit()?;
+        crate::transfer::collect(self)?;
         p.revision += 1;
         Ok(p)
     }

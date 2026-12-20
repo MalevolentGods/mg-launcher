@@ -80,3 +80,63 @@ class. Their factory preset JSON files are test data. The standalone sample prob
 runs independently. No host installation, protected helper or tested-host claim
 is enabled. The ownership ledger exercises simulated principals under a temporary
 root. Native protected ownership and signed helper testing remain open.
+
+## Extended fixture checks
+
+The fixture shell now installs Gain into simulated Plugins and Content
+subfolders inside Library or Alternate. It rejects system scope. See the
+[fixture guide](user-guide.md) for the interactive actions. A personal
+preset in the automated journey must survive edits and uninstall. Keep
+this test data separate from real projects.
+
+Run these from the checkout after preparing the toolchain. The journey
+starts its own loopback service on port 1432. Stop the interactive service
+first. The file streaming check needs 6 GiB of scratch space. The separate
+desktop exercise below needs 10 GiB.
+
+```sh
+npm run fixtures:build
+npm run test:publisher
+npm run test:journey
+npm run test:profile
+npm run test:large
+```
+
+The interactive service also accepts `slow` to delay asset chunks. Use
+`1`, `2`, `3` in order, refresh after each change and toggle `offline`
+for local rollback. The replay floor persists across restarts. Resetting
+the server to an earlier catalog cannot reset a client's accepted sequence.
+The automated journey creates a fresh profile for each independent branch.
+
+The test runner drives the actual Rust command handlers in separate processes.
+Its simulated scanner and approval flags live only in disposable profiles.
+The desktop queue streams signed parts into private files under
+`library.payloads` beside the profile database. SQLite stores checkpoint
+and ownership records. Resume checks the saved prefix, the signed part
+hashes and HTTP validators. Verification of the entire archive and its
+inventory precedes replacement. Existing complete archives migrate to
+files. Older incomplete transfers need a fresh download on resume.
+The signed size, inventory, free-space and extraction limits still apply.
+
+## Large desktop transfers
+
+Stop other copies of the test runner. Use an interactive desktop with
+10 GiB free in temporary storage, the pinned build tools and loopback
+port 1433 available. Run `npm run test:desktop-large`. It prepares the
+portable fixtures, builds a debug-only Tauri test binary, starts its own
+local service and exercises rendered controls. On Windows the test
+WebView runs hidden in the signed-in desktop session. The ordinary fixture
+service on port 1432 does not serve the multi-gigabyte test file.
+
+The runner installs a small Score package and a generated ZIP64 package
+larger than 2 GiB. It overlaps a Utility transfer, checks cancellation,
+pause and process restart, corrupts the last part, retries and verifies
+the retained archive and installation after reopening. It removes its
+temporary profiles on completion. The final 20 launches measure cached
+navigation with a stalled catalog. Use
+`npm run test:desktop-large -- --warm-only` to repeat just that portion.
+`npm run test:large` separately exercises file-based streaming and
+inventory checks with 6 GiB of temporary space.
+
+The launcher rehearsal verifies two signed text payloads, then changes a
+profile-local version record. No system installer runs.

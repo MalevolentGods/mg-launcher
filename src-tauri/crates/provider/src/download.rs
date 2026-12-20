@@ -54,10 +54,18 @@ pub mod fixtures {
                 .timeout(Duration::from_secs(5))
                 .build()
                 .map_err(|_| Failure::Offline)?
-                .get(format!("http://127.0.0.1:1432/{name}"))
+                .get(format!("{}/{name}", crate::LOOPBACK))
                 .send()
                 .await
                 .map_err(|_| Failure::Offline)?;
+            if matches!(r.status().as_u16(), 429 | 403) {
+                return Err(Failure::Throttled(
+                    r.headers()
+                        .get("Retry-After")
+                        .and_then(|h| h.to_str().ok()?.parse().ok())
+                        .unwrap_or(60),
+                ));
+            }
             if r.status() != 200 {
                 return Err(Failure::Offline);
             }
@@ -79,16 +87,45 @@ pub mod fixtures {
             })
         }
     }
-    pub async fn root() -> Result<Vec<u8>, Failure> {
+    pub async fn root(etag: Option<&str>) -> Result<crate::pages::Fetch, Failure> {
+        use crate::pages::Fetch;
+        let mut req = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|_| Failure::Offline)?
+            .get(format!("{}/catalog-v1.json", crate::LOOPBACK));
+        if let Some(tag) = etag {
+            req = req.header("If-None-Match", tag);
+        }
+        let mut res = req.send().await.map_err(|_| Failure::Offline)?;
+        match res.status().as_u16() {
+            304 if etag.is_some() => return Ok(Fetch::Repeat),
+            429 | 403 => {
+                return Err(Failure::Throttled(
+                    res.headers()
+                        .get("Retry-After")
+                        .and_then(|h| h.to_str().ok()?.parse().ok())
+                        .unwrap_or(60),
+                ));
+            }
+            200 => (),
+            _ => return Err(Failure::Offline),
+        }
+        let tag = res
+            .headers()
+            .get("ETag")
+            .and_then(|h| h.to_str().ok())
+            .filter(|s| crate::resume::strong(s))
+            .map(str::to_owned);
         let mut bytes = Vec::new();
-        Loopback
-            .transfer(
-                Url::parse("http://127.0.0.1:1432/catalog-v1.json").unwrap(),
-                23 << 20,
-                &AtomicBool::new(false),
-                &mut bytes,
-            )
-            .await?;
-        Ok(bytes)
+        while let Some(chunk) = res.chunk().await.map_err(|_| Failure::Interrupted)? {
+            if bytes.len() + chunk.len() > 23 << 20 {
+                return Err(Failure::TooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(Fetch::Fresh(bytes, tag))
     }
 }

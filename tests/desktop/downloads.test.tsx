@@ -1,0 +1,128 @@
+import { render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { App } from "../../src/App";
+function fixture() {
+  const send = vi.fn(async (r: { command: string }) =>
+    r.command === "snapshot"
+      ? {
+          revision: 1,
+          profile: "Isolated test profile",
+          status: "verified",
+          products: [
+            {
+              id: "fixture-gain",
+              name: "Gain",
+              category: "plugin",
+              description: "Test",
+              revision: 5,
+              installed: "2.0.0",
+              version: "3.0.0",
+              health: "ready",
+              update: true,
+              backup: "3.0.0",
+              pin: "2.0.0",
+              selected: ["vst3"],
+              parts: [
+                {
+                  id: "vst3",
+                  label: "VST3",
+                  required: true,
+                  requires: [],
+                  selected: true,
+                  bytes: 100,
+                  location: "test/Plugins",
+                },
+                {
+                  id: "docs",
+                  label: "Docs",
+                  required: false,
+                  requires: [],
+                  selected: false,
+                  bytes: 10,
+                  location: "test/Content",
+                },
+              ],
+            },
+          ],
+          operations: [
+            {
+              id: "a",
+              name: "Score",
+              phase: "downloading",
+              bytes: 25,
+              total: 100,
+              position: 1,
+              actions: ["pause", "cancel"],
+            },
+            {
+              id: "b",
+              name: "Utility",
+              phase: "recovering",
+              position: 2,
+              bytes: 0,
+              total: 100,
+              actions: ["retry"],
+              guidance: "Reconnect the drive.",
+            },
+          ],
+        }
+      : r.command === "preview"
+        ? {
+            quoteId: "preview",
+            destination: "test",
+            components: ["vst3"],
+            version: "3.0.0",
+            bytes: 0,
+            peak: 23,
+          }
+        : null,
+  );
+  render(<App send={send} />);
+  return { send, u: userEvent.setup() };
+}
+it("routes independent controls by operation id and explains recovery", async () => {
+  const { send, u } = fixture();
+  await u.click(await screen.findByRole("button", { name: /Downloads/ }));
+  const a = screen.getByRole("region", { name: "Score" });
+  expect(within(a).getByRole("progressbar")).toHaveAttribute("value", "25");
+  await u.click(within(a).getByText("Pause"));
+  expect(send).toHaveBeenCalledWith({
+    command: "control",
+    operationId: "a",
+    action: "pause",
+  });
+  expect(screen.getByText(/Recovery paused/)).toBeVisible();
+  await u.click(screen.getByText("Retry"));
+  expect(send).toHaveBeenCalledWith({
+    command: "control",
+    operationId: "b",
+    action: "retry",
+  });
+});
+it("manages optional parts, previews a newer local return and uses revisioned policies", async () => {
+  const { send, u } = fixture();
+  await u.click(await screen.findByText("Gain"));
+  expect(screen.queryByText("Launch")).toBeNull();
+  await u.click(screen.getByText("Manage"));
+  await u.click(screen.getByLabelText("Docs"));
+  await u.click(screen.getByText("Review changes"));
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      action: "components",
+      selection: expect.objectContaining({ components: ["vst3", "docs"] }),
+    }),
+  );
+  await u.click(screen.getByText("Cancel"));
+  expect(screen.getByText("Review changes")).toHaveFocus();
+  await u.click(screen.getByRole("button", { name: /Restore local backup/ }));
+  expect(screen.getByRole("dialog")).toHaveTextContent(/pin/i);
+  await u.click(screen.getByText("Cancel"));
+  await u.click(screen.getByText("Unpin"));
+  expect(send).toHaveBeenCalledWith({
+    command: "setPreference",
+    productId: "fixture-gain",
+    revision: 5,
+    change: { type: "unpin" },
+  });
+});

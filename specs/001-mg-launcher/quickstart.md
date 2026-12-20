@@ -1,7 +1,7 @@
 # MG Launcher validation quickstart
 
-The fixture build supports the portable journey and an isolated audio component
-preview. Use [development instructions](../../docs/development.md) for pinned tools,
+The fixture build supports isolated installation, component management,
+version changes, recovery, maintenance and local publisher and updater rehearsals. Use [development instructions](../../docs/development.md) for pinned tools,
 supported commands and the current fixture scope. The remaining procedures describe
 release acceptance. Run from the workspace root and record the revision and versions
 before qualification. Native plugin and publication approvals are outstanding.
@@ -146,6 +146,12 @@ Record each numbered result separately. Repeat applicable checks on both platfor
   dependency and personal files inside a managed folder. Never mark mixed versions ready.
 
 ### Profiling and usability
+
+Run `npm run test:desktop-large` on a logged-in desktop with 10 GiB of
+temporary space and port 1433 free. This isolated run drives the Tauri UI
+through F and warm startup. Use `npm run test:journey` for the separate
+command-level maintenance and recovery cases. Physical volume loss,
+privileged recovery and release evidence remain separate checks.
 
 With 100 products and 1,000 releases cached, stall the network and measure 20 warm
 starts to usable local actions. Sort the measurements and compare the 19th result

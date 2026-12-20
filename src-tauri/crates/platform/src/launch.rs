@@ -22,15 +22,7 @@ pub fn launch(bundle: &Path, entry: &str) -> io::Result<Child> {
     if !entry.to_ascii_lowercase().ends_with(".exe") {
         return Err(denied());
     }
-    let mut system = System::new();
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
-    );
-    if system.processes().values().any(|p| p.exe() == Some(&path)) {
-        return Err(io::ErrorKind::ResourceBusy.into());
-    }
+    ensure_idle(std::slice::from_ref(&path))?;
     let mut child = Command::new(&path);
     #[cfg(windows)]
     {
@@ -48,4 +40,32 @@ pub fn launch(bundle: &Path, entry: &str) -> io::Result<Child> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
+}
+
+/// Compare only against the exact pilot binaries. This does not inspect DAW
+/// modules and must never authorize edits to host-discoverable plugin roots.
+pub fn ensure_idle(paths: &[std::path::PathBuf]) -> io::Result<()> {
+    let mut system = System::new();
+    let count = system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    if count == 0
+        || system
+            .processes()
+            .values()
+            .filter_map(|p| p.exe())
+            .any(|exe| {
+                paths.iter().any(|path| {
+                    path == exe
+                        || (cfg!(windows)
+                            && exe.file_name() == path.file_name()
+                            && exe.canonicalize().is_ok_and(|p| p == *path))
+                })
+            })
+    {
+        return Err(io::ErrorKind::ResourceBusy.into());
+    }
+    Ok(())
 }

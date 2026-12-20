@@ -14,6 +14,8 @@ tokio.workspace = true
 rusqlite.workspace = true
 tempfile = { workspace = true, optional = true }
 manager.workspace = true
+minisign-verify = "0.3"
+base64.workspace = true
 platform.workspace = true
 provider.workspace = true
 catalog.workspace = true
@@ -26,6 +28,7 @@ tauri-plugin-updater = "2"
 windows-version = "0.1"
 
 [features]
+desktop-test = ["fixtures", "provider/desktop-test"]
 fixtures = ["dep:tempfile", "manager/fixtures", "provider/fixtures"]
 custom-protocol = ["tauri/custom-protocol"]
 
@@ -56,3 +59,13 @@ rusqlite = { version = "0.38", features = ["bundled", "backup"] }
 tempfile = "3"
 uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "8", default-features = false, features = ["deflate"] }
+
+# Keep debug assertions and fixture isolation while measuring real file hashing.
+[profile.dev.package."sha2@0.10.9"]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.curve25519-dalek]
+opt-level = 3

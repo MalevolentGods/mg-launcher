@@ -19,7 +19,12 @@
     "fixtures:build": "node tests/fixtures/portable.ts",
     "prefixtures:serve": "node tests/fixtures/portable.ts --reuse",
     "test:journey": "node tests/fixtures/journey.ts",
-    "build:fixtures": "npm run build && node tests/fixtures/desktop.ts"
+    "build:fixtures": "npm run build && node tests/fixtures/desktop.ts",
+    "test:large": "node tests/fixtures/large.ts",
+    "test:profile": "node tests/integration/profile.ts",
+    "test:publisher": "cargo run --manifest-path src-tauri/Cargo.toml --locked -p publisher -- rehearse",
+    "pretest:desktop-large": "node tests/fixtures/portable.ts --reuse",
+    "test:desktop-large": "npm run build && node tests/fixtures/large.ts --desktop"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.2",

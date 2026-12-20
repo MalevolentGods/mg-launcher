@@ -8,6 +8,8 @@ compile_error!("MG Launcher requires Apple Silicon macOS or Windows x64 MSVC");
 pub mod commands;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
+#[cfg(feature = "fixtures")]
+mod updater;
 pub fn run() {
     #[cfg(target_os = "windows")]
     assert!(
@@ -33,6 +35,33 @@ pub fn run() {
                 app.manage(commands::library::Desktop::open(profile.root().to_owned())?);
                 builder.title(fixtures::TITLE)
             };
+            // Only the separate debug exercise binary drives the rendered UI.
+            #[cfg(feature = "desktop-test")]
+            let builder = {
+                use tauri::Manager;
+                let phase = std::env::var("MG_DESKTOP_PHASE")?;
+                let driver = include_str!("../../tests/fixtures/desktop-driver.js");
+                builder
+                    .initialization_script(format!(
+                        "window.mgPhase={};\n{driver}",
+                        serde_json::to_string(&phase)?
+                    ))
+                    .on_document_title_changed(|window, title| {
+                        if let Some(result) = title.strip_prefix("MGTEST ") {
+                            println!("Desktop {result}");
+                            if result == "READY warm" {
+                                return;
+                            }
+                            window.app_handle().exit(if result.starts_with("PASS") {
+                                0
+                            } else {
+                                1
+                            });
+                        }
+                    })
+            };
+            #[cfg(all(feature = "desktop-test", windows))]
+            let builder = builder.visible(false).focused(false);
             builder.build()?;
             Ok(())
         })

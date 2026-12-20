@@ -17,6 +17,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run test:integration
+      - run: npm run test:publisher
       - run: npm run test:journey
       - run: npm run build
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all --check

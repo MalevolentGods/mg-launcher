@@ -1,0 +1,588 @@
+use super::library::Desktop;
+use crate::protocol::Failure;
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+use uuid::Uuid;
+const GAIN: &str = "fixture-gain";
+const SCORE: &str = "fixture-score";
+const UTILITY: &str = "fixture-utility";
+async fn call(d: &Desktop, json: Value) -> Result<Value, Failure> {
+    d.handle(serde_json::from_value(json).unwrap()).await
+}
+async fn item(d: &Desktop, id: &str) -> Value {
+    call(d, json!({"command":"details","productId":id}))
+        .await
+        .unwrap()
+}
+async fn preview(d: &Desktop, id: &str, a: &str, s: Value) -> Result<Value, Failure> {
+    call(
+        d,
+        json!({"command":"preview","action":a,"productId":id,"selection":s}),
+    )
+    .await
+}
+async fn submit(d: &Desktop, q: &Value) -> Result<Value, Failure> {
+    call(
+        d,
+        json!({"command":"confirm","quoteId":q["quoteId"],"requestId":Uuid::new_v4()}),
+    )
+    .await
+}
+async fn change(d: &Desktop, id: &str, a: &str, s: Value) {
+    let q = preview(d, id, a, s).await.unwrap();
+    submit(d, &q).await.unwrap();
+}
+async fn pref(d: &Desktop, id: &str, change: Value) {
+    call(d,json!({"command":"setPreference","productId":id,"revision":item(d,id).await["revision"],"change":change})).await.unwrap();
+}
+async fn verify(d: &Desktop, id: &str) {
+    call(d, json!({"command":"verify","productId":id}))
+        .await
+        .unwrap();
+}
+fn bin(p: &Path, name: &str) -> std::path::PathBuf {
+    p.join("Library").join(if cfg!(windows) {
+        format!("{name}-bin/{name}.exe")
+    } else {
+        format!("{name}.app/Contents/MacOS/{name}")
+    })
+}
+#[tokio::test]
+#[ignore = "fixture service controls catalog and network"]
+async fn lifecycle() {
+    let id = std::env::var("MG_JOURNEY").unwrap();
+    Uuid::parse_str(id.strip_prefix("mg-journey-").unwrap()).unwrap();
+    let profile = std::env::temp_dir().canonicalize().unwrap().join(id);
+    let phase = std::env::var("MG_PHASE").unwrap();
+    if matches!(
+        phase.as_str(),
+        "maintenance" | "parts" | "pause" | "opt" | "remove-start"
+    ) {
+        fs::create_dir(&profile).unwrap();
+    }
+    let d = &Desktop::open(profile.clone()).unwrap();
+    let refresh = call(d, json!({"command":"refresh"})).await;
+    assert_eq!(
+        refresh.is_err(),
+        matches!(
+            phase.as_str(),
+            "rollback" | "interrupt" | "rescue" | "settled"
+        ),
+        "{refresh:?}"
+    );
+    let presets = profile.join("Library/Content/Gain-presets");
+    let personal = presets.join("My preset.json");
+    if !matches!(
+        phase.as_str(),
+        "remove-start"
+            | "remove-interrupt"
+            | "remove-retry"
+            | "maintenance"
+            | "parts"
+            | "pause"
+            | "resume"
+            | "opt"
+            | "approve"
+            | "decline"
+            | "manual"
+    ) {
+        assert_eq!(fs::read(&personal).unwrap(), b"personal");
+    }
+    match phase.as_str() {
+        "remove-start" => {
+            for id in [UTILITY, SCORE] {
+                change(d, id, "install", json!({})).await;
+            }
+            pref(d, UTILITY, json!({"type":"favorite","value":true})).await;
+            pref(d, UTILITY, json!({"type":"pinCurrent"})).await;
+            let path = bin(&profile, "Utility");
+            let original = fs::read(&path).unwrap();
+            let _cancelled = preview(d, UTILITY, "uninstall", json!({})).await.unwrap();
+            let db = rusqlite::Connection::open(profile.join("library.db")).unwrap();
+            // Simulate another registered owner with a conflicting file claim.
+            // Restore the fixture database before testing interrupted removal.
+            db.execute_batch("PRAGMA foreign_keys=ON;
+            CREATE TEMP TABLE claim AS SELECT a.root,a.normalized,a.generation
+            FROM active_ownership a JOIN installations i USING(generation)
+            WHERE i.product='fixture-utility' LIMIT 1;
+            INSERT INTO owned SELECT i.generation,'portable',o.root,o.relative,o.normalized,
+             o.kind,o.bytes,o.digest,o.mode,o.link FROM owned o JOIN claim USING(root,normalized,generation)
+             CROSS JOIN installations i WHERE i.product='fixture-score';
+            UPDATE active_ownership SET generation=(SELECT generation FROM installations WHERE product='fixture-score')
+             WHERE (root,normalized) IN (SELECT root,normalized FROM claim);").unwrap();
+            assert!(
+                preview(d, UTILITY, "uninstall", json!({})).await.is_err(),
+                "conflicting owner accepted"
+            );
+            assert!(preview(d, UTILITY, "repair", json!({})).await.is_err());
+            db.execute_batch("UPDATE active_ownership SET generation=(SELECT generation FROM claim)
+              WHERE (root,normalized) IN (SELECT root,normalized FROM claim);
+              DELETE FROM owned WHERE generation=(SELECT generation FROM installations WHERE product='fixture-score')
+              AND (root,normalized) IN (SELECT root,normalized FROM claim);").unwrap();
+            assert_eq!(fs::read(&path).unwrap(), original);
+            let library = profile.join("Library");
+            let disconnected = profile.join("Disconnected");
+            fs::rename(&library, &disconnected).unwrap();
+            fs::create_dir(&library).unwrap();
+            assert!(preview(d, UTILITY, "repair", json!({})).await.is_err());
+            assert!(preview(d, UTILITY, "uninstall", json!({})).await.is_err());
+            assert_eq!(fs::read_dir(&library).unwrap().count(), 0);
+            fs::remove_dir(&library).unwrap();
+            fs::rename(disconnected, library).unwrap();
+            fs::rename(&path, profile.join("original")).unwrap();
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("personal"), b"keep").unwrap();
+            assert!(preview(d, UTILITY, "repair", json!({})).await.is_err());
+            assert_eq!(fs::read(path.join("personal")).unwrap(), b"keep");
+            fs::rename(&path, profile.join("personal-folder")).unwrap();
+            fs::rename(profile.join("original"), &path).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), original);
+            fs::write(profile.join("expected"), catalog::sha(&original)).unwrap();
+            return;
+        }
+        "remove-interrupt" => {
+            let q = preview(d, UTILITY, "uninstall", json!({})).await.unwrap();
+            assert!(submit(d, &q).await.is_err());
+            assert_eq!(item(d, UTILITY).await["health"], "recovering");
+            assert!(!bin(&profile, "Utility").exists());
+            return;
+        }
+        "remove-retry" => {
+            let snap = call(d, json!({"command":"snapshot"})).await.unwrap();
+            let op = snap["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|op| op["phase"] == "recovering")
+                .unwrap();
+            let retry = json!({"command":"control","operationId":op["id"],"action":"retry"});
+            assert!(call(d, retry.clone()).await.is_err());
+            fs::remove_file(profile.join("fixture-utility.busy")).unwrap();
+            call(d, retry.clone()).await.unwrap();
+            let path = bin(&profile, "Utility");
+            assert_eq!(
+                catalog::sha(&fs::read(&path).unwrap()),
+                fs::read_to_string(profile.join("expected")).unwrap()
+            );
+            assert_eq!(item(d, UTILITY).await["pin"], "1.0.0");
+            assert_eq!(call(d, retry).await.unwrap(), op["id"]);
+            let p = item(d, UTILITY).await;
+            assert!(p["installed"].is_null() && p["pin"].is_null() && !path.exists());
+            assert_eq!(p["favorite"], true);
+            assert_eq!(item(d, SCORE).await["health"], "ready");
+            println!("Conflicting ownership, replacement root and interrupted uninstall passed");
+            return;
+        }
+        "maintenance" => {
+            let db = rusqlite::Connection::open(profile.join("library.db")).unwrap();
+            for (id, name) in [(SCORE, "Score"), (UTILITY, "Utility"), (GAIN, "Gain")] {
+                let selection = if id == GAIN {
+                    json!({"components":["presets","portable"]})
+                } else {
+                    json!({})
+                };
+                change(d, id, "install", selection).await;
+                let executable = bin(&profile, name);
+                let digest = catalog::sha(&fs::read(&executable).unwrap());
+                let state = if id == GAIN {
+                    personal.clone()
+                } else {
+                    profile.join(format!("Library/.{name}.state"))
+                };
+                fs::write(&state, b"1").unwrap();
+                let before = catalog::sha(&fs::read(&state).unwrap());
+                fs::remove_file(&executable).unwrap();
+                let report = call(d, json!({"command":"verify","productId":id}))
+                    .await
+                    .unwrap();
+                assert_eq!(report["missing"].as_array().unwrap().len(), 1);
+                assert!(
+                    call(
+                        d,
+                        json!({"command":"launch","productId":id,"componentId":"portable"})
+                    )
+                    .await
+                    .is_err()
+                );
+                change(d, id, "repair", json!({})).await;
+                assert_eq!(item(d, id).await["installed"], "1.0.0");
+                assert_eq!(catalog::sha(&fs::read(&executable).unwrap()), digest);
+                assert_eq!(catalog::sha(&fs::read(&state).unwrap()), before);
+                let probe = std::process::Command::new(&executable).output().unwrap();
+                assert!(
+                    probe.status.success()
+                        && String::from_utf8_lossy(&probe.stdout).contains("1.0.0")
+                );
+                let saved = fs::read(&state).unwrap();
+                assert_eq!(
+                    saved,
+                    match id {
+                        SCORE => b"2",
+                        UTILITY => b"0",
+                        _ => b"1",
+                    }
+                );
+                let _declined = preview(d, id, "uninstall", json!({})).await.unwrap();
+                assert_eq!(catalog::sha(&fs::read(&executable).unwrap()), digest);
+                change(d, id, "uninstall", json!({})).await;
+                assert!(!executable.exists());
+                assert_eq!(fs::read(&state).unwrap(), saved);
+                assert!(
+                    call(
+                        d,
+                        json!({"command":"launch","productId":id,"componentId":"portable"})
+                    )
+                    .await
+                    .is_err()
+                );
+                for table in [
+                    "generations",
+                    "installations",
+                    "backups",
+                    "active_ownership",
+                    "saved_archives",
+                    "payloads",
+                    "transfers",
+                ] {
+                    assert_eq!(
+                        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                            .get::<_, i64>(0))
+                            .unwrap(),
+                        0,
+                        "{table}"
+                    );
+                }
+                assert_eq!(
+                    fs::read_dir(profile.join("library.payloads"))
+                        .unwrap()
+                        .count(),
+                    0
+                );
+                println!(
+                    "Verified repair, launch and removal of {id} · executable {digest} · preserved {}",
+                    catalog::sha(&saved)
+                );
+            }
+            return;
+        }
+        "opt" => {
+            change(d, SCORE, "install", json!({})).await;
+            pref(d, SCORE, json!({"type":"automatic","value":true})).await;
+            fs::write(profile.join("fixture-score.approval"), b"destination").unwrap();
+            return;
+        }
+        "approve" => {
+            let p = item(d, SCORE).await;
+            assert!(p["approval"]["id"].is_string());
+            assert_eq!(p["installed"], "1.0.0");
+            call(
+                d,
+                json!({"command":"control","operationId":p["approval"]["id"],"action":"cancel"}),
+            )
+            .await
+            .unwrap();
+            return;
+        }
+        "decline" => {
+            let p = item(d, SCORE).await;
+            assert!(p["approval"].is_null());
+            assert_eq!(p["installed"], "1.0.0");
+            assert_eq!(p["automatic"], true);
+            return;
+        }
+        "manual" => {
+            change(d, SCORE, "update", json!({})).await;
+            assert_eq!(item(d, SCORE).await["installed"], "2.0.0");
+            return;
+        }
+        "pause" => {
+            let q1 = preview(d, SCORE, "install", json!({})).await.unwrap();
+            let q2 = preview(d, UTILITY, "install", json!({})).await.unwrap();
+            let controls = async {
+                for _ in 0..80 {
+                    tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+                    let snap = call(d, json!({"command":"snapshot"})).await.unwrap();
+                    let ops = snap["operations"].as_array().unwrap();
+                    if ops.len() == 2 && ops.iter().all(|o| o["bytes"].as_u64().unwrap_or(0) > 0) {
+                        let offer = call(d, json!({"command":"checkLauncher"})).await.unwrap();
+                        let blocked = call(
+                            d,
+                            json!({"command":"applyLauncher","updateId":offer["updateId"]}),
+                        )
+                        .await
+                        .unwrap_err();
+                        assert!(matches!(blocked.code, crate::protocol::Code::Busy));
+                        for op in ops {
+                            call(d,json!({"command":"control","operationId":op["id"],"action":if op["productId"]==SCORE{"pause"}else{"cancel"}})).await.unwrap();
+                        }
+                        return;
+                    }
+                }
+                panic!("missing download progress")
+            };
+            let _ = tokio::join!(submit(d, &q1), submit(d, &q2), controls);
+            assert!(!bin(&profile, "Score").exists() && !bin(&profile, "Utility").exists());
+            return;
+        }
+        "resume" => {
+            let snap = call(d, json!({"command":"snapshot"})).await.unwrap();
+            let ops = snap["operations"].as_array().unwrap();
+            let paused = ops.iter().find(|op| op["phase"] == "paused").unwrap();
+            call(
+                d,
+                json!({"command":"control","operationId":paused["id"],"action":"resume"}),
+            )
+            .await
+            .unwrap();
+            assert!(bin(&profile, "Score").is_file() && !bin(&profile, "Utility").exists());
+            return;
+        }
+        "parts" => {
+            assert!(
+                preview(d, GAIN, "install", json!({"scope":"system"}))
+                    .await
+                    .is_err()
+            );
+            let shadow = profile.join("Alternate/Plugins/Other.vst3");
+            fs::create_dir(&shadow).unwrap();
+            assert!(preview(d, GAIN, "install", json!({})).await.is_err());
+            fs::remove_dir(shadow).unwrap();
+            let selection = json!({"components":["vst3","presets"]});
+            let q = preview(d, GAIN, "install", selection.clone())
+                .await
+                .unwrap();
+            assert_eq!(q["components"], json!(["vst3", "presets"]));
+            assert_eq!(q["elevation"], false);
+            submit(d, &q).await.unwrap();
+            assert!(profile.join("Library/Plugins/Gain.vst3").is_dir());
+            assert!(presets.join("Half.json").is_file());
+            fs::write(&personal, "personal").unwrap();
+            assert!(!bin(&profile, "Gain").exists());
+            let docs = profile.join("Library/Content/Gain-docs");
+            change(
+                d,
+                GAIN,
+                "components",
+                json!({"components":["presets","docs"]}),
+            )
+            .await;
+            assert!(docs.join("Guide.txt").is_file());
+            change(d, GAIN, "components", selection).await;
+            assert!(!docs.exists());
+            change(
+                d,
+                GAIN,
+                "components",
+                json!({"components":["presets","portable"]}),
+            )
+            .await;
+            call(
+                d,
+                json!({"command":"launch","productId":GAIN,"componentId":"portable"}),
+            )
+            .await
+            .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            change(d, GAIN, "components", json!({"components":["presets"]})).await;
+            assert!(!bin(&profile, "Gain").exists());
+            assert_eq!(item(d, GAIN).await["installed"], "1.0.0");
+            for id in [SCORE, UTILITY] {
+                change(d, id, "install", json!({})).await;
+            }
+            pref(d, SCORE, json!({"type":"automatic","value":true})).await;
+            pref(d, GAIN, json!({"type":"pinCurrent"})).await;
+        }
+        "two" => {
+            assert_eq!(item(d, SCORE).await["installed"], "2.0.0");
+            for id in [GAIN, UTILITY] {
+                assert_eq!(item(d, id).await["installed"], "1.0.0");
+            }
+            let stale = preview(d, UTILITY, "update", json!({})).await.unwrap();
+            pref(d, UTILITY, json!({"type":"favorite","value":true})).await;
+            assert!(submit(d, &stale).await.is_err());
+            pref(d, GAIN, json!({"type":"unpin"})).await;
+            let marker = profile.join("fixture-gain.busy");
+            fs::write(&marker, "scanner").unwrap();
+            let q = preview(d, GAIN, "update", json!({})).await.unwrap();
+            let op = submit(d, &q).await.unwrap();
+            assert_eq!(item(d, GAIN).await["installed"], "1.0.0");
+            fs::remove_file(marker).unwrap();
+            call(
+                d,
+                json!({"command":"control","operationId":op,"action":"retry"}),
+            )
+            .await
+            .unwrap();
+            change(d, UTILITY, "update", json!({})).await;
+        }
+        "three" => {
+            for id in [GAIN, UTILITY] {
+                assert_eq!(item(d, id).await["installed"], "2.0.0");
+                change(d, id, "update", json!({})).await;
+            }
+            assert!(!bin(&profile, "Gain").exists());
+            assert_eq!(item(d, SCORE).await["backup"], "2.0.0");
+            change(d, UTILITY, "restore", json!({"releaseId":201})).await;
+            assert_eq!(item(d, UTILITY).await["pin"], "1.0.0");
+            assert_eq!(item(d, UTILITY).await["backup"], "3.0.0");
+        }
+        "rollback" => {
+            let db = rusqlite::Connection::open(profile.join("library.db")).unwrap();
+            let lookup = "SELECT generation FROM backups WHERE product='fixture-gain'";
+            let generation: String = db.query_row(lookup, [], |r| r.get(0)).unwrap();
+            let token: String = db
+                .query_row(
+                    "SELECT token FROM saved_archives WHERE generation=? AND component='presets'",
+                    [&generation],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let path = profile
+                .join("library.payloads")
+                .join(format!("{token}.part"));
+            let original = fs::read(&path).unwrap();
+            fs::write(&path, vec![0u8; original.len()]).unwrap();
+            assert!(preview(d, GAIN, "restore", json!({})).await.is_err());
+            assert!(item(d, GAIN).await["backup"].is_null());
+            fs::write(&path, original).unwrap();
+            drop(db);
+
+            for (version, other) in [("2.0.0", "3.0.0"), ("3.0.0", "2.0.0")] {
+                change(d, GAIN, "restore", json!({})).await;
+                let p = item(d, GAIN).await;
+                assert_eq!(p["installed"], version);
+                assert_eq!(p["pin"], version);
+                assert_eq!(p["backup"], other);
+            }
+            assert!(
+                preview(d, GAIN, "restore", json!({"releaseId":301}))
+                    .await
+                    .is_err()
+            );
+        }
+        "damage" => {
+            for id in [UTILITY, GAIN, SCORE] {
+                let path = match id {
+                    UTILITY => bin(&profile, "Utility"),
+                    GAIN => presets.join("Half.json"),
+                    _ => bin(&profile, "Score"),
+                };
+                if id == UTILITY {
+                    fs::remove_file(&path).unwrap()
+                } else {
+                    fs::write(&path, "damaged").unwrap()
+                }
+                verify(d, id).await;
+                assert_eq!(item(d, id).await["health"], "damaged");
+                if id == SCORE {
+                    assert!(preview(d, id, "repair", json!({})).await.is_err());
+                    continue;
+                }
+                change(d, id, "repair", json!({})).await;
+                assert_eq!(item(d, id).await["health"], "ready");
+            }
+        }
+        "interrupt" => {
+            let quote = preview(d, SCORE, "restore", json!({})).await.unwrap();
+            assert!(submit(d, &quote).await.is_err());
+            assert_eq!(item(d, SCORE).await["health"], "recovering");
+            assert_eq!(item(d, UTILITY).await["health"], "ready");
+            assert_eq!(item(d, SCORE).await["backup"], "2.0.0");
+        }
+        "rescue" => {
+            let snap = call(d, json!({"command":"snapshot"})).await.unwrap();
+            let op = snap["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|op| op["phase"] == "recovering")
+                .unwrap();
+            assert_eq!(op["actions"], json!(["retry"]));
+            let retry = json!({"command":"control","operationId":op["id"],"action":"retry"});
+            assert!(call(d, retry.clone()).await.is_err());
+            fs::remove_file(profile.join("fixture-score.busy")).unwrap();
+            call(d, retry.clone()).await.unwrap();
+            assert_eq!(item(d, SCORE).await["health"], "damaged");
+            assert_eq!(fs::read(bin(&profile, "Score")).unwrap(), b"damaged");
+
+            // A second retry must reuse this operation after the interrupted
+            // journal has been completely reversed.
+            assert_eq!(call(d, retry).await.unwrap(), op["id"]);
+            let db = rusqlite::Connection::open(profile.join("library.db")).unwrap();
+            let reversed:i64=db.query_row("SELECT reversed_steps FROM prior_attempts WHERE operation=? AND phase='failed'",[op["id"].as_str().unwrap()],|r|r.get(0)).unwrap();
+            assert!(reversed > 0);
+            let p = item(d, SCORE).await;
+            assert_eq!(p["installed"], "2.0.0");
+            assert_eq!(p["backup"], "2.0.0");
+            assert_eq!(p["pin"], "2.0.0");
+            assert_eq!(p["automatic"], true);
+            for id in [UTILITY, GAIN] {
+                let _cancelled = preview(d, id, "uninstall", json!({})).await.unwrap();
+                assert!(item(d, id).await["installed"].is_string());
+                change(d, id, "uninstall", json!({})).await;
+            }
+        }
+        "cleanup" => {
+            let binary = bin(&profile, "Score");
+            let game_data = profile.join("Library/.Score.state");
+            fs::write(&game_data, b"1337").unwrap();
+            fs::remove_file(&binary).unwrap();
+            verify(d, SCORE).await;
+            change(d, SCORE, "repair", json!({})).await;
+            assert_eq!(item(d, SCORE).await["installed"], "2.0.0");
+            assert_eq!(fs::read(&game_data).unwrap(), b"1337");
+            let launch = std::process::Command::new(&binary).output().unwrap();
+            assert!(launch.status.success());
+            assert_eq!(fs::read(&game_data).unwrap(), b"1338");
+            let removal = preview(d, SCORE, "uninstall", json!({})).await.unwrap();
+            assert_eq!(removal["bytes"], 0);
+            assert_eq!(removal["backup"], "2.0.0");
+            submit(d, &removal).await.unwrap();
+            assert!(!binary.exists());
+            assert_eq!(fs::read(game_data).unwrap(), b"1338");
+            assert_eq!(item(d, SCORE).await["automatic"], true);
+        }
+        "settled" => {
+            for id in [GAIN, UTILITY] {
+                let p = item(d, id).await;
+                assert!(p["installed"].is_null() && p["backup"].is_null() && p["pin"].is_null());
+            }
+            assert_eq!(item(d, UTILITY).await["favorite"], true);
+            assert!(!presets.join("Half.json").exists());
+            assert!(!profile.join("Library/Plugins/Gain.vst3").exists());
+            assert_eq!(item(d, SCORE).await["pin"], "2.0.0");
+            let path = bin(&profile, "Score");
+            fs::write(&path, "damaged again").unwrap();
+            verify(d, SCORE).await;
+            change(d, SCORE, "restore", json!({})).await;
+            assert_eq!(item(d, SCORE).await["health"], "ready");
+        }
+        _ => panic!("unknown phase"),
+    }
+    assert_eq!(fs::read(&personal).unwrap(), b"personal");
+    println!("Passed {phase} in disposable profile");
+}
+
+#[tokio::test]
+#[ignore = "requires synthetic launcher vectors"]
+async fn updater_rehearsal() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().canonicalize().unwrap();
+    let d = Desktop::open(profile.clone()).unwrap();
+    let check = json!({"command":"checkLauncher"});
+    let offer = call(&d, check.clone()).await.unwrap();
+    assert_eq!(offer["version"], "0.2.0");
+    let apply = json!({"command":"applyLauncher","updateId":offer["updateId"]});
+    assert!(
+        call(
+            &d,
+            json!({"command":"applyLauncher","updateId":Uuid::new_v4()})
+        )
+        .await
+        .is_err()
+    );
+    call(&d, apply).await.unwrap();
+    drop(d);
+    let d = Desktop::open(profile).unwrap();
+    assert!(call(&d, check).await.unwrap().is_null());
+}

@@ -1,0 +1,57 @@
+# Release and recovery runbook
+
+Only isolated rehearsal is enabled. See the [pilot register](pilots.md) for
+the missing identities and approvals. The local publisher has one command,
+`rehearse`. It cannot publish or use live credentials.
+
+## Local rehearsal
+
+From the checkout with [pinned tools](../development.md), run
+`npm run fixtures:build`, `npm run test:publisher`, then
+`npm run test:journey`. Stop the interactive service first. The publisher
+checks the three local catalog versions against the fixture registry,
+revalidates the current platform's ZIP files, applies the sample withdrawal,
+signs a disposable catalog and verifies it in memory. An unexpected release
+count, archive failure or changed identity fails the command. Rebuild test
+inputs from source and rerun. Never promote these synthetic keys, sample
+repositories, class IDs or artifacts.
+
+## Before live activation
+
+1. Record owner approval, redistribution scope, permanent product ID, numeric
+   repository ID, owner and name, component roles, platform publishers and
+   responsible signers in the register. Review changes independently. Keep
+   historical version, release and digest bindings. Refuse ID reuse.
+2. Keep platform, product descriptor, catalog and launcher updater signers
+   separate. Retain only public key IDs and fingerprints in evidence. Rotate
+   by adding a new verification key before signing with it. Ship overlapping
+   catalog trust in a signed launcher first. Preserve verification material
+   for supported history. Verify both versions before retiring a key.
+3. Validate the signed release descriptor against the exact stable tag and
+   registration. Verify every advertised asset anonymously on each target,
+   including platform identity, ordered parts, inventory and final digest.
+   Never execute a downloaded product during publication checks.
+4. Reconcile complete pages only. Retain the previous source on a temporary
+   failure. Sign a new sequence only for changed content. Publish immutable
+   digest-addressed pages and verify anonymous reads before switching roots.
+   On overflow keep the last complete root, alert the maintainer and process
+   withdrawals independently.
+5. For a withdrawal, record the product, version, optional target, reason and
+   new sequence. Keep the denial when the source returns. Publish corrected
+   bytes under a new version. Confirm that an existing installation remains
+   launchable and that restore, repair and queued installs reject denied bytes.
+6. Before any launcher upgrade, verify both target signatures, signed versions
+   and the higher version number. Require explicit confirmation and settled
+   product mutations. Compare products, preferences, backups, queue and
+   paths after restart. Stop on any mismatch.
+
+## Support
+
+Follow [safe retry and rollback](../user-guide.md) and the
+[evidence rules](evidence.md). Record product and component IDs, operation
+ID, version, phase, safe reason code and relative report path. Exclude user
+paths, credentials, DAW output, projects, signed URLs and profile databases.
+If ownership, platform signatures or the original volume cannot be verified,
+preserve both generations and escalate to the responsible maintainer.
+Follow the [native test plan](../../specs/001-mg-launcher/quickstart.md)
+only after the required approvals. Missing evidence blocks release.

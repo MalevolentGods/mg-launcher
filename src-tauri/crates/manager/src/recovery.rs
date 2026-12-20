@@ -55,7 +55,11 @@ pub fn reconcile(
                 if observe(&path(&root, &undo)?)? != before {
                     return Err(Error::Conflict);
                 }
-                std::fs::remove_file(&undo_path)?;
+                if undo_path.is_dir() {
+                    std::fs::remove_dir_all(&undo_path)?;
+                } else {
+                    std::fs::remove_file(&undo_path)?;
+                }
                 flush(&undo_path)?
             }
             continue;

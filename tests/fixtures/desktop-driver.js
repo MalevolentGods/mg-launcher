@@ -1,0 +1,152 @@
+// Embedded only in the desktop-test binary. Exercise rendered controls without
+// exposing test IPC, filesystem access, or a configurable script to the client.
+window.addEventListener("DOMContentLoaded", async () => {
+  const phase = window.mgPhase;
+  const button = (label, parent = document) =>
+    [...parent.querySelectorAll("button:not(:disabled)")].find(
+      (b) => b.textContent.trim() === label,
+    );
+  const wait = async (label, get, timeout = 30000) => {
+    const deadline = Date.now() + timeout;
+    for (;;) {
+      const result = get();
+      if (result) return result;
+      if (Date.now() > deadline)
+        throw Error(
+          label +
+            " " +
+            (document.querySelector("[role=alert]")?.textContent ||
+              document.querySelector("[role=status]")?.textContent ||
+              "timeout"),
+        );
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  };
+  const click = async (label, scope = () => document) =>
+    (await wait(label, () => scope() && button(label, scope()))).click();
+  const row = (name = "Score") =>
+    document.querySelector('.downloads section[aria-label="' + name + '"]');
+  const install = async () => {
+    await click("Install");
+    await click("Confirm");
+    await wait("active", () => document.querySelector(".downloads progress"));
+  };
+  try {
+    if (phase === "seed" || phase === "warm") {
+      if (phase === "seed")
+        await wait("seed", () => button("Catalog verified"));
+      await wait(
+        "100 cards",
+        () => document.querySelectorAll("button.tile").length === 99,
+      );
+      await click("profile-0");
+      await wait(
+        "local details",
+        () =>
+          button("Back") &&
+          document.querySelector("h1")?.textContent === "profile-0",
+      );
+      if (phase === "warm") {
+        // Measure interaction immediately, but allow the asynchronous subscription
+        // and refresh to reach the stalled server before closing the WebView.
+        document.title = "MGTEST READY warm";
+        await new Promise((resolve) => setTimeout(resolve, 750));
+      }
+      document.title = "MGTEST PASS " + phase;
+      return;
+    }
+    await wait("catalog", () => button("Catalog verified"));
+    if (phase === "pause" || phase === "small") {
+      await click("Score");
+      await install();
+      if (phase === "small") {
+        await wait("installed", () => button("Play"));
+      } else {
+        await click("Back");
+        (
+          await wait("utility", () =>
+            [...document.querySelectorAll("button.tile")].find(
+              (b) => b.querySelector("strong")?.textContent === "Utility",
+            ),
+          )
+        ).click();
+        await install();
+        await click("Downloads");
+        await wait("both running", () =>
+          ["Score", "Utility"].every(
+            (name) => row(name)?.querySelector("progress")?.value > 0,
+          ),
+        );
+        await click("Cancel", () => row("Utility"));
+        await wait("cancelled", () =>
+          row("Utility")?.textContent.includes("cancelled"),
+        );
+        await wait(
+          "over 32 MiB",
+          () => row()?.querySelector("progress")?.value > 40 * 2 ** 20,
+        );
+        await click("Pause", () => row());
+        await wait("paused", () => row()?.textContent.includes("paused"));
+      }
+    } else if (phase === "interrupt" || phase === "retry") {
+      await click("Downloads");
+      await click("Resume", () => row());
+      if (phase === "interrupt") {
+        await wait(
+          "second part",
+          () => row()?.querySelector("progress")?.value > 1.1 * 2 ** 30,
+          180000,
+        );
+      } else {
+        await wait(
+          "corruption rejected",
+          () => row()?.textContent.includes("Verification failed"),
+          180000,
+        );
+        const phases = new Set();
+        const monitor = new MutationObserver(() => {
+          const state = row()
+            ?.querySelector("[role=status]")
+            ?.textContent.trim()
+            .split(" ")[0];
+          if (state) phases.add(state);
+        });
+        monitor.observe(document.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+        await click("Retry", () => row());
+        await wait(
+          "finished",
+          () => row()?.textContent.includes("complete"),
+          360000,
+        );
+        monitor.disconnect();
+        for (const expected of [
+          "verifying",
+          "staging",
+          "replacing",
+          "checking",
+        ]) {
+          if (!phases.has(expected)) throw Error("missing phase " + expected);
+        }
+        const bar = row().querySelector("progress");
+        if (!bar || bar.value !== bar.max || bar.max <= 2 ** 31)
+          throw Error("incomplete progress");
+      }
+    } else if (phase === "inspect") {
+      await click("Score");
+      await click("Verify");
+      await wait(
+        "inventory",
+        () => document.body.textContent.includes("Verified all managed files."),
+        120000,
+      );
+      await wait("ready", () => button("Play"));
+    } else throw Error("unknown phase");
+    document.title = "MGTEST PASS " + phase;
+  } catch (e) {
+    document.title = "MGTEST FAIL " + phase + " " + e.message;
+  }
+});

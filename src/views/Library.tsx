@@ -6,9 +6,10 @@ import { Button } from "../components/ui/button";
 import { Favorite } from "./Discover";
 function update(p: ProductData) {
   return (
-    !!p.installed &&
-    !!p.version &&
-    p.version.localeCompare(p.installed, "en", { numeric: true }) > 0
+    p.update ??
+    (!!p.installed &&
+      !!p.version &&
+      p.version.localeCompare(p.installed, "en", { numeric: true }) > 0)
   );
 }
 export function Library({ products, open, favorite }: Browse) {
@@ -99,6 +100,7 @@ export function Library({ products, open, favorite }: Browse) {
           {p.health && p.health !== "ready" && p.health !== "absent" && (
             <span>{p.health}</span>
           )}
+          {p.pin && <span>Pinned · {p.pin}</span>}
           {update(p) && <span>Update available</span>}
           <Favorite p={p} click={favorite} />
         </div>

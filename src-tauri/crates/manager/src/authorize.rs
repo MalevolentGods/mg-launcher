@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::PathBuf};
 use uuid::Uuid;
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Binding {
     pub product: String,
     pub action: String,

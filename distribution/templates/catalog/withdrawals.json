@@ -1,0 +1,11 @@
+{
+  "profile": "fixtures",
+  "withdrawals": [
+    {
+      "productId": "fixture-score",
+      "version": "3.0.0",
+      "sequence": 31,
+      "reason": "withdrawal test"
+    }
+  ]
+}

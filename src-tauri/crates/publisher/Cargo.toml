@@ -11,3 +11,7 @@ ed25519-dalek.workspace = true
 sha2.workspace = true
 zip.workspace = true
 serde_json.workspace = true
+manager.workspace = true
+base64.workspace = true
+tempfile.workspace = true
+platform.workspace = true

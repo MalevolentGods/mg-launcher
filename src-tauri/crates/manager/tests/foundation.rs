@@ -74,7 +74,7 @@ fn reverse_after_every_crash() {
                 &op,
                 &[change],
                 || Ok(()),
-                |_| {
+                |_, _| {
                     if step == stop {
                         panic!("crash")
                     }
@@ -191,4 +191,84 @@ fn extraction_is_bounded_and_private() {
     assert_eq!(fs::read(stage.path().join("A/run.exe")).unwrap(), b"abc");
     drop(stage);
     assert_eq!(before, temp.snapshot());
+}
+
+#[test]
+fn second_component_recovery_is_guarded_and_repeatable() {
+    for stop in 0..13 {
+        let rig = Rig::new();
+        let dbpath = rig.path().join("multi.db");
+        let mut db = Store::open(&dbpath).unwrap();
+        let roots = ["first", "second"].map(|folder| {
+            let base = rig.path().join(folder);
+            fs::create_dir(&base).unwrap();
+            for (name, value) in [
+                ("live", "damaged"),
+                ("incoming", "verified"),
+                ("user", "mine"),
+            ] {
+                fs::write(base.join(name), value).unwrap();
+            }
+            let root = Root::portable(&base).unwrap();
+            db.remember_portable(&root, "tester").unwrap();
+            root
+        });
+        let op = test_operation(&mut db).unwrap();
+        let changes = roots.each_ref().map(|root| {
+            transaction::Change::new(
+                root,
+                "live",
+                Some("incoming"),
+                "undo",
+                Some(catalog::sha(b"damaged")),
+                Some(catalog::sha(b"verified")),
+            )
+            .unwrap()
+        });
+        let mut n = 0;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            transaction::apply(
+                &mut db,
+                &op,
+                &changes,
+                || Ok(()),
+                |_, _| {
+                    if n == stop {
+                        panic!("interruption");
+                    }
+                    n += 1
+                },
+                |_| Ok(()),
+            )
+            .unwrap()
+        }));
+        assert!(result.is_err());
+        drop(db);
+        let mut db = Store::open(&dbpath).unwrap();
+        if stop == 8 {
+            let missing = rig.path().join("second");
+            let disconnected = rig.path().join("missing");
+            fs::rename(&missing, &disconnected).unwrap();
+            assert!(recovery::reconcile(&mut db, &op, "tester", || Ok(())).is_err());
+            fs::rename(&disconnected, &missing).unwrap();
+            assert!(
+                recovery::reconcile(&mut db, &op, "tester", || Err(
+                    manager::store::Error::Conflict
+                ))
+                .is_err()
+            );
+        }
+        for _ in 0..2 {
+            recovery::reconcile(&mut db, &op, "tester", || Ok(())).unwrap();
+            for root in &roots {
+                let dir = root.check().unwrap();
+                assert_eq!(
+                    fs::read_to_string(dir.join("live")).unwrap(),
+                    if stop == 12 { "verified" } else { "damaged" }
+                );
+                assert_eq!(fs::read_to_string(dir.join("user")).unwrap(), "mine");
+                assert!(!dir.join("undo").exists());
+            }
+        }
+    }
 }

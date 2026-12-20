@@ -10,6 +10,21 @@ impl Profile {
         if identifier != "com.malevolentgods.launcher.fixtures" {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
+        #[cfg(feature = "desktop-test")]
+        {
+            let id = std::env::var("MG_DESKTOP_TEST_ID")
+                .ok()
+                .and_then(|s| s.parse::<uuid::Uuid>().ok())
+                .ok_or(std::io::ErrorKind::InvalidInput)?;
+            let dir = std::env::temp_dir()
+                .canonicalize()?
+                .join(format!("mg-desktop-{id}"));
+            if dir.canonicalize()? != dir {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(Self(dir))
+        }
+        #[cfg(not(feature = "desktop-test"))]
         Ok(Self(session()?))
     }
     pub fn allows(&self, dest: &Path, key: &str) -> bool {

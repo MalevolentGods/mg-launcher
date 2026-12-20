@@ -1,8 +1,15 @@
+#[cfg(test)]
+use manager::install;
+#[path = "downloads.rs"]
+mod downloads;
+#[path = "updater.rs"]
+mod updater;
+#[path = "versions.rs"]
+mod versions;
 use crate::{fixtures, protocol::*};
-use catalog::{Registration, Release, Snapshot as Catalog, build::Build};
+use catalog::Snapshot as Catalog;
 use manager::{
     authorize::{Authority, Binding},
-    install,
     library::{self, Feed},
     operation::{Phase, Receipt},
     resolve,
@@ -12,7 +19,7 @@ use platform::{
     preflight::{NATIVE, Space},
     roots::Root,
 };
-use provider::download::fixtures::{Loopback, root};
+use provider::download::fixtures::root;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
@@ -24,6 +31,7 @@ use std::{
 use tauri::{State, WebviewWindow, ipc::Channel};
 use tokio::sync::Mutex;
 use uuid::Uuid;
+use versions::Intent;
 const OWNER: &str = "development";
 const FEED: Feed = Feed {
     key_id: "catalog",
@@ -37,6 +45,8 @@ fn now() -> u64 {
 }
 fn fail(code: Code) -> Failure {
     let message = match code {
+        Code::Throttled => "The source requested a delay. Retry later.",
+        Code::Interrupted => "Transfer interrupted. Resume from Downloads.",
         Code::AccessDenied => "Choose a folder inside this test profile.",
         Code::StaleQuote => "The preview has changed. Review it again.",
         Code::Busy => "This product is already running.",
@@ -69,22 +79,39 @@ type Reply = std::result::Result<Value, Failure>;
 pub struct Desktop {
     session: Mutex<Session>,
     refreshing: AtomicBool,
+    slots: tokio::sync::Semaphore,
 }
 struct Session {
     db: Store,
     profile: PathBuf,
     manifest: Value,
+    offer: Option<(Uuid, String)>,
     authority: Authority,
+    intents: std::collections::HashMap<Uuid, Intent>,
     sequence: u64,
-    channel: Option<Channel<Event<()>>>,
+    channel: Option<Channel<Event<Value>>>,
 }
 impl Desktop {
     pub fn open(profile: PathBuf) -> Result<Self> {
-        let manifest: Value = serde_json::from_slice(&fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../artifacts/fixtures/manifest.json"),
-        )?)
-        .map_err(|_| Error::Conflict)?;
+        #[cfg(feature = "desktop-test")]
+        let manifest_path = profile.join("manifest.json");
+        #[cfg(not(feature = "desktop-test"))]
+        let manifest_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../artifacts/fixtures/manifest.json");
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(manifest_path)?).map_err(|_| Error::Conflict)?;
+        if !profile.starts_with(std::env::temp_dir().canonicalize()?)
+            || profile.canonicalize()? != profile
+            || profile == std::env::temp_dir().canonicalize()?
+        {
+            return Err(Error::Conflict);
+        }
         let mut db = Store::open(&profile.join("library.db"))?;
+        manager::backup::import_legacy(
+            &mut db,
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../artifacts/fixtures"),
+            &manifest,
+        )?;
         let missing: bool =
             db.conn()
                 .query_row("SELECT default_root IS NULL FROM library", [], |r| r.get(0))?;
@@ -104,35 +131,93 @@ impl Desktop {
                 }
             }
         }
+        for name in ["Library", "Alternate"] {
+            let base = profile.join(name);
+            if !base.canonicalize().is_ok_and(|p| p == base) {
+                continue;
+            }
+            for sub in ["Plugins", "Content"] {
+                let dir = base.join(sub);
+                if !dir.try_exists()? {
+                    fs::create_dir(&dir)?;
+                }
+                if dir.canonicalize()? != dir || !dir.is_dir() {
+                    return Err(Error::Conflict);
+                }
+            }
+        }
         let pending=db.conn().prepare("SELECT id FROM operations WHERE phase IN ('prepared','replacing','checking','committed','recovering')")?.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         for op in pending {
-            let _ = manager::recovery::reconcile(&mut db, &op, OWNER, || Ok(()));
+            let id: String =
+                db.conn()
+                    .query_row("SELECT product FROM operations WHERE id=?", [&op], |r| {
+                        r.get(0)
+                    })?;
+            let _ = manager::recovery::reconcile(&mut db, &op, OWNER, || {
+                versions::clear(&profile, &id)
+            });
         }
-        db.conn().execute("UPDATE operations SET phase='failed',error='interrupted' WHERE phase IN ('queued','downloading','verifying','staging')",[])?;
+        db.conn().execute("DELETE FROM transfers WHERE operation IN (SELECT id FROM operations WHERE phase IN ('complete','cancelled'))",[])?;
+        db.conn().execute("UPDATE operations SET phase='paused',error='interrupted',guidance=coalesce(guidance,'Interrupted. Resume to recheck the selection and saved bytes.') WHERE phase IN ('queued','downloading','verifying','staging')",[])?;
+        manager::transfer::collect(&db)?;
         Ok(Self {
             session: Mutex::new(Session {
                 db,
                 profile,
                 manifest,
+                offer: None,
                 authority: Authority::default(),
+                intents: Default::default(),
                 sequence: 0,
                 channel: None,
             }),
             refreshing: AtomicBool::new(false),
+            slots: tokio::sync::Semaphore::new(2),
         })
     }
     async fn refresh(&self) -> Reply {
+        if !manager::schedule::allowed(&self.session.lock().await.db, now() as i64, true)? {
+            return Err(fail(Code::Throttled));
+        }
+        let tag: Option<String> = self
+            .session
+            .lock()
+            .await
+            .db
+            .conn()
+            .query_row("SELECT etag FROM library", [], |r| r.get(0))
+            .map_err(Error::from)?;
         if self.refreshing.swap(true, Ordering::SeqCst) {
             return Ok(json!("refresh"));
         }
-        let input = root().await;
-        self.refreshing.store(false, Ordering::SeqCst);
+        let input = root(tag.as_deref()).await;
         let mut s = self.session.lock().await;
+        self.refreshing.store(false, Ordering::SeqCst);
         let result = match input {
-            Ok(bytes) => FEED
-                .promote(&mut s.db, &bytes, &[], None, now() as i64)
+            Ok(provider::pages::Fetch::Repeat) => FEED
+                .repeat(&mut s.db, now() as i64)
                 .map(|_| json!("refresh"))
                 .map_err(|_| fail(Code::IntegrityFailure)),
+            Ok(provider::pages::Fetch::Fresh(bytes, tag)) => FEED
+                .promote(&mut s.db, &bytes, &[], tag.as_deref(), now() as i64)
+                .map(|_| json!("refresh"))
+                .map_err(|_| fail(Code::IntegrityFailure)),
+            Err(provider::http::Failure::Throttled(delay)) => {
+                let retry = now() + delay.clamp(1, 86400);
+                s.db.conn()
+                    .execute("UPDATE refresh_policy SET retry_at=?", [retry as i64])
+                    .map_err(Error::from)?;
+                s.db.conn()
+                    .execute(
+                        "UPDATE library SET status='throttled',revision=revision+1",
+                        [],
+                    )
+                    .map_err(Error::from)?;
+                Err(Failure {
+                    retry_at: Some(retry as i64),
+                    ..fail(Code::Throttled)
+                })
+            }
             Err(_) => {
                 s.db.conn()
                     .execute(
@@ -144,11 +229,19 @@ impl Desktop {
             }
         };
         s.emit();
+        drop(s);
+        if result.is_ok() {
+            self.automatic().await;
+        }
         result
     }
     pub async fn handle(&self, request: Request) -> Reply {
         match request {
             Request::Refresh {} => self.refresh().await,
+            Request::Control {
+                operation_id,
+                action,
+            } => self.control(operation_id, action).await,
             Request::ChooseRoot { .. } => {
                 let base = self.session.lock().await.profile.clone();
                 let Some(file) = rfd::AsyncFileDialog::new()
@@ -170,7 +263,13 @@ impl Desktop {
                 let cached = FEED.cached(&s.db).ok().flatten();
                 let items = library::items(&s.db, cached.as_ref(), os())?;
                 match request {
+                    Request::CheckLauncher {} => s.launcher(None),
+                    Request::ApplyLauncher { update_id } => s.launcher(Some(update_id)),
                     Request::Snapshot {} => {
+                        let retry_at: Option<i64> =
+                            s.db.conn()
+                                .query_row("SELECT retry_at FROM refresh_policy", [], |r| r.get(0))
+                                .map_err(Error::from)?;
                         let (revision, status, last): (i64, String, Option<i64>) =
                             s.db.conn()
                                 .query_row(
@@ -179,33 +278,46 @@ impl Desktop {
                                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                                 )
                                 .map_err(Error::from)?;
+                        let products = items
+                            .iter()
+                            .map(|item| s.describe(cached.as_ref(), item))
+                            .collect::<Result<Vec<_>>>()?;
                         let folder = s
                             .location(None)
                             .ok()
                             .and_then(|r| r.check().ok().map(|p| p.to_owned()));
                         Ok(
-                            json!({"profile":"Isolated test profile","revision":revision,"status":status,"lastSuccess":last,"products":items,"folder":folder,"operations":[]}),
+                            json!({"profile":"Isolated test profile","retryAt":retry_at,"revision":revision,"status":status,"lastSuccess":last,"products":products,"folder":folder,"operations":manager::queue::snapshot(&s.db)?}),
                         )
                     }
-                    Request::Details { product_id } => Ok(json!(
+                    Request::Details { product_id } => Ok(s.describe(
+                        cached.as_ref(),
                         items
                             .iter()
-                            .find(|p| p.id == product_id.0)
-                            .ok_or(Error::Conflict)?
-                    )),
+                            .find(|v| v.id == product_id.0)
+                            .ok_or(Error::Conflict)?,
+                    )?),
+                    Request::Verify { product_id } => {
+                        let id = &product_id.0;
+                        let g = manager::backup::get(&s.db, id, false)?.ok_or(Error::Conflict)?;
+                        let root = s.location(Some(g.root))?;
+                        let report = manager::verify::generation(&s.db, &root, &g.id.to_string())?;
+                        s.db.conn().execute("UPDATE installations SET health=?,revision=revision+1 WHERE product=?",params![if report.healthy(){"ready"}else{"damaged"},id]).map_err(Error::from)?;
+                        s.db.conn()
+                            .execute("UPDATE library SET revision=revision+1", [])
+                            .map_err(Error::from)?;
+                        s.emit();
+                        Ok(json!(report))
+                    }
                     Request::SetPreference {
                         product_id,
                         revision,
-                        change: manager::preferences::Change::Favorite(value),
+                        change,
                     } => {
                         if !items.iter().any(|p| p.id == product_id.0) {
                             return Err(fail(Code::Unsupported));
                         }
-                        let pref = s.db.change(
-                            &product_id.0,
-                            revision,
-                            manager::preferences::Change::Favorite(value),
-                        )?;
+                        let pref = s.db.change(&product_id.0, revision, change)?;
                         s.emit();
                         Ok(json!(pref))
                     }
@@ -217,26 +329,12 @@ impl Desktop {
                     }
                     Request::Preview {
                         product_id,
-                        action: Action::Install,
+                        action,
                         selection,
-                    } => {
-                        if selection.components.is_some()
-                            || selection.scope.is_some()
-                            || selection.release_id.is_some()
-                        {
-                            return Err(fail(Code::Unsupported));
-                        }
-                        let catalog = cached.as_ref().ok_or(Error::Conflict)?;
-                        let (binding, _, build, _) =
-                            s.plan(catalog, &product_id.0, selection.root_id)?;
-                        let quote = s
-                            .authority
-                            .preview("main", &binding, now())
-                            .map_err(|_| fail(Code::StaleQuote))?;
-                        Ok(
-                            json!({"quoteId":quote,"bytes":build.archive_bytes,"peak":resolve::peak(build),"destination":binding.destinations[0],"components":binding.closure,"elevation":false}),
-                        )
-                    }
+                    } => s.preview(
+                        cached.as_ref().ok_or(Error::Conflict)?,
+                        Intent::new(product_id.0, action, selection)?,
+                    ),
                     Request::Launch {
                         product_id,
                         component_id,
@@ -257,92 +355,6 @@ impl Desktop {
                 }
             }
         }
-    }
-    async fn confirm(&self, quote: Uuid, request: Uuid) -> Reply {
-        let mut s = self.session.lock().await;
-        if let Some((q, op)) =
-            s.db.conn()
-                .query_row(
-                    "SELECT quote,id FROM operations WHERE request=?",
-                    [request.to_string()],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-                )
-                .optional()
-                .map_err(Error::from)?
-        {
-            return if q == quote.to_string() {
-                Ok(json!(op))
-            } else {
-                Err(fail(Code::StaleQuote))
-            };
-        }
-        let old = s
-            .authority
-            .binding(quote)
-            .cloned()
-            .ok_or_else(|| fail(Code::StaleQuote))?;
-        let catalog = FEED.cached(&s.db)?.ok_or(Error::Conflict)?;
-        let (binding, release, build, root) = s.plan(&catalog, &old.product, Some(old.roots[0]))?;
-        let op = s
-            .authority
-            .confirm("main", quote, request, &binding, now(), true)
-            .map_err(|_| fail(Code::StaleQuote))?;
-        let result = s.db.enqueue(&Receipt {
-            request,
-            quote,
-            operation: op,
-            product: &old.product,
-            action: "install",
-            source: None,
-            target: None,
-            selection: "[\"portable\"]",
-            automatic: false,
-            policy_revision: old.policy,
-            sequence: old.sequence as i64,
-            retry_of: None,
-        });
-        if let Err(e) = result {
-            s.authority.finish(op);
-            return Err(e.into());
-        }
-        s.db.advance(&op.to_string(), Phase::Queued, Phase::Downloading)?;
-        drop(s);
-        let registration = Registration::from_product(
-            catalog
-                .root
-                .data
-                .products
-                .iter()
-                .find(|p| p.id == old.product)
-                .ok_or(Error::Conflict)?,
-        )
-        .map_err(|_| fail(Code::IntegrityFailure))?;
-        let download = install::download(&Loopback, &registration, release, build, &root).await;
-        let mut s = self.session.lock().await;
-        let result = (|| -> Result<()> {
-            let mut file = download?;
-            let latest = FEED.cached(&s.db)?.ok_or(Error::Conflict)?;
-            if s.plan(&latest, &old.product, Some(old.roots[0]))?.0 != binding {
-                return Err(Error::Conflict);
-            }
-            let job = install::Portable {
-                snapshot: &latest,
-                release,
-                build,
-                root: &root,
-                operation: op,
-                owner: OWNER,
-            };
-            job.commit(&mut s.db, &mut file, verify_pilot)
-        })();
-        s.authority.finish(op);
-        if result.is_err() {
-            s.db.conn().execute("UPDATE operations SET phase='failed',error='verification' WHERE id=? AND phase IN ('queued','downloading','verifying','staging')",[op.to_string()]).map_err(Error::from)?;
-        }
-        s.emit();
-        result
-            .map(|_| json!(op))
-            .map_err(|_| fail(Code::IntegrityFailure))
     }
 }
 fn os() -> [u32; 3] {
@@ -370,18 +382,34 @@ fn verify_pilot(base: &Path, entry: &str) -> Result<()> {
 }
 impl Session {
     fn emit(&mut self) {
-        if let Some(channel) = &self.channel {
-            self.sequence += 1;
-            let revision = self
-                .db
+        self.notify(Kind::LibraryChanged, Value::Null);
+    }
+    fn progress(&mut self) {
+        if let Ok(items) = manager::queue::snapshot(&self.db) {
+            self.notify(Kind::OperationChanged, Value::Array(items));
+        }
+    }
+    fn notify(&mut self, kind: Kind, payload: Value) {
+        Self::send(&self.db, &mut self.sequence, &self.channel, kind, payload);
+    }
+    fn send(
+        db: &Store,
+        sequence: &mut u64,
+        channel: &Option<Channel<Event<Value>>>,
+        kind: Kind,
+        payload: Value,
+    ) {
+        if let Some(channel) = channel {
+            *sequence += 1;
+            let revision = db
                 .conn()
                 .query_row("SELECT revision FROM library", [], |r| r.get::<_, i64>(0))
                 .unwrap_or_default() as u64;
             let _ = channel.send(Event {
-                sequence: self.sequence,
+                sequence: *sequence,
                 revision,
-                kind: Kind::LibraryChanged,
-                payload: (),
+                kind,
+                payload,
             });
         }
     }
@@ -406,70 +434,13 @@ impl Session {
     }
     fn location(&self, id: Option<Uuid>) -> Result<Root> {
         let r = self.db.location(id, OWNER)?;
-        if !r.check()?.starts_with(&self.profile) {
+        if !["Library", "Alternate"]
+            .iter()
+            .any(|n| r.check().is_ok_and(|p| p == self.profile.join(n)))
+        {
             return Err(Error::Conflict);
         }
         Ok(r)
-    }
-    fn plan<'a>(
-        &self,
-        catalog: &'a Catalog,
-        id: &str,
-        location: Option<Uuid>,
-    ) -> Result<(Binding, &'a Release, &'a Build, Root)> {
-        if self
-            .db
-            .conn()
-            .prepare("SELECT 1 FROM installations WHERE product=?")?
-            .exists([id])?
-        {
-            return Err(Error::Conflict);
-        }
-        let root = self.location(location)?;
-        let release = catalog
-            .releases
-            .iter()
-            .find(|r| {
-                r.descriptor.product_id == id
-                    && !catalog.root.denied.blocks(id, r.version, NATIVE)
-                    && resolve::resolve(r, None, NATIVE, os()).is_ok()
-            })
-            .ok_or(Error::Conflict)?;
-        let parts = resolve::resolve(release, None, NATIVE, os()).map_err(|_| Error::Conflict)?;
-        let [(component, b)] = parts.as_slice() else {
-            return Err(Error::Conflict);
-        };
-        if component.role != catalog::component::Role::Portable
-            || b.parts.len() != 1
-            || self.manifest[&b.parts[0].asset_name]["archiveSha256"].as_str()
-                != Some(&b.archive_sha256)
-        {
-            return Err(Error::Conflict);
-        }
-        let dest = root.check()?.join(&b.root_name);
-        if dest.try_exists()? {
-            return Err(Error::Conflict);
-        }
-        tempfile::tempfile_in(root.check()?)?;
-        let mut space = Space::default();
-        space.add(
-            root.identity().0,
-            [resolve::peak(b).ok_or(Error::Conflict)?, 0, 0, 0, 0],
-        )?;
-        space.check(&root)?;
-        let binding = Binding {
-            product: id.into(),
-            action: "install".into(),
-            source: None,
-            release: release.listing.release_id,
-            closure: vec![component.id.clone()],
-            digests: vec![release.digest.clone(), b.archive_sha256.clone()],
-            roots: vec![root.id()],
-            destinations: vec![dest],
-            policy: self.db.preference(id)?.revision,
-            sequence: catalog.root.data.sequence,
-        };
-        Ok((binding, release, b, root))
     }
     fn launch(&self, id: &str, component: &str) -> Result<std::process::Child> {
         let (root,dest,entry,tree,digest):(String,String,String,String,String)=self.db.conn().query_row("SELECT root,destination,entry,tree_digest,build_digest FROM components c JOIN installations i ON c.generation=i.generation WHERE i.product=? AND c.component=? AND i.health='ready'",params![id,component],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
@@ -485,7 +456,17 @@ impl Session {
         }
         let r = self.location(Some(root.parse().map_err(|_| Error::Conflict)?))?;
         let path = r.check()?.join(dest);
-        if manager::transaction::observe(&path)?.as_ref() != Some(&tree) {
+        if manager::transaction::observe(&path)?.as_ref() != Some(&tree)
+            && !manager::verify::generation(
+                &self.db,
+                &r,
+                &manager::backup::get(&self.db, id, false)?
+                    .ok_or(Error::Conflict)?
+                    .id
+                    .to_string(),
+            )?
+            .healthy()
+        {
             return Err(Error::Conflict);
         }
         verify_pilot(&path, &entry)?;
@@ -511,7 +492,7 @@ pub async fn dispatch(
 pub async fn subscribe(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
-    channel: Channel<Event<()>>,
+    channel: Channel<Event<Value>>,
 ) -> std::result::Result<(), Failure> {
     caller(&window)?;
     let mut s = desktop.session.lock().await;
@@ -556,10 +537,10 @@ mod tests {
                 let result=call(&desktop,json!({"command":"confirm","quoteId":preview["quoteId"],"requestId":Uuid::new_v4()})).await;
                 assert_eq!(result.is_ok(), phase == "override");
                 assert_eq!(
-                    alternate.read_dir().unwrap().count(),
+                    alternate.read_dir().unwrap().count() - 2,
                     usize::from(phase == "override")
                 );
-                assert_eq!(profile.join("Library").read_dir().unwrap().count(), 0);
+                assert_eq!(profile.join("Library").read_dir().unwrap().count(), 2);
                 println!("Checked {phase} and default library isolation");
                 return;
             }
@@ -578,7 +559,7 @@ mod tests {
                     assert_eq!(receipt, call(&desktop, request).await.unwrap());
                     println!("{id} installed in two requests");
                 }
-                assert!(call(&desktop,json!({"command":"preview","productId":"fixture-gain","action":"install","selection":{}})).await.is_err());
+                assert!(call(&desktop,json!({"command":"preview","productId":"fixture-gain","action":"install","selection":{"scope":"system"}})).await.is_err());
                 return;
             }
             if phase == "offline" {
@@ -603,6 +584,30 @@ mod tests {
                     }
                     assert_eq!(fs::read_to_string(state).unwrap(), "1");
                 }
+                // The probes are still alive. An uninstall must wait without
+                // terminating either child or changing the installed tree.
+                let q=call(&desktop,json!({"command":"preview","action":"uninstall","productId":"fixture-score","selection":{}})).await.unwrap();
+                let op = call(
+                    &desktop,
+                    json!({"command":"confirm","quoteId":q["quoteId"],"requestId":Uuid::new_v4()}),
+                )
+                .await
+                .unwrap();
+                let snapshot = call(&desktop, json!({"command":"snapshot"})).await.unwrap();
+                assert!(
+                    snapshot["operations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["id"] == op && r["phase"] == "waiting")
+                );
+                call(
+                    &desktop,
+                    json!({"command":"control","operationId":op,"action":"cancel"}),
+                )
+                .await
+                .unwrap();
+                println!("Running Score blocked removal without terminating the probe");
                 drop(desktop);
             }
         }

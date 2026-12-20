@@ -2091,8 +2091,10 @@ dependencies = [
 name = "mg-launcher"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "catalog",
  "manager",
+ "minisign-verify",
  "platform",
  "provider",
  "rfd",
@@ -2773,11 +2775,15 @@ dependencies = [
 name = "publisher"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "catalog",
  "ed25519-dalek",
+ "manager",
+ "platform",
  "provider",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "zip 8.6.0",
 ]
 

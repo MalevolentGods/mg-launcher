@@ -1,0 +1,451 @@
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname, resolve } from "node:path";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { pipeline } from "node:stream/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import assert from "node:assert/strict";
+import { unzipSync } from "fflate";
+import { envelope, sha, vectors } from "./catalog.ts";
+import { scaleCatalog } from "./scale.ts";
+import { packages, target } from "./portable.ts";
+
+const mac = process.platform === "darwin";
+const exe = (type: string, name: string) =>
+  resolve("src-tauri/target", type, name + (mac ? "" : ".exe"));
+const desktop = exe("debug", "mg-launcher");
+const gib = 2 ** 30;
+const score = "fixture-score-1-portable-" + target + ".zip";
+const utility = score.replace("score", "utility");
+const files = packages();
+type Part = { assetName: string; index: number; bytes: number; sha256: string };
+type Build = {
+  archiveBytes: number;
+  archiveSha256: string;
+  parts: Part[];
+  rootName: string;
+  entry: string;
+  target: string;
+};
+async function digest(path: string, length?: number) {
+  const h = createHash("sha256");
+  for await (const chunk of createReadStream(
+    path,
+    length ? { end: length - 1 } : {},
+  ))
+    h.update(chunk);
+  return h.digest("hex");
+}
+
+function prepare(dir: string, large: boolean) {
+  const { root } = vectors(1, undefined, false, files);
+  const listing = root.products[0].releases[0];
+  const descriptor = JSON.parse(
+    Buffer.from(listing.descriptor.payload, "base64").toString(),
+  );
+  const builds: Build[] = descriptor.components[0].builds;
+  const index = builds.findIndex((b) => b.target === target);
+  const archive = join(dir, "score.zip");
+  if (large) {
+    const { entry, rootName } = builds[index];
+    for (const [name, data] of Object.entries(unzipSync(files[score].data))) {
+      if (!name.startsWith("payload/")) continue;
+      const rel = name.slice(8);
+      assert(
+        rel.startsWith(rootName + "/") &&
+          !rel.includes("..") &&
+          !rel.includes("\\"),
+      );
+      const path = join(dir, rel);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, data, {
+        mode: rel === rootName + "/" + entry ? 0o755 : 0o644,
+      });
+    }
+    const bundle = join(dir, rootName);
+    const resource = join(
+      bundle,
+      mac ? "Contents/Resources" : "",
+      "score-levels.dat",
+    );
+    mkdirSync(dirname(resource), { recursive: true });
+    writeFileSync(resource, "MG Launcher local streaming test");
+    truncateSync(resource, 2 * gib + 4096);
+    if (mac)
+      execFileSync("/usr/bin/codesign", [
+        "--force",
+        "--sign",
+        "-",
+        "--timestamp=none",
+        bundle,
+      ]);
+    builds[index] = JSON.parse(
+      execFileSync(exe("release/examples", "large_score"), [dir], {
+        encoding: "utf8",
+      }),
+    );
+    assert(
+      builds[index].archiveBytes > 2 * gib && builds[index].parts.length === 3,
+    );
+    listing.descriptor = envelope(descriptor, "fixture-score");
+  } else writeFileSync(archive, files[score].data);
+  const build = builds[index];
+  const manifest: Record<string, unknown> = {
+    [utility]: { archiveSha256: files[utility].archiveSha256 },
+  };
+  for (const part of build.parts)
+    manifest[part.assetName] = { ...part, archiveSha256: build.archiveSha256 };
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
+  return {
+    archive,
+    build,
+    catalog: Buffer.from(JSON.stringify(envelope(root))),
+  };
+}
+async function exercise(id: string, phase: string) {
+  const start = performance.now();
+  const app = spawn(desktop, [], {
+    env: { ...process.env, MG_DESKTOP_TEST_ID: id, MG_DESKTOP_PHASE: phase },
+    stdio: ["ignore", "pipe", "inherit"],
+    timeout: 480000,
+  });
+  let output = "";
+  let elapsed = 0;
+  app.stdout.on("data", (b) => {
+    output += b.toString();
+    const marker = phase === "warm" ? "Desktop READY warm" : "Desktop PASS ";
+    if (!elapsed && output.includes(marker)) elapsed = performance.now() - start;
+  });
+  let rss = 0;
+  const timer = mac
+    ? setInterval(() => {
+        try {
+          rss = Math.max(
+            rss,
+            Number(
+              execFileSync("/bin/ps", ["-o", "rss=", "-p", String(app.pid)], {
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "ignore"],
+              }),
+            ) * 1024,
+          );
+        } catch {
+          /* process exited */
+        }
+      }, 200)
+    : undefined;
+  const [status, signal] = await once(app, "exit");
+  clearInterval(timer);
+  console.log(output.trim(), {
+    status,
+    signal,
+    ms: Math.round(performance.now() - start),
+    rss: mac ? rss : undefined,
+  });
+  assert.equal(status, 0);
+  assert(output.includes("Desktop PASS " + phase));
+  assert(elapsed > 0);
+  return elapsed;
+}
+export async function exerciseTransfers(large: boolean) {
+  const id = randomUUID();
+  const dir = join(tmpdir(), "mg-desktop-" + id);
+  mkdirSync(dir, { mode: 0o700 });
+  const requests: { part: number; offset: number }[] = [];
+  let corrupt = large;
+  let checks = 0;
+  try {
+    const { archive, build, catalog } = prepare(dir, large);
+    console.log({
+      bytes: build.archiveBytes,
+      sha256: build.archiveSha256,
+      parts: build.parts.length,
+    });
+    let transportMs = 0;
+    const server = createServer(async (req, res) => {
+      const name = req.url?.slice(1);
+      if (name === "catalog-v1.json") {
+        checks++;
+        res.setHeader("ETag", '"' + sha(catalog) + '"');
+        res.end(catalog);
+        return;
+      }
+      if (name === utility) {
+        const { data, archiveSha256 } = files[utility];
+        res.writeHead(200, {
+          "Content-Length": data.length,
+          ETag: '"' + archiveSha256 + '"',
+        });
+        for (
+          let offset = 0;
+          offset < data.length && !res.destroyed;
+          offset += 4096
+        ) {
+          res.write(data.subarray(offset, offset + 4096));
+          await delay(60);
+        }
+        res.end();
+        return;
+      }
+      const part = build.parts.find((p) => p.assetName === name);
+      if (!part) {
+        res.writeHead(404).end();
+        return;
+      }
+      const tag = '"' + part.sha256 + '"';
+      const range = req.headers.range;
+      const offset = range ? Number(/^bytes=(\d+)-$/.exec(range)?.[1]) : 0;
+      if (
+        !Number.isSafeInteger(offset) ||
+        offset >= part.bytes ||
+        (range && req.headers["if-range"] !== tag)
+      ) {
+        res.writeHead(416).end();
+        return;
+      }
+      const startTime = performance.now();
+      res.once("close", () => {
+        transportMs += performance.now() - startTime;
+      });
+      requests.push({ part: part.index, offset });
+      console.log("GET", part.index, offset);
+      if (range)
+        res.setHeader(
+          "Content-Range",
+          "bytes " + offset + "-" + (part.bytes - 1) + "/" + part.bytes,
+        );
+      res.writeHead(range ? 206 : 200, {
+        "Content-Length": part.bytes - offset,
+        ETag: tag,
+      });
+      let start = part.index * gib + offset;
+      if (part.index === 2 && corrupt) {
+        corrupt = false;
+        res.write(Buffer.from([1]));
+        start++;
+      }
+      const stream = createReadStream(archive, {
+        start,
+        end: part.index * gib + part.bytes - 1,
+        highWaterMark: 256 * 1024,
+      });
+      try {
+        await pipeline(stream, res);
+      } catch {
+        stream.destroy();
+      }
+    });
+    server.listen(1433, "127.0.0.1");
+    await once(server, "listening");
+    const read = (sql: string) => {
+      const db = new DatabaseSync(join(dir, "library.db"), { readOnly: true });
+      try {
+        return db.prepare(sql).all();
+      } finally {
+        db.close();
+      }
+    };
+    const progress = () =>
+      read(
+        "SELECT o.id,phase,received,expected,t.token,t.digest FROM operations o JOIN transfers t ON t.operation=o.id WHERE o.product='fixture-score'",
+      )[0];
+    const verifyPrefix = async (record: ReturnType<typeof progress>) => {
+      assert.equal(record.digest, build.archiveSha256);
+      assert.equal(record.expected, build.archiveBytes);
+      const length = Number(record.received);
+      const expected = await digest(archive, length);
+      assert.equal(
+        await digest(
+          join(dir, "library.payloads", record.token + ".part"),
+          length,
+        ),
+        expected,
+      );
+      console.log("Checkpoint SHA-256", expected);
+    };
+    const installed = () =>
+      read(
+        "SELECT i.version,i.generation,c.build_digest,c.tree_digest,c.destination,a.token FROM installations i JOIN components c ON c.generation=i.generation JOIN saved_archives a ON a.generation=i.generation WHERE i.product='fixture-score' AND i.health='ready'",
+      );
+    try {
+      if (large) {
+        await exercise(id, "pause");
+        const first = progress();
+        console.log("Paused at", first.received);
+        assert.equal(first.phase, "paused");
+        await verifyPrefix(first);
+        assert(
+          Number(first.received) > 32 * 2 ** 20 && Number(first.received) < gib,
+        );
+        assert.equal(installed().length, 0);
+        assert(!existsSync(join(dir, "Library", build.rootName)));
+        assert.equal(
+          read(
+            "SELECT phase FROM operations WHERE product='fixture-utility'",
+          )[0].phase,
+          "cancelled",
+        );
+        await exercise(id, "interrupt");
+        const second = progress();
+        console.log("Interrupted at", second.received);
+        assert.equal(second.id, first.id);
+        assert.equal(second.token, first.token);
+        await verifyPrefix(second);
+        assert.equal(second.phase, "downloading");
+        assert.equal(installed().length, 0);
+        assert(
+          Number(second.received) > gib && Number(second.received) < 2 * gib,
+        );
+        await exercise(id, "retry");
+        assert.equal(checks, 4);
+        const history = read(
+          "SELECT phase,received FROM prior_attempts WHERE operation=(SELECT id FROM operations WHERE product='fixture-score') ORDER BY attempt",
+        );
+        assert.deepEqual(
+          history.map((r) => [r.phase, r.received]),
+          [
+            ["paused", first.received],
+            ["paused", second.received],
+            ["failed", 2 * gib],
+          ],
+        );
+        assert.equal(installed()[0].token, first.token);
+        assert.deepEqual(requests, [
+          { part: 0, offset: 0 },
+          { part: 0, offset: Number(first.received) },
+          { part: 1, offset: 0 },
+          { part: 1, offset: Number(second.received) - gib },
+          { part: 2, offset: 0 },
+          { part: 2, offset: 0 },
+        ]);
+        assert.equal(
+          read(
+            "SELECT attempt FROM queue_state WHERE operation=(SELECT id FROM operations WHERE product='fixture-score')",
+          )[0].attempt,
+          3,
+        );
+      } else await exercise(id, "small");
+      console.log(
+        "Useful archive MiB per loopback response second",
+        (((build.archiveBytes / 1048576) * 1000) / transportMs).toFixed(2),
+        "response milliseconds",
+        transportMs.toFixed(2),
+      );
+      const before = installed();
+      assert.equal(before.length, 1);
+      assert.equal(before[0].build_digest, build.archiveSha256);
+      assert.equal(before[0].version, "1.0.0");
+      assert.equal(
+        await digest(join(dir, "library.payloads", before[0].token + ".part")),
+        build.archiveSha256,
+      );
+      assert.equal(read("SELECT * FROM transfers").length, 0);
+      assert.equal(read("SELECT * FROM payloads").length, 1);
+      console.log("Database bytes", statSync(join(dir, "library.db")).size);
+      assert(statSync(join(dir, "library.db")).size < 8 * 2 ** 20);
+      await exercise(id, "inspect");
+      assert.deepEqual(installed(), before);
+      assert.equal(read("SELECT * FROM installations").length, 1);
+      console.log(
+        "Verified live inventory after restart",
+        before[0].tree_digest,
+      );
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+async function warmStarts() {
+  const id = randomUUID();
+  const dir = join(tmpdir(), "mg-desktop-" + id);
+  mkdirSync(dir, { mode: 0o700 });
+  const catalog = scaleCatalog();
+  writeFileSync(join(dir, "manifest.json"), "{}");
+  let stalled = 0;
+  let seed = true;
+  const server = createServer((req, res) => {
+    if (req.url !== "/catalog-v1.json") {
+      res.writeHead(404).end();
+      return;
+    }
+    if (seed) res.end(catalog);
+    else stalled++;
+  });
+  try {
+    server.listen(1433, "127.0.0.1");
+    await once(server, "listening");
+    await exercise(id, "seed");
+    seed = false;
+    const times = [];
+    for (let i = 0; i < 20; i++) {
+      times.push(Math.round(await exercise(id, "warm")));
+    }
+    assert.equal(stalled, 20);
+    times.sort((a, b) => a - b);
+    console.log("Warm launches in ms", JSON.stringify(times), "p95", times[18]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+export async function desktopTransfers() {
+  execFileSync(
+    "cargo",
+    [
+      "build",
+      "--locked",
+      "--manifest-path",
+      "src-tauri/Cargo.toml",
+      "--features",
+      "desktop-test,custom-protocol",
+    ],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        TAURI_CONFIG: readFileSync(
+          "src-tauri/tauri.fixtures.conf.json",
+          "utf8",
+        ),
+      },
+    },
+  );
+  execFileSync(
+    "cargo",
+    [
+      "build",
+      "--locked",
+      "--manifest-path",
+      "src-tauri/Cargo.toml",
+      "-p",
+      "publisher",
+      "--example",
+      "large_score",
+      "--release",
+    ],
+    { stdio: "inherit" },
+  );
+  console.log("Desktop SHA-256", await digest(desktop));
+  if (!process.argv.includes("--warm-only")) {
+    await exerciseTransfers(false);
+    await exerciseTransfers(true);
+  }
+  await warmStarts();
+}

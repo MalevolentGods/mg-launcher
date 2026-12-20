@@ -1,0 +1,115 @@
+import { render, screen, within } from "@testing-library/react";
+import { it, expect, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { App } from "../../src/App";
+it("reviews and cancels by keyboard, restores focus and announces verification", async () => {
+  const user = userEvent.setup();
+  const product = {
+    id: "fixture-score",
+    name: "Score",
+    category: "game",
+    health: "ready",
+    installed: "1.0.0",
+    version: "2.0.0",
+    revision: 0,
+    update: true,
+  };
+  const send = vi.fn(async (r: { command: string }) => {
+    if (r.command === "snapshot")
+      return {
+        revision: 1,
+        products: [product],
+        profile: "Test",
+        status: "verified",
+      };
+    if (r.command === "preview")
+      return {
+        components: ["portable"],
+        destination: "Library",
+        version: "2.0.0",
+        bytes: 25,
+        peak: 50,
+      };
+    if (r.command === "verify")
+      return {
+        missing: [],
+        modified: ["Score.app/Contents/MacOS/Score"],
+        preserved: [],
+      };
+  });
+  render(<App send={send} />);
+  const score = await screen.findByText("Score");
+  score.focus();
+  await user.keyboard("{Enter}");
+  const update = screen.getByRole("button", { name: "Update" });
+  update.focus();
+  await user.keyboard("{Enter}");
+  const dlg = await screen.findByRole("dialog");
+  expect(dlg).toHaveAccessibleName("Update Score 2.0.0");
+  within(dlg).getByText("Cancel").focus();
+  await user.keyboard("{Enter}");
+  expect(update).toHaveFocus();
+  expect(send).not.toHaveBeenCalledWith(
+    expect.objectContaining({ command: "confirm" }),
+  );
+  screen.getByText("Verify").focus();
+  await user.keyboard("{Enter}");
+  expect(
+    await screen.findByRole("status", { name: "Verification result" }),
+  ).toHaveTextContent("Modified · Score.app/Contents/MacOS/Score");
+});
+it("completes a keyboard-only install with a named result and usable focus", async () => {
+  const user = userEvent.setup();
+  let installed = false;
+  const send = vi.fn(async (r: { command: string }) => {
+    if (r.command === "snapshot")
+      return {
+        profile: "Test",
+        revision: 1,
+        status: "verified",
+        products: [
+          {
+            id: "fixture-score",
+            name: "Score",
+            category: "game",
+            version: "1.0.0",
+            revision: 0,
+            installed: installed ? "1.0.0" : undefined,
+            health: installed ? "ready" : "absent",
+          },
+        ],
+      };
+    if (r.command === "preview")
+      return {
+        quoteId: "q",
+        components: ["portable"],
+        destination: "Library",
+        bytes: 2 ** 31 + 1,
+        peak: 2 ** 32 + 1,
+      };
+    if (r.command === "confirm") {
+      installed = true;
+      return "receipt";
+    }
+  });
+  render(<App send={send} />);
+  const tile = await screen.findByRole("button", { name: "Score" });
+  for (let i = 0; i < 12 && document.activeElement !== tile; i++)
+    await user.tab();
+  expect(tile).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: "Back" })).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Install" })).toHaveFocus();
+  await user.keyboard("{Enter}");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent((2 ** 31 + 1).toLocaleString());
+  expect(within(dialog).getByText("Cancel")).toHaveFocus();
+  await user.tab();
+  expect(within(dialog).getByText("Confirm")).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("button", { name: "Play" })).toHaveFocus();
+  expect(
+    screen.getByRole("status", { name: "Installation status" }),
+  ).toHaveTextContent("Installed 1.0.0");
+});

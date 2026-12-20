@@ -9,7 +9,17 @@ export type Part = {
   bytes: number;
   location: string;
 };
-export function PluginSelection({ parts }: { parts: Part[] }) {
+export function PluginSelection({
+  parts,
+  installed,
+  disabled,
+  review: onReview,
+}: {
+  parts: Part[];
+  installed?: boolean;
+  disabled?: boolean;
+  review?: (ids: string[]) => void;
+}) {
   const [selected, setSelected] = useState(() =>
     parts.filter((p) => p.selected).map((p) => p.id),
   );
@@ -62,8 +72,24 @@ export function PluginSelection({ parts }: { parts: Part[] }) {
           <small>{p.bytes.toLocaleString("en-US")} bytes</small>
         </div>
       ))}
-      <Button ref={trigger} className="mt-5" onClick={() => setReview(true)}>
-        Review selection
+      <Button
+        ref={trigger}
+        className="mt-5"
+        disabled={
+          disabled ||
+          (!!installed && parts.every((p) => p.selected === on.has(p.id)))
+        }
+        onClick={() =>
+          onReview
+            ? onReview(parts.filter((p) => on.has(p.id)).map((p) => p.id))
+            : setReview(true)
+        }
+      >
+        {onReview
+          ? installed
+            ? "Review changes"
+            : "Install"
+          : "Review selection"}
       </Button>
       {review && (
         <dialog

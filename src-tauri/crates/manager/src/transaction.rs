@@ -131,10 +131,15 @@ pub fn apply(
     op: &str,
     changes: &[Change<'_>],
     mut guard: impl FnMut() -> Result<()>,
-    mut checkpoint: impl FnMut(&str),
+    mut checkpoint: impl FnMut(&Store, &str),
     commit: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
 ) -> Result<()> {
-    if changes.is_empty() {
+    if changes.is_empty()
+        && !db
+            .conn()
+            .prepare("SELECT 1 FROM operations WHERE id=? AND action='uninstall'")?
+            .exists([op])?
+    {
         return Err(Error::Conflict);
     }
     let mut seen = std::collections::HashSet::new();
@@ -150,7 +155,7 @@ pub fn apply(
     }
     guard()?;
     db.advance(op, Phase::Staging, Phase::Prepared)?;
-    checkpoint("prepared");
+    checkpoint(db, "prepared");
     for (i, c) in changes.iter().enumerate() {
         db.intent(&Step {
             operation: op,
@@ -162,27 +167,27 @@ pub fn apply(
             old_inventory: c.before.as_deref().map(str::as_bytes),
             new_inventory: c.after.as_deref().map(str::as_bytes),
         })?;
-        checkpoint("intent");
+        checkpoint(db, "intent");
     }
     db.advance(op, Phase::Prepared, Phase::Replacing)?;
-    checkpoint("replacing");
+    checkpoint(db, "replacing");
     for (i, c) in changes.iter().enumerate() {
         c.preflight()?;
         if let Some(hash) = &c.before {
             guard()?;
             move_checked(c.root, c.live, c.undo, hash)?;
-            checkpoint("outgoing")
+            checkpoint(db, "outgoing")
         }
         if let (Some(hash), Some(stage)) = (&c.after, c.staged) {
             guard()?;
             move_checked(c.root, stage, c.live, hash)?;
-            checkpoint("incoming")
+            checkpoint(db, "incoming")
         }
         db.observed(op, i as i64, false)?;
-        checkpoint("recorded");
+        checkpoint(db, "recorded");
     }
     db.advance(op, Phase::Replacing, Phase::Checking)?;
-    checkpoint("checking");
+    checkpoint(db, "checking");
     for (i, c) in changes.iter().enumerate() {
         if observe(&path(c.root, c.live)?)? != c.after
             || observe(&path(c.root, c.undo)?)? != c.before
@@ -191,7 +196,7 @@ pub fn apply(
         }
         db.observed(op, i as i64, true)?;
     }
-    checkpoint("verified");
+    checkpoint(db, "verified");
     guard()?;
     let tx = db.db.transaction()?;
     commit(&tx)?;
@@ -204,6 +209,6 @@ pub fn apply(
     }
     tx.execute("UPDATE library SET revision=revision+1", [])?;
     tx.commit()?;
-    checkpoint("committed");
+    checkpoint(db, "committed");
     Ok(())
 }

@@ -170,7 +170,7 @@ impl Portable<'_> {
                 root.check()?;
                 Ok(())
             },
-            |_| {},
+            |_, _| {},
             |tx| {
                 trust(&base.join(dest), entry)?;
                 tx.execute(

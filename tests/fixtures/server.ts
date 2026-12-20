@@ -13,6 +13,9 @@ const defaults = () => ({
   range: true,
   corrupt: false,
   interrupt: false,
+  slow: false,
+  ranges: 0,
+  requests: 0,
 });
 export async function serve(port = 1432, files: Packages = {}) {
   const state = defaults();
@@ -33,6 +36,10 @@ export async function serve(port = 1432, files: Packages = {}) {
     const path = req.url?.slice(1) ?? "";
     const catalog = path === "catalog-v1.json";
     if (!catalog && !Object.hasOwn(assets, path)) return fail(404);
+    if (!catalog) {
+      state.requests++;
+      if (req.headers.range) state.ranges++;
+    }
     let body = catalog ? Buffer.from(JSON.stringify(valid)) : assets[path];
     const etag = '"' + sha(body) + '"';
     res.setHeader("ETag", etag);
@@ -59,6 +66,23 @@ export async function serve(port = 1432, files: Packages = {}) {
       res.destroy();
       return;
     }
+    if (!catalog && state.slow) {
+      let offset = 0;
+      const timer = setInterval(() => {
+        if (res.destroyed) {
+          clearInterval(timer);
+          return;
+        }
+        res.write(body.subarray(offset, offset + 8192));
+        offset += 8192;
+        if (offset >= body.length) {
+          clearInterval(timer);
+          res.end();
+        }
+      }, 30);
+      res.on("close", () => clearInterval(timer));
+      return;
+    }
     res.end(body);
   });
   server.listen(port, "127.0.0.1");
@@ -73,7 +97,7 @@ if (import.meta.main) {
   console.log(
     "Fixture only",
     url,
-    "Enter 1/2/3, day, reset, status 429 (0 clears) or toggle offline, withdraw, corrupt, interrupt, range",
+    "Enter 1/2/3, day, reset, status 429 (0 clears) or toggle offline, withdraw, corrupt, interrupt, slow, range",
   );
   createInterface({ input: process.stdin }).on("line", (line) => {
     if (line === "reset") Object.assign(state, defaults());
@@ -87,6 +111,7 @@ if (import.meta.main) {
         "withdraw",
         "corrupt",
         "interrupt",
+        "slow",
         "range",
       ] as const)
         if (line === flag) state[flag] = !state[flag];
