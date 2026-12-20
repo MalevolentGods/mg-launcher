@@ -5,7 +5,7 @@ import type { ProductData } from "../bridge/models";
 export function Artwork({ product }: { product: ProductData }) {
   const key = useId().replaceAll(":", "");
   const ids = (n: string) => "url(#" + key + n + ")";
-  if (product.id === "fixture-score")
+  if (product.category === "game")
     return (
       <svg
         aria-hidden

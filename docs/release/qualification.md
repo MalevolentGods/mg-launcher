@@ -1,7 +1,7 @@
 # MG Launcher qualification review
 
 **Release blocked.** This is a development review of 0.1.0 based on
-`4465963` plus local changes. The fixture runs used Apple Silicon macOS
+`f810387` plus local changes. The fixture runs used Apple Silicon macOS
 27.2 and Windows 11 x64 build 22631 on Zeus. They used a disposable library,
 synthetic signing identities and a loopback catalog. The Mac app uses ad hoc
 signing. The Windows app is unsigned. No production action is authorized by
@@ -12,6 +12,23 @@ The [quickstart](../../specs/001-mg-launcher/quickstart.md) defines runs A–J.
 The observations below cover both fixture platforms unless a narrower scope
 is stated. Automated renderer tests ran on Mac. A result for a simulated
 host, test volume or inert updater cannot qualify its native counterpart.
+
+## Development checks after f810387
+
+Both platform rehearsals rebuilt and checked 18 component archives.
+The publisher retained eight eligible releases after withdrawal. A bad
+signature, missing history and corrupted history all prevented the switch
+to the candidate catalog. The workflow templates were parsed locally.
+No hosted workflow was enabled or run.
+
+The audit checked the development shell built with the release profile,
+the fixture app and the disabled helper. The Mac signatures were ad hoc.
+Windows reported all three as unsigned. The helper rejected execution
+with no enabled actions. The shell and helper contained none of the
+known fixture keys, profile identifiers or automation controls checked by
+the audit. The database and lock rejected hard links. Mac mode checks
+covered the database, lock, migration backup and payload folder.
+Windows ACL qualification and production installer audits are pending.
 
 ## Scenarios
 
@@ -43,8 +60,8 @@ host, test volume or inert updater cannot qualify its native counterpart.
 | 6.1 | List eligible registered releases on refresh | Fixture reconciliation and anonymous HTTP passed. Live source ingestion and Pages delivery are missing. |
 | 6.2 | Stop offers after withdrawal | Withdrawal survived source replay. Public propagation is untested. |
 | 6.3 | Reject altered or untrusted data | Negative signature, archive, digest, path and compatibility checks passed. |
-| 6.4 | Upgrade launcher without changing library state | Inert update and restart exercised queue persistence. No signed installer pair has run. |
-| 6.5 | Exclude invalid and unregistered releases | Negative publication vectors passed. Public workflow verification is missing. |
+| 6.4 | Upgrade launcher without changing library state | The Tauri plugin downloaded signed text over loopback. Corruption and interrupted activation left the library unchanged. No signed installer pair has run. |
+| 6.5 | Exclude invalid and unregistered releases | Anonymous history reads and failed catalog switches passed on loopback. Public workflow verification is missing. |
 
 ## Requirement and outcome coverage
 

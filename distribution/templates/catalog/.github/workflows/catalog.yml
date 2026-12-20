@@ -1,0 +1,51 @@
+# Inert template for a synthetic checkout of this workspace only.
+name: Fixture catalog rehearsal
+"on":
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+  push:
+    paths:
+      - distribution/templates/catalog/registry.json
+      - distribution/templates/catalog/withdrawals.json
+concurrency:
+  group: fixture-catalog
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  validate:
+    strategy:
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - run: rustup show active-toolchain
+      - run: npm ci --ignore-scripts
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p publisher -p catalog
+  rehearse:
+    needs: validate
+    strategy:
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - run: rustup show active-toolchain
+      - run: npm ci --ignore-scripts
+      - run: npm run test:distribution

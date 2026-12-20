@@ -24,7 +24,10 @@
     "test:profile": "node tests/integration/profile.ts",
     "test:publisher": "cargo run --manifest-path src-tauri/Cargo.toml --locked -p publisher -- rehearse",
     "pretest:desktop-large": "node tests/fixtures/portable.ts --reuse",
-    "test:desktop-large": "npm run build && node tests/fixtures/large.ts --desktop"
+    "test:desktop-large": "npm run build && node tests/fixtures/large.ts --desktop",
+    "test:product-release": "npm run fixtures:build && npm run test:publisher",
+    "test:distribution": "npm run test:product-release && node tests/fixtures/publication.ts",
+    "audit:fixtures": "npm run build:fixtures && cargo build --manifest-path src-tauri/Cargo.toml --release --locked -p mg-launcher -p vst3-helper --features custom-protocol && cargo test --manifest-path src-tauri/Cargo.toml --locked -p manager --test privacy && node --test tests/integration/release-boundary.test.ts && node tests/fixtures/audit.ts"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.2",

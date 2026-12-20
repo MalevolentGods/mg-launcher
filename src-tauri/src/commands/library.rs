@@ -78,6 +78,7 @@ impl From<Error> for Failure {
 }
 type Reply = std::result::Result<Value, Failure>;
 pub struct Desktop {
+    updater: Option<tauri_plugin_updater::Updater>,
     session: Mutex<Session>,
     refreshing: AtomicBool,
     slots: tokio::sync::Semaphore,
@@ -93,6 +94,10 @@ struct Session {
     channel: Option<Channel<Event<Value>>>,
 }
 impl Desktop {
+    pub(crate) fn with_updater(mut self, updater: tauri_plugin_updater::Updater) -> Self {
+        self.updater = Some(updater);
+        self
+    }
     pub fn open(profile: PathBuf) -> Result<Self> {
         #[cfg(feature = "desktop-test")]
         let manifest_path = profile.join("manifest.json");
@@ -162,6 +167,7 @@ impl Desktop {
         db.conn().execute("UPDATE operations SET phase='paused',error='interrupted',guidance=coalesce(guidance,'Interrupted. Resume to recheck the selection and saved bytes.') WHERE phase IN ('queued','downloading','verifying','staging')",[])?;
         manager::transfer::collect(&db)?;
         Ok(Self {
+            updater: None,
             session: Mutex::new(Session {
                 db,
                 profile,
@@ -239,6 +245,8 @@ impl Desktop {
     pub async fn handle(&self, request: Request) -> Reply {
         match request {
             Request::Refresh {} => self.refresh().await,
+            Request::CheckLauncher {} => self.launcher(None).await,
+            Request::ApplyLauncher { update_id } => self.launcher(Some(update_id)).await,
             Request::Control {
                 operation_id,
                 action,
@@ -264,18 +272,6 @@ impl Desktop {
                 let cached = FEED.cached(&s.db).ok().flatten();
                 let items = library::items(&s.db, cached.as_ref(), os())?;
                 match request {
-                    Request::CheckLauncher {} => s.launcher(None),
-                    Request::ApplyLauncher { update_id } => {
-                        // Never wait for a worker that may itself need this session lock.
-                        let _slots = self
-                            .slots
-                            .try_acquire_many(TRANSFER_SLOTS)
-                            .map_err(|_| fail(Code::Busy))?;
-                        if self.refreshing.load(Ordering::SeqCst) {
-                            return Err(fail(Code::Busy));
-                        }
-                        s.launcher(Some(update_id))
-                    }
                     Request::Snapshot {} => {
                         let retry_at: Option<i64> =
                             s.db.conn()

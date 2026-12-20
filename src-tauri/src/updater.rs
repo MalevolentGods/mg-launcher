@@ -1,4 +1,5 @@
-//! An inert, fixture-only Tauri-format update. Never opens a URL or starts an installer.
+//! The plugin checks and downloads from a fixed local service. The approved
+//! fixture payload is inert and never passed to a platform installer.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use manager::store::{Error, Result};
 use minisign_verify::{PublicKey, Signature};
@@ -32,6 +33,8 @@ pub struct Offer {
     pub version: String,
     pub notes: String,
     pub digest: String,
+    pub payload: Vec<u8>,
+    pub manifest: serde_json::Value,
 }
 pub fn check(current: &str) -> Result<Option<Offer>> {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../artifacts/fixtures");
@@ -73,6 +76,7 @@ fn read(base: &Path, current: &str, key: &str) -> Result<Option<Offer>> {
         return Err(Error::Conflict);
     }
     let public = PublicKey::decode(key).map_err(|_| Error::Conflict)?;
+    let mut selected = None;
     for (target, part) in [
         ("darwin-aarch64", &feed.platforms.mac),
         ("windows-x86_64", &feed.platforms.windows),
@@ -90,6 +94,9 @@ fn read(base: &Path, current: &str, key: &str) -> Result<Option<Offer>> {
         public
             .verify(&payload, &sig, false)
             .map_err(|_| Error::Conflict)?;
+        if target == TARGET {
+            selected = Some(payload);
+        }
         let fields = sig.trusted_comment().split('\t').collect::<Vec<_>>();
         if fields.len() != 3
             || fields[1] != format!("file:{name}")
@@ -98,7 +105,14 @@ fn read(base: &Path, current: &str, key: &str) -> Result<Option<Offer>> {
             return Err(Error::Conflict);
         }
     }
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&raw).map_err(|_| Error::Conflict)?;
+    for target in ["darwin-aarch64", "windows-x86_64"] {
+        manifest["platforms"][target]["url"] = format!("{ORIGIN}/{target}.txt").into();
+    }
     Ok(Some(Offer {
+        payload: selected.ok_or(Error::Conflict)?,
+        manifest,
         version: feed.version,
         notes: feed.notes,
         digest: catalog::sha(&raw),
@@ -138,4 +152,56 @@ fn invalid_updater_inputs() {
     fs::write(&path, feed).unwrap();
     fs::write(base.join("windows-x86_64.txt"), b"changed").unwrap();
     assert!(read(base, "0.1.0", PUBLIC).is_err());
+}
+
+const ORIGIN: &str = "http://127.0.0.1:1432";
+const TARGET: &str = if cfg!(windows) {
+    "windows-x86_64"
+} else {
+    "darwin-aarch64"
+};
+pub fn client<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {
+    use tauri_plugin_updater::UpdaterExt;
+    app.updater_builder()
+        .target(TARGET)
+        .pubkey(STANDARD.encode(PUBLIC))
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(5))
+        .configure_client(|c| c.redirect(reqwest::redirect::Policy::none()))
+        .endpoints(vec![
+            format!("{ORIGIN}/launcher-v1.json")
+                .parse()
+                .expect("fixture URL"),
+        ])?
+        .build()
+}
+
+pub async fn fetch(
+    client: &tauri_plugin_updater::Updater,
+    offer: &Offer,
+    apply: bool,
+) -> Result<()> {
+    let update = client
+        .check()
+        .await
+        .map_err(|_| Error::Io(std::io::ErrorKind::NotConnected.into()))?
+        .ok_or(Error::Conflict)?;
+    if update.raw_json != offer.manifest
+        || update.version != offer.version
+        || update.download_url.as_str() != format!("{ORIGIN}/{TARGET}.txt")
+    {
+        return Err(Error::Conflict);
+    }
+    if apply {
+        let data = update
+            .download(|_, _| {}, || {})
+            .await
+            .map_err(|_| Error::Conflict)?;
+        if data != offer.payload {
+            return Err(Error::Conflict);
+        }
+    }
+    Ok(())
 }

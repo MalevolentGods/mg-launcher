@@ -1,20 +1,37 @@
 # Release and recovery runbook
 
 Only isolated rehearsal is enabled. See the [pilot register](pilots.md) for
-the missing identities and approvals. The local publisher has one command,
-`rehearse`. It cannot publish or use live credentials.
+the missing identities and approvals. The local publisher supports `rehearse` and
+`export-fixture`. Both use synthetic inputs and have no deployment credentials.
 
 ## Local rehearsal
 
 From the checkout with [pinned tools](../development.md), run
-`npm run fixtures:build`, `npm run test:publisher`, then
-`npm run test:journey`. Stop the interactive service first. The publisher
+`npm run test:distribution`, then `npm run test:journey` and
+`npm run audit:fixtures`. Stop the interactive service first. The publisher
 checks the three local catalog versions against the fixture registry,
 revalidates the current platform's ZIP files, applies the sample withdrawal,
 signs a disposable catalog and verifies it in memory. An unexpected release
 count, archive failure or changed identity fails the command. Rebuild test
 inputs from source and rerun. Never promote these synthetic keys, sample
 repositories, class IDs or artifacts.
+
+### Workflow rehearsals
+
+The [product](../../distribution/templates/product/.github/workflows/release.yml)
+and [catalog](../../distribution/templates/catalog/.github/workflows/catalog.yml)
+templates assume a synthetic checkout of this entire workspace. They are
+outside the active workflows directory. Each has a read-only validation job
+followed by a fresh checkout of the same commit for rehearsal. Neither job
+accepts signing secrets, uploads artifacts or writes to a repository.
+
+`npm run test:product-release` builds and signs fixture descriptors and
+checks this machine's archives. Each OS produces independent test data.
+The other platform entries are placeholders. Never combine these outputs
+or use them as a release. `npm run test:distribution` adds a paged export,
+verifies signed releases and checks anonymous history reads on loopback
+before replacing an in-memory root. Missing pages, altered bytes and a
+bad root signature must leave the prior catalog available.
 
 ### Catalog reconciliation checks
 

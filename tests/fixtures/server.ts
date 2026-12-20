@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
@@ -16,6 +17,9 @@ const defaults = () => ({
   slow: false,
   ranges: 0,
   requests: 0,
+  launcherChecks: 0,
+  launcherDownloads: 0,
+  corruptLauncher: false,
 });
 export async function serve(port = 1432, files: Packages = {}) {
   const state = defaults();
@@ -28,6 +32,18 @@ export async function serve(port = 1432, files: Packages = {}) {
     if (req.method !== "GET") return fail(405);
     if (state.offline || state.status)
       return fail(state.offline ? 503 : state.status);
+    if (req.url === "/launcher-v1.json") {
+      state.launcherChecks++;
+      const data = readFileSync("artifacts/fixtures/launcher-v1.json", "utf8");
+      res.setHeader("Content-Type", "application/json");
+      return res.end(data.replaceAll("https://fixtures.invalid/", "http://127.0.0.1:1432/"));
+    }
+    if (req.url === "/darwin-aarch64.txt" || req.url === "/windows-x86_64.txt") {
+      state.launcherDownloads++;
+      const body = readFileSync("artifacts/fixtures" + req.url);
+      if (state.corruptLauncher) body[0] ^= 1;
+      return res.end(body);
+    }
     const { assets, valid } = vectors(
       state.version,
       state.now,

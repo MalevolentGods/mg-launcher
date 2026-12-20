@@ -45,9 +45,11 @@ checkpoint has passed. Leave mixed qualification tasks open.
   T114 uses anonymous loopback HTTP on each native platform. T115
   uses fixture-only catalog keys and a verified previous snapshot.
   Production signing isolation and publication remain part of T117.
-  T112 and T119 have inert update checks and queue recovery coverage.
-  The update rehearsal waits for an idle queue and compares a populated
-  profile across restart. Real artifacts and installer handoff remain open.
+  T112 uses the Tauri plugin on loopback with signed text payloads.
+  T119 covers idle queue enforcement, atomic profile writes and restart.
+  T116 and T117 include read-only rehearsal templates. T123 checks
+  development binaries, permissions and private storage. Production
+  workflows, installer handoff and packaged audits remain open.
 - The [qualification review](../../docs/release/qualification.md) records
   gaps for T131. Signed candidate and per-platform evidence are pending.
   Public integrations and installer handoff remain disabled. Development
@@ -291,14 +293,14 @@ Keep the publisher CLI in this workspace. Paths under `distribution/templates/` 
 
 - [X] T110 [P] [US6] Define reviewed source registrations, retained identities, allowed keys and withdrawal records in `distribution/templates/catalog/registry.json` and `distribution/templates/catalog/withdrawals.json`. Supply synthetic examples only.
 - [X] T111 [P] [US6] Implement inventory creation from final signed bytes, ZIP64 packaging, ordered part hashes and release descriptor generation in `src-tauri/crates/publisher/src/package.rs`.
-- [ ] T112 [P] [US6] Implement the separate Tauri update feed client with explicit check and apply, target matching, signature checks and newer-version enforcement in `src-tauri/src/updater.rs`.
+- [X] T112 [P] [US6] Implement the separate Tauri update feed client with explicit check and apply, target matching, signature checks and newer-version enforcement in `src-tauri/src/updater.rs`.
 - [X] T113 [US6] Implement registered-source enumeration, stable filtering, retries, retention and previous-snapshot reconciliation in `src-tauri/crates/publisher/src/reconcile.rs`.
 - [X] T114 [US6] Validate every new advertised download anonymously, enforce descriptor, component, platform, file and asset limits and recheck existing identities in `src-tauri/crates/publisher/src/validate.rs`. Never execute downloaded code.
 - [X] T115 [US6] Implement deterministic snapshot assembly, bounded digest-addressed history pages, overflow alerts, durable withdrawal precedence, change-only sequencing, isolated signing and key rotation in `src-tauri/crates/publisher/src/sign.rs` and `src-tauri/crates/publisher/src/main.rs`.
 - [ ] T116 [P] [US6] Create the product packaging workflow in `distribution/templates/product/.github/workflows/release.yml`. Sign platform code, notarize Mac builds, sign descriptors, verify all assets before stable publication and restrict signing credentials.
 - [ ] T117 [P] [US6] Create the serialized hourly, registration-change, withdrawal-change and manual catalog workflow in `distribution/templates/catalog/.github/workflows/catalog.yml`. Pin the CLI revision, isolate validation from signing, publish and validate anonymous history access before switching the Pages root.
 - [ ] T118 [US6] Configure separate signed updater artifacts and production trust roots in `src-tauri/tauri.conf.json`. Configure protected Mac and Windows NSIS build jobs and feed validation in `.github/workflows/launcher.yml`. Defer candidate generation until after T119.
-- [ ] T119 [US6] Quiesce product mutations, persist the queue and flush the journal before installer handoff in `src-tauri/src/commands/updater.rs`. Wire checkLauncher and applyLauncher with explicit approval in `src/views/Settings.tsx`.
+- [X] T119 [US6] Quiesce product mutations, persist the queue and flush the journal before installer handoff in `src-tauri/src/commands/updater.rs`. Wire checkLauncher and applyLauncher with explicit approval in `src/views/Settings.tsx`.
 - [ ] T120 [US6] Verify real source IDs, redistribution decisions, named signing owners and key IDs in `docs/release/pilots.md` before live use. Require explicit publication approval before applying the protected templates from T116–T117. Block live activation if evidence is missing.
 - [ ] T121 [US6] After T119 and T120, generate two increasing signed launcher versions for both targets with the completed updater in `.github/workflows/launcher.yml`. Verify the feed against the packages and record versions and hashes in `artifacts/story/upgrade-pair.json`.
 - [ ] T122 [US6] Apply the workflow templates to the approved repositories and rehearse H and I with authorized pilot sources and signed launcher versions. Compare library state before and after upgrade and record publication and withdrawal outcomes in `artifacts/story/us6.md`.

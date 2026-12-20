@@ -17,13 +17,33 @@ test("fixture identity, public keys and local webview permissions stay separate"
   assert.deepEqual(permissions.webviews, ["main"]);
   assert.equal(permissions.local, true);
   assert.equal(permissions.remote, undefined);
+  assert.deepEqual(main.app.security, {
+    capabilities: ["main"],
+    csp: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; frame-src 'none'; object-src 'none'; form-action 'none'",
+  });
+  assert.equal(main.plugins, undefined);
+  assert.equal(synthetic.app, undefined);
+  assert.equal(synthetic.bundle.active, false);
+  const updater = synthetic.plugins.updater;
+  assert.deepEqual(synthetic.plugins, {
+    updater: { pubkey: updater.pubkey, requireSignedVersion: true },
+  });
+  const armored = Buffer.from(updater.pubkey, "base64").toString();
+  assert.ok(read("src/updater.rs").includes(JSON.stringify(armored)));
+  const updaterKey = Buffer.from(armored.split("\n")[1], "base64")
+    .subarray(-32)
+    .toString("base64");
   const { root, catalogKey } = vectors();
   assert.equal(
     new Set([
       catalogKey,
+      updaterKey,
+      "4oqJcHUzMr1y/vQT5rCy7xtKrdp6osFB8jNxKmh2s1E=",
+      "1O7Bhp+xuKToF1Fq1akxVXy1aAXD6xbo86gD1kffeGk=",
+
       ...root.products.flatMap((p) => p.keys.map((k) => k.publicKey)),
     ]).size,
-    4,
+    7,
   );
   assert.ok(!JSON.stringify(main).includes(catalogKey));
   assert.match(
@@ -34,4 +54,34 @@ test("fixture identity, public keys and local webview permissions stay separate"
     read("src/lib.rs"),
     /cfg\(feature = "fixtures"\)\]\s+pub mod commands/,
   );
+});
+
+test("distribution rehearsals are read-only and tied to one checkout", () => {
+  for (const file of [
+    "catalog/.github/workflows/catalog.yml",
+    "product/.github/workflows/release.yml",
+  ]) {
+    const workflow = readFileSync("distribution/templates/" + file, "utf8");
+    assert.match(workflow, /permissions:\s+contents: read\s+jobs:/);
+    assert.doesNotMatch(
+      workflow,
+      /secrets\.|write|publish-to|upload-artifact|deployment|id-token|pull_request_target/i,
+    );
+    assert.match(workflow, /needs: validate/);
+    assert.equal(workflow.match(/persist-credentials: false/g)?.length, 2);
+    assert.equal(workflow.match(/ref: \$\{\{ github\.sha \}\}/g)?.length, 2);
+    for (const action of workflow.matchAll(/uses: (\S+)/g))
+      assert.match(action[1], /^actions\/(checkout|setup-node)@[0-9a-f]{40}$/);
+    if (file.startsWith("catalog")) {
+      for (const token of [
+        "workflow_dispatch",
+        "cron:",
+        "registry.json",
+        "withdrawals.json",
+        "cancel-in-progress: false",
+        "npm run test:distribution",
+      ])
+        assert.ok(workflow.includes(token));
+    } else assert.match(workflow, /npm run test:product-release/);
+  }
 });

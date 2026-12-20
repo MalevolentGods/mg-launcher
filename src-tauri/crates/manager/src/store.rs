@@ -28,15 +28,50 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/010_streaming.sql"),
     include_str!("../migrations/011_attempts.sql"),
 ];
+fn private_file(path: &Path) -> Result<File> {
+    let mut options = File::options();
+    options.read(true).write(true);
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            options.create_new(true);
+        }
+        _ => return Err(Error::Conflict),
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    platform::roots::unique_file(&file)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path.with_extension("db.lock"))?;
+        // macOS temporary directories can start with the /var alias.
+        // Resolve only the parent so SQLite still rejects a linked leaf.
+        #[cfg(unix)]
+        let path = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+            .canonicalize()?
+            .join(path.file_name().ok_or(Error::Conflict)?);
+        #[cfg(unix)]
+        let path = path.as_path();
+        let lock = private_file(&path.with_extension("db.lock"))?;
         lock.try_lock().map_err(|_| Error::Conflict)?;
-        let mut db = Connection::open(path)?;
+        drop(private_file(path)?);
+        let mut db = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA trusted_schema=OFF;")?;
         let v = db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))? as usize;
         if v > MIGRATIONS.len() {
@@ -46,8 +81,15 @@ impl Store {
             if v > 0 {
                 let backup = path.with_extension(format!("db.before-{v}"));
                 if !backup.try_exists()? {
-                    db.backup("main", &backup, None)?;
-                    File::options().write(true).open(backup)?.sync_all()?;
+                    // Publish only a complete, private backup. A failed backup
+                    // must never be mistaken for a completed migration copy.
+                    let tmp =
+                        tempfile::NamedTempFile::new_in(path.parent().ok_or(Error::Conflict)?)?;
+                    db.backup("main", tmp.path(), None)?;
+                    tmp.as_file().sync_all()?;
+                    tmp.persist_noclobber(&backup).map_err(|e| e.error)?;
+                } else {
+                    private_file(&backup)?;
                 }
             }
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

@@ -2047,6 +2047,7 @@ version = "0.1.0"
 dependencies = [
  "catalog",
  "hex",
+ "libc",
  "platform",
  "provider",
  "rusqlite",
@@ -2097,6 +2098,7 @@ dependencies = [
  "minisign-verify",
  "platform",
  "provider",
+ "reqwest",
  "rfd",
  "rusqlite",
  "serde",

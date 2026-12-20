@@ -166,8 +166,25 @@ temporary directories on one volume. No system helper is registered.
 
 `npm run test:journey` also simulates a scanner appearing during a move,
 runs Utility while Score is recovering, and verifies a populated library
-across a simulated launcher update. The update waits for idle workers and
-catalog refresh, then flushes SQLite before changing its profile-local version.
+across a simulated launcher update. A Tauri test runtime calls the real
+updater plugin against the fixed loopback feed. Apply rechecks consent and
+idle workers after download and flushes SQLite before committing the
+version and signed text package together. Corrupted downloads and an
+abrupt child process exit between writes must leave both unchanged.
+The child flushes dirty pages before exiting with code 86 so the parent
+checks SQLite recovery without relying on normal cleanup.
 The fixture compares the library snapshot and file hashes before application
 and after restart. See the [qualification review](release/qualification.md)
 for the remaining platform checks.
+
+## Distribution and release boundaries
+
+Run `npm run test:distribution` for the [local publication rehearsal](release/runbook.md).
+Run `npm run audit:fixtures` with the fixture service stopped. It builds
+the debug fixture app, the release-profile development shell and disabled
+helper. It checks private storage, capability scope, key separation and
+known test strings in the binaries and frontend. The audit expects ad hoc Mac signatures
+and unsigned Windows development binaries. The report in `artifacts/story/release-boundary-<platform>.json`
+identifies the binaries by SHA-256. A string scan cannot establish provenance.
+Production signatures, Windows account permissions, elevated helper identity
+and installer contents still require qualification.

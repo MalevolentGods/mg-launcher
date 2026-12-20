@@ -18,10 +18,12 @@ pub fn run() {
     );
     let builder = tauri::Builder::default();
     #[cfg(feature = "fixtures")]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        commands::library::dispatch,
-        commands::library::subscribe
-    ]);
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            commands::library::dispatch,
+            commands::library::subscribe
+        ]);
     builder
         .setup(|app| {
             let config = &app.config().app.windows[0];
@@ -32,7 +34,8 @@ pub fn run() {
             let builder = {
                 use tauri::Manager;
                 let profile = fixtures::Profile::new(&app.config().identifier)?;
-                app.manage(commands::library::Desktop::open(profile.root().to_owned())?);
+                let desktop = commands::library::Desktop::open(profile.root().to_owned())?;
+                app.manage(desktop.with_updater(updater::client(app.handle())?));
                 builder.title(fixtures::TITLE)
             };
             // Only the separate debug exercise binary drives the rendered UI.

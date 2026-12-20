@@ -60,8 +60,69 @@ async fn lifecycle() {
     ) {
         fs::create_dir(&profile).unwrap();
     }
-    let d = &Desktop::open(profile.clone()).unwrap();
+    let mut desktop = Desktop::open(profile.clone()).unwrap();
+    if phase == "interrupt-launcher" {
+        let before = library_fingerprint(&desktop, &profile).await;
+        drop(desktop);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "commands::lifecycle::lifecycle",
+                "--nocapture",
+            ])
+            .env("MG_PHASE", "crash-launcher")
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(86));
+        let reopened = Desktop::open(profile.clone()).unwrap();
+        let db = rusqlite::Connection::open(profile.join("library.db")).unwrap();
+        let unchanged: bool = db
+            .query_row(
+                "SELECT version='0.1.0' AND NOT EXISTS(SELECT 1 FROM fixture_package)
+             FROM fixture_launcher WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(unchanged);
+        assert_eq!(before, library_fingerprint(&reopened, &profile).await);
+        println!("Recovered the populated profile after abrupt launcher exit");
+        return;
+    }
+    let _app = if matches!(
+        phase.as_str(),
+        "reject-launcher" | "crash-launcher" | "manual" | "reopen-library"
+    ) {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        let config: Value =
+            serde_json::from_str(include_str!("../../tauri.fixtures.conf.json")).unwrap();
+        context.config_mut().plugins = serde_json::from_value(config["plugins"].clone()).unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap();
+        desktop = desktop.with_updater(crate::updater::client(app.handle()).unwrap());
+        Some(app)
+    } else {
+        None
+    };
+    let d = &desktop;
     if phase == "reopen-library" {
+        let db = rusqlite::Connection::open(profile.join("library.db")).unwrap();
+        let (version, hash, package): (String, String, Vec<u8>) = db
+            .query_row(
+                "SELECT version,digest,payload FROM fixture_package",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(version, "0.2.0");
+        assert_eq!(hash, catalog::sha(&package));
+        assert_eq!(
+            package,
+            crate::updater::check("0.1.0").unwrap().unwrap().payload
+        );
         let before = fs::read_to_string(profile.join("handoff.sha256")).unwrap();
         assert_eq!(library_fingerprint(d, &profile).await, before);
         assert!(
@@ -79,6 +140,15 @@ async fn lifecycle() {
             "Populated library and retained archives unchanged across simulated launcher update"
         );
         return;
+    }
+    if phase == "crash-launcher" {
+        let offer = call(d, json!({"command":"checkLauncher"})).await.unwrap();
+        let result = call(
+            d,
+            json!({"command":"applyLauncher","updateId":offer["updateId"]}),
+        )
+        .await;
+        panic!("Expected abrupt exit, got {result:?}");
     }
     let refresh = call(d, json!({"command":"refresh"})).await;
     assert_eq!(
@@ -103,6 +173,7 @@ async fn lifecycle() {
             | "opt"
             | "approve"
             | "decline"
+            | "reject-launcher"
             | "manual"
     ) {
         assert_eq!(fs::read(&personal).unwrap(), b"personal");
@@ -307,6 +378,22 @@ async fn lifecycle() {
             assert!(p["approval"].is_null());
             assert_eq!(p["installed"], "1.0.0");
             assert_eq!(p["automatic"], true);
+            return;
+        }
+        "reject-launcher" => {
+            let before = library_fingerprint(d, &profile).await;
+            let offer = call(d, json!({"command":"checkLauncher"})).await.unwrap();
+            let result = call(
+                d,
+                json!({"command":"applyLauncher","updateId":offer["updateId"]}),
+            )
+            .await;
+            let code = result.unwrap_err().code;
+            assert!(matches!(code, crate::protocol::Code::IntegrityFailure));
+            let db = rusqlite::Connection::open(profile.join("library.db")).unwrap();
+            let unchanged: bool = db.query_row("SELECT version='0.1.0' AND NOT EXISTS(SELECT 1 FROM fixture_package) FROM fixture_launcher WHERE id=1", [], |row| row.get(0)).unwrap();
+            assert!(unchanged);
+            assert_eq!(library_fingerprint(d, &profile).await, before);
             return;
         }
         "manual" => {

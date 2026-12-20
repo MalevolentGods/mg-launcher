@@ -7,16 +7,17 @@ use publisher::{
 use std::{fs, path::Path};
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    if std::env::args().skip(1).collect::<Vec<_>>() != ["rehearse"] {
-        eprintln!("The only enabled command is rehearse (isolated fixtures).");
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args != ["rehearse"] && args != ["export-fixture"] {
+        eprintln!("Expected rehearse or export-fixture (isolated fixtures).");
         std::process::exit(2)
     }
-    if let Err(e) = run().await {
+    if let Err(e) = run(args == ["export-fixture"]).await {
         eprintln!("Rehearsal failed: {e}");
         std::process::exit(1)
     }
 }
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
+async fn run(export: bool) -> Result<(), Box<dyn std::error::Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let dir = root.join("artifacts/fixtures");
     let read = |name: &str| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
@@ -119,6 +120,27 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if count != 18 || snap.releases.len() != 8 {
         return Err("unexpected pilot coverage".into());
+    }
+    if export {
+        // Exercise paged publication even for this tiny synthetic catalog.
+        let limit = serde_json::to_vec(&snap.root.data)?.len() - 1;
+        let (compact, pages) = sign::pages(&snap.root.data, limit, catalog::envelope::PAGE, 1024)?;
+        let (public, wire) = sign::fixture(&compact)?;
+        let checked = VerifiedRoot::verify(&wire, "fixture-catalog", &public)?.complete(
+            &pages.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+            Some(&prior),
+        )?;
+        if pages.is_empty() || checked.releases.len() != snap.releases.len() {
+            return Err("incomplete history".into());
+        }
+        println!(
+            "{}",
+            serde_json::json!({
+                "wire": String::from_utf8(wire)?,
+                "pages": pages.into_iter().map(String::from_utf8).collect::<Result<Vec<_>,_>>()?
+            })
+        );
+        return Ok(());
     }
     println!(
         "Verified {count} local component archives. {} eligible releases after withdrawal. Catalog digest {}",

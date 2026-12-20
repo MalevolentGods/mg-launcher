@@ -121,8 +121,16 @@ try {
   await run("approve");
   await run("decline");
   if (count !== service.state.requests) throw Error("Unapproved transfer");
+  service.state.corruptLauncher = true;
+  await run("reject-launcher");
+  service.state.corruptLauncher = false;
+  if (service.state.launcherDownloads !== 1)
+    throw Error("Tauri did not request the tampered package");
+  await run("interrupt-launcher");
   await run("manual");
   await run("reopen-library");
+  if (Number(service.state.launcherDownloads) !== 3)
+    throw Error("Unexpected package download count");
   console.log(
     "Approval wait, decline, no automatic retry and manual update passed",
   );
