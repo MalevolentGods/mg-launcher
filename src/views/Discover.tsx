@@ -34,7 +34,8 @@ export function Discover(browse: Browse) {
         <Artwork product={first} />
         <div className="hero-copy">
           <div className="eyebrow">
-            <i /> Featured {category[first.category]} · <Status p={first} />
+            <i /> Featured {category[first.category]} ·{" "}
+            <Status offline={browse.offline} p={first} />
           </div>
           <h2>
             <button onClick={() => open(first.id)}>{first.name}</button>
@@ -61,7 +62,7 @@ export function Discover(browse: Browse) {
                 <span className="tile-copy">
                   <small>{category[p.category]}</small>
                   <strong>{p.name}</strong>
-                  <Status p={p} />
+                  <Status offline={browse.offline} p={p} />
                   <span>{p.description}</span>
                 </span>
                 <ArrowUpRight size={18} />

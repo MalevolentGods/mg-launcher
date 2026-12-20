@@ -12,9 +12,12 @@ export const screens = [
   "installed",
   "locations",
   "updates",
+  "batch",
   "recovery",
   "recovered",
+  "history",
   "offline",
+  "updated",
 ];
 const captions: Record<string, string> = {
   install: "Install preview",
@@ -27,6 +30,9 @@ const captions: Record<string, string> = {
   recovery: "Recovery paused",
   recovered: "Rollback complete",
   offline: "Offline library",
+  batch: "Update all",
+  history: "Download history",
+  updated: "Updates applied",
 };
 const title = (name: string) => captions[name] ?? name;
 const sizes = [

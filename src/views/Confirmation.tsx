@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ProductData, Quote } from "../bridge/models";
 import { Button } from "../components/ui/button";
@@ -21,27 +22,23 @@ export function Confirmation({
   close: () => void;
   confirm: () => void;
 }) {
-  const [cancelFocused, setCancelFocused] = useState(true);
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const el = dialog.current!;
-    el.showModal?.();
-    el.querySelector("button")?.focus();
-    return () => el.close?.();
-  }, []);
   function componentNames(ids: string[]) {
     return ids
       .map((id) => p.parts?.find((part) => part.id === id)?.label ?? id)
       .join(", ");
   }
   return (
-    <dialog
-      ref={dialog}
-      open={
-        typeof HTMLDialogElement.prototype.showModal !== "function" || undefined
+    <ReviewDialog
+      close={close}
+      action={
+        quote.elevation === false ? (
+          <Button onClick={confirm}>
+            {quote.action === "components"
+              ? "Apply changes"
+              : "Confirm " + quote.action}
+          </Button>
+        ) : null
       }
-      aria-labelledby="install-title"
-      onCancel={close}
     >
       <h2 id="install-title">
         {titles[quote.action]} {p.name} {quote.version ?? p.version}
@@ -108,6 +105,36 @@ export function Confirmation({
           </div>
         ))}
       </dl>
+    </ReviewDialog>
+  );
+}
+export function ReviewDialog({
+  close,
+  action,
+  children,
+}: {
+  close: () => void;
+  action: ReactNode;
+  children: ReactNode;
+}) {
+  const [cancelFocused, setCancelFocused] = useState(true);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal?.();
+    el.querySelector("button")?.focus();
+    return () => el.close?.();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      open={
+        typeof HTMLDialogElement.prototype.showModal !== "function" || undefined
+      }
+      aria-labelledby="install-title"
+      onCancel={close}
+    >
+      {children}{" "}
       <footer>
         <Button
           data-focused={cancelFocused}
@@ -118,13 +145,7 @@ export function Confirmation({
         >
           Cancel
         </Button>
-        {quote.elevation === false && (
-          <Button onClick={confirm}>
-            {quote.action === "components"
-              ? "Apply changes"
-              : "Confirm " + quote.action}
-          </Button>
-        )}
+        {action}{" "}
       </footer>
     </dialog>
   );

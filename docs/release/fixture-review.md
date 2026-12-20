@@ -1,13 +1,13 @@
 # Desktop and security review
 
-Reviewed the isolated development workspace based on `f0efff7`. Release remains blocked.
+Reviewed the isolated development workspace based on `01c4520`. Release remains blocked.
 The runs used an Apple Silicon Mac and Windows 11 x64 on Zeus. Both used synthetic
 identities and disposable folders. No system helper, real host, production signer,
 installer or publishing workflow ran.
 
 ## Desktop observations
 
-The [local gallery](../../artifacts/review/index.html) contains 15 views at
+The [local gallery](../../artifacts/review/index.html) contains 18 views at
 800 × 560 and 1152 × 768 for each platform. WebKit captured the Mac window
 contents. WebView2 captured the hidden test window in the signed-in Windows
 session. The comparison covers the rendered client area. It does not measure
@@ -16,11 +16,13 @@ window decorations, screen-reader use, high-contrast modes or continuous resizin
 | Area | Initial observation | Result after changes |
 | --- | --- | --- |
 | Discover and Library | Navigation and filters fit the minimum width. More products require vertical scrolling. | Both additional tiles fit at minimum size. Library rows show status and actions for installed, updatable and offline products. |
+| Library updates | Updating replaced the primary launch action. | Play and Launch remain available beside version and size badges. The consolidated preview covers all three fixture products. The walkthrough cancels once, then confirms after reconnecting. |
+| Settings | The launcher check was below the fold. | Launcher updates follow Catalog. Plugin folders expand on demand, and product update preferences live in product details. |
 | Gain components | Temporary prefixes repeated on every row and exposed profile paths. The Windows byte counts wrapped. | The profile root and component path stay visible. Byte counts fit on one line. |
 | Installation | Focus on Cancel scrolled the heading out of view on Mac. Windows showed the low-level path prefix and cramped controls. | The title, selected components, space, destination, permission and buttons fit at both sizes. Cancel has a visible initial outline and restores focus to Install. |
 | Updates | The offer lacked its release notes. | Settings shows the installed version, notes and offered version. Two explicit checks per platform downloaded no packages. |
 | Downloads | A paused transfer needs clear recovery controls. | Active Score shows transfer size, rate and estimate. Pausing preserves progress. Utility fails verification and then installs on retry. |
-| Recovery | The interrupted update showed a generic error after rollback. | Downloads distinguishes paused recovery from completed rollback and explains how to retry the update. |
+| Recovery | The interrupted update showed a generic error after rollback. | The restored version appears only when the original installation is still ready. Dismiss moves the result into collapsed history without a stale retry prompt. |
 | Locations | Component paths required manual navigation. | The walkthrough resolves an installed component by ID. Automated runs suppress external file manager launches. |
 
 The renderer suite covers keyboard interaction and recovery guidance. The

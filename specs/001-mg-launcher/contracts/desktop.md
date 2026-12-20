@@ -45,6 +45,10 @@ component closure, location handles, digest set, preference revision, catalog se
 and expiry. Show sizes by component, required additions, disk space per volume,
 removal scope, elevation, restart guidance and any change to a pin. Reopen preview
 on material change. Default manual update confirmation grants one operation only.
+Update all groups independent manual quotes in one review. Only the products shown
+in that review may be confirmed, each with its own request ID. Skip pinned or
+approval-pending products. Block the batch preview if any quote requires elevation
+or removes components. Each update may succeed or fail independently.
 Automatic jobs use identical checks under the saved opt-in. When a destination changes
 or elevation is needed, show **Awaiting approval** with the affected path, reason,
 **Review** and **Cancel**. Review opens a fresh preview. Only a user confirmation of

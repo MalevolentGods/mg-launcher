@@ -1,6 +1,5 @@
 import { version } from "../../package.json";
 import { useState } from "react";
-import { UpdateSettings } from "./UpdateSettings";
 import { FolderOpen, RefreshCw } from "lucide-react";
 import { Button } from "../components/ui/button";
 import type { Location, Snapshot, Send } from "../bridge/models";
@@ -74,17 +73,26 @@ export function Settings({
           <RefreshCw size={16} /> Refresh
         </Button>
       </section>
-      {data.products
-        .filter((p) => p.installed)
-        .map((p) => (
-          <UpdateSettings key={p.id} run={run} p={p} />
-        ))}
+      <section className="setting">
+        <div>
+          <h2>Launcher update rehearsal</h2>
+          <p>Installed version {version} · Signed test data only.</p>
+          <p role="status">{offer?.notes || message}</p>
+        </div>
+        {offer ? (
+          <Button onClick={apply}>Simulate update to {offer.version}</Button>
+        ) : (
+          <Button variant="outline" onClick={check}>
+            Check launcher
+          </Button>
+        )}
+      </section>
       {data.products
         .filter((p) => p.category === "plugin")
         .map((p) => (
           <section className="setting" key={p.id}>
-            <div className="grow">
-              <h2>{p.name} locations</h2>
+            <details className="grow">
+              <summary>{p.name} locations</summary>
               {p.parts
                 ?.filter((part) => !p.installed || part.selected)
                 .map((part) => (
@@ -112,23 +120,9 @@ export function Settings({
                     )}
                   </div>
                 ))}
-            </div>
+            </details>
           </section>
         ))}
-      <section className="setting">
-        <div>
-          <h2>Launcher update rehearsal</h2>
-          <p>Installed version {version} · Signed test data only.</p>
-          <p role="status">{offer?.notes || message}</p>
-        </div>
-        {offer ? (
-          <Button onClick={apply}>Simulate update to {offer.version}</Button>
-        ) : (
-          <Button variant="outline" onClick={check}>
-            Check launcher
-          </Button>
-        )}
-      </section>
     </div>
   );
 }

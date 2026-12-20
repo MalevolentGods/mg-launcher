@@ -133,6 +133,7 @@ it("manages optional parts, previews a newer local return and uses revisioned po
 it("offers folder shortcuts only for installed components and sends IDs", async () => {
   const { u, send } = fixture();
   await u.click(await screen.findByRole("button", { name: "Settings" }));
+  await u.click(screen.getByText("Gain locations"));
   expect(
     screen.queryByRole("button", { name: /Open folder.*Docs/ }),
   ).toBeNull();

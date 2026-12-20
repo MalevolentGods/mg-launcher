@@ -97,7 +97,7 @@ pub fn reconcile(
         }
     }
     db.db.execute(
-        "UPDATE operations SET phase=?, guidance=? WHERE id=?",
+        "UPDATE operations SET phase=?1, guidance=?2, error=CASE WHEN ?1='failed' THEN 'rolled_back' ELSE NULL END WHERE id=?3",
         params![
             if committed { "complete" } else { "failed" },
             (!committed).then_some(

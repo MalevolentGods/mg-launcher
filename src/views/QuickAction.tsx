@@ -1,3 +1,4 @@
+import { size } from "./format";
 import { useState, useRef } from "react";
 import type { Browse, ProductData, Quote } from "../bridge/models";
 import { Button } from "../components/ui/button";
@@ -10,7 +11,7 @@ export function update(p: ProductData) {
       p.version.localeCompare(p.installed, "en", { numeric: true }) > 0)
   );
 }
-export function Status({ p }: { p: ProductData }) {
+export function Status({ p, offline }: { p: ProductData; offline: boolean }) {
   const warning =
     p.health && !["absent", "ready"].includes(p.health)
       ? p.health
@@ -18,15 +19,34 @@ export function Status({ p }: { p: ProductData }) {
         ? "Unavailable"
         : null;
   return (
-    <span className="availability">
+    <span
+      className="availability"
+      data-state={
+        warning
+          ? "warning"
+          : update(p)
+            ? offline
+              ? "cached"
+              : "update"
+            : p.installed
+              ? "installed"
+              : "available"
+      }
+    >
       {warning ||
-        (update(p)
-          ? "Update available"
-          : p.installed
-            ? "Installed · " + p.installed
-            : p.version
-              ? "Available · " + p.version
-              : "Unavailable")}
+        (update(p) ? (
+          <>
+            {offline ? "Last known · " : ""}
+            {p.installed} → {p.version}
+            {p.updateBytes != null && " · " + size(p.updateBytes)}
+          </>
+        ) : p.installed ? (
+          "Installed · " + p.installed
+        ) : p.version ? (
+          "Available · " + p.version
+        ) : (
+          "Unavailable"
+        ))}
     </span>
   );
 }
@@ -61,15 +81,13 @@ export function QuickAction({ p, browse }: { p: ProductData; browse: Browse }) {
     setQuote(undefined);
     trigger.current?.focus();
   }
+  async function launch() {
+    await run({ command: "launch", productId: p.id, componentId: "portable" });
+  }
   async function start() {
     setBusy(true);
     try {
-      if (action === "Play" || action === "Launch")
-        await run({
-          command: "launch",
-          productId: p.id,
-          componentId: "portable",
-        });
+      if (action === "Play" || action === "Launch") await launch();
       else if (action === "Install" || action === "Update") {
         const kind = action === "Install" ? "install" : "update";
         const q = (await run({
@@ -100,6 +118,16 @@ export function QuickAction({ p, browse }: { p: ProductData; browse: Browse }) {
   }
   return (
     <>
+      {action === "Update" && (!plugin || p.selected?.includes("portable")) && (
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={launch}
+          aria-label={(p.category === "game" ? "Play " : "Launch ") + p.name}
+        >
+          {p.category === "game" ? "Play" : "Launch"}
+        </Button>
+      )}
       <Button
         ref={trigger}
         aria-label={action + " " + p.name}

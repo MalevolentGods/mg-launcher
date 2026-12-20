@@ -169,6 +169,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       scrollTo(0, 0);
       await shot("installed");
       await click("Settings");
+      document.querySelector(".settings summary").click();
       const folder = await wait("open folder", () => button("Open folder"));
       folder.scrollIntoView({ block: "center" });
       folder.click();
@@ -179,7 +180,27 @@ window.addEventListener("DOMContentLoaded", async () => {
       scrollTo(0, 0);
       await click("Catalog verified");
       await wait("new version", () => button("Update", product("score")()));
+      if (
+        !button("Play", product("score")()) ||
+        !button("Launch", product("utility")())
+      )
+        throw Error("Missing launch action");
       await shot("updates");
+      await click("Update all");
+      await wait("all previews", () => button("Confirm updates"));
+      if (
+        document.activeElement !== button("Cancel") ||
+        document.querySelectorAll(".batch-items>div").length !== 3
+      )
+        throw Error("Incomplete batch");
+      const batch = document.querySelector("dialog");
+      if (
+        batch.scrollHeight > batch.clientHeight + 1 ||
+        batch.textContent.includes("mg-desktop-")
+      )
+        throw Error("Batch layout or path");
+      await shot("batch");
+      await click("Cancel");
       await click("Update", product("score"));
       await click("Confirm update");
       await click("Downloads");
@@ -192,16 +213,46 @@ window.addEventListener("DOMContentLoaded", async () => {
       (await wait("restored", () => operation("failed"))).scrollIntoView({
         block: "center",
       });
-      if (!operation("failed").textContent.includes("Recovery complete"))
+      if (
+        !operation("failed").textContent.includes(
+          "Previous version restored",
+        ) ||
+        operation("failed").querySelector("progress")
+      )
         throw Error("Missing rollback guidance");
       await shot("recovered");
+      await click("Dismiss", () => operation("failed"));
+      await wait("dismissed", () => !operation("failed"));
+      document.querySelector(".history summary").click();
+      if (
+        document
+          .querySelector(".history")
+          .textContent.includes("Retry to start")
+      )
+        throw Error("Stale retry instruction");
+      await shot("history");
       await click("Library");
       scrollTo(0, 0);
       await click("Catalog verified");
       await wait("offline", () =>
         document.querySelector(".offline")?.textContent.includes("Offline"),
       );
+      if (button("Update all") || button("Update"))
+        throw Error("Offline update");
       await shot("offline");
+      await click("Retry");
+      await click("Update all");
+      await click("Confirm updates");
+      await wait(
+        "batch applied",
+        () =>
+          [...document.querySelectorAll(".row .availability")].filter(
+            (el) =>
+              el.dataset.state === "installed" &&
+              el.textContent.includes("2.0.0"),
+          ).length === 3,
+      );
+      await shot("updated");
     } else if (phase === "pause" || phase === "small") {
       await click("Score");
       await install();

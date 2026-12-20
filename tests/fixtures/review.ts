@@ -98,7 +98,8 @@ try {
             rmSync(join(dir, "review-interrupt"));
             rmSync(join(dir, "fixture-score.busy"));
           }
-          if (name === "recovered") state.offline = true;
+          if (name === "history") state.offline = true;
+          if (name === "offline") state.offline = false;
           const png = join(dest, name + ".png");
           const bytes = Buffer.from(data, "base64");
           if (mac) {

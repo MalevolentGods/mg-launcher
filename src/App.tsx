@@ -207,8 +207,9 @@ export function App({ send = request }: { send?: Send }) {
               ? "Rate limited · Retry after " + time(data.retryAt)
               : data.status === "invalid"
                 ? "Verification failed"
-                : "Offline · Installed apps still work"}{" "}
-            · Last check · {time(data.lastSuccess)}
+                : "Offline · Installed apps still work. Reconnect for updates."}{" "}
+            {data.status !== "offline" &&
+              " · Last check · " + time(data.lastSuccess)}
             <Button variant="outline" onClick={refresh}>
               Retry
             </Button>

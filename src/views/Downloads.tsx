@@ -2,74 +2,113 @@ import { size, eta } from "./format";
 import type { Operation, Send } from "../bridge/models";
 import { Button } from "../components/ui/button";
 export function Downloads({ items, run }: { items: Operation[]; run: Send }) {
+  const history = items.filter((op) =>
+    ["complete", "cancelled"].includes(op.phase),
+  );
+  const current = items.filter((op) => !history.includes(op));
+  function card(op: Operation) {
+    const archived = history.includes(op);
+    const restored = op.phase === "failed" && op.rolledBack;
+    const recovery = ["recovering", "committed"].includes(op.phase);
+    return (
+      <section
+        data-phase={op.phase}
+        data-restored={restored || undefined}
+        key={op.id}
+        aria-label={op.name}
+        className="setting"
+      >
+        <div className="grow min-w-0">
+          <small>
+            #{op.position} · {op.action}
+            {op.attempt ? " · Attempt " + (op.attempt + 1) : ""}
+          </small>
+          <h2>{op.name}</h2>
+          <p role="status">
+            {restored ? (
+              <>
+                <strong>
+                  {op.restoredVersion
+                    ? "Previous version restored"
+                    : "Previous state restored"}
+                </strong>
+                <br />
+                {op.restoredVersion &&
+                  op.name + " " + op.restoredVersion + " is ready. "}
+                The {op.action} was unsuccessful.
+              </>
+            ) : archived && op.rolledBack ? (
+              "Previous state restored · Dismissed"
+            ) : (
+              <>
+                {recovery ? "Recovery paused" : op.phase}
+                {!archived && op.guidance && " · " + op.guidance}
+              </>
+            )}
+          </p>
+          {!archived && op.retryAt && (
+            <p>Retry after {new Date(op.retryAt * 1000).toLocaleString()}</p>
+          )}
+          {!restored &&
+            !recovery &&
+            op.total > 0 &&
+            (op.bytes > 0 || !["cancelled", "failed"].includes(op.phase)) && (
+              <>
+                <progress
+                  aria-label={op.name + " transfer"}
+                  value={op.bytes}
+                  max={op.total}
+                />
+                <small className="transfer-details">
+                  Transfer · {Math.floor((100 * op.bytes) / op.total)}% ·{" "}
+                  {size(op.bytes)} / {size(op.total)}
+                  {op.phase === "downloading" &&
+                  op.speed &&
+                  op.speed > 0 &&
+                  op.bytes < op.total
+                    ? " · " +
+                      size(op.speed) +
+                      "/s · About " +
+                      eta((op.total - op.bytes) / op.speed) +
+                      " left"
+                    : ""}
+                </small>
+              </>
+            )}
+        </div>
+        <div className="flex gap-2">
+          {op.actions.map((action) => (
+            <Button
+              key={action}
+              variant="outline"
+              onClick={() =>
+                run({ command: "control", operationId: op.id, action })
+              }
+            >
+              {restored
+                ? action === "retry"
+                  ? "Retry " + op.action
+                  : "Dismiss"
+                : action[0].toUpperCase() + action.slice(1)}
+            </Button>
+          ))}
+        </div>
+      </section>
+    );
+  }
   return !items.length ? (
     <p className="empty">
       No downloads yet. Choose a product in Discover to get started.
     </p>
   ) : (
     <div className="downloads">
-      {items.map((op) => (
-        <section
-          data-phase={op.phase}
-          key={op.id}
-          aria-label={op.name}
-          className="setting"
-        >
-          <div className="grow min-w-0">
-            <small>
-              #{op.position} · {op.action}
-              {op.attempt ? " · Attempt " + (op.attempt + 1) : ""}
-            </small>
-            <h2>{op.name}</h2>
-            <p role="status">
-              {["recovering", "committed"].includes(op.phase)
-                ? "Recovery paused"
-                : op.phase}{" "}
-              {op.guidance && " · " + op.guidance}
-            </p>
-            {op.retryAt && (
-              <p>Retry after {new Date(op.retryAt * 1000).toLocaleString()}</p>
-            )}
-            {op.total > 0 &&
-              (op.bytes > 0 || !["cancelled", "failed"].includes(op.phase)) && (
-                <>
-                  <progress
-                    aria-label={op.name + " transfer"}
-                    value={op.bytes}
-                    max={op.total}
-                  />
-                  <small>
-                    Transfer · {Math.floor((100 * op.bytes) / op.total)}% ·{" "}
-                    {size(op.bytes)} / {size(op.total)}
-                    {op.phase === "downloading" &&
-                    op.speed &&
-                    op.speed > 0 &&
-                    op.bytes < op.total
-                      ? " · " +
-                        size(op.speed) +
-                        "/s · About " +
-                        eta((op.total - op.bytes) / op.speed) +
-                        " left"
-                      : ""}
-                  </small>
-                </>
-              )}
-          </div>
-          <div className="flex gap-2">
-            {op.actions.map((action) => (
-              <Button
-                key={action}
-                variant="outline"
-                onClick={() =>
-                  run({ command: "control", operationId: op.id, action })
-                }
-              >
-                {action[0].toUpperCase() + action.slice(1)}
-              </Button>
-            ))}
-          </div>
-        </section>
-      ))}
+      {current.map(card)}
+      {history.length > 0 && (
+        <details className="history">
+          <summary>Download history ({history.length})</summary>
+          {history.reverse().map(card)}
+        </details>
+      )}
     </div>
   );
 }

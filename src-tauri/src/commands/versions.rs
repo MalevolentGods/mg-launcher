@@ -96,6 +96,12 @@ impl Session {
                     value["reason"] = json!("A selected component is unavailable.")
                 }
                 if let Some(r) = latest {
+                    if r.version > g.version {
+                        let builds = resolve::resolve(r, Some(&g.selected), NATIVE, os())
+                            .map_err(|_| Error::Conflict)?;
+                        value["updateBytes"] =
+                            json!(builds.iter().map(|(_, b)| b.archive_bytes).sum::<u64>());
+                    }
                     value["version"] = json!(r.version.to_string());
                     value["notes"] = json!(r.descriptor.notes)
                 }

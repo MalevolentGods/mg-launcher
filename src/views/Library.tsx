@@ -1,3 +1,4 @@
+import { UpdateAll } from "./UpdateAll";
 import { QuickAction, Status, update } from "./QuickAction";
 import { useState } from "react";
 import { Search } from "lucide-react";
@@ -64,6 +65,7 @@ export function Library(browse: Browse) {
           </Button>
         ))}
       </div>
+      <UpdateAll browse={browse} />
       {!visible.length && (
         <div className="empty">
           No products match these filters.
@@ -90,7 +92,7 @@ export function Library(browse: Browse) {
               <small>{category[p.category]}</small>
             </span>
           </button>
-          <Status p={p} />
+          <Status offline={browse.offline} p={p} />
           {p.pin && <span>Pinned · {p.pin}</span>}
           <QuickAction p={p} browse={browse} />
           <Favorite p={p} click={favorite} />

@@ -7,6 +7,7 @@ export type ProductData = {
   automatic?: boolean;
   pin?: string;
   update?: boolean;
+  updateBytes?: number;
   backup?: string;
   repairable?: boolean;
   history?: { releaseId: number; version: string }[];
@@ -69,6 +70,8 @@ export type Operation = {
   productId: string;
   action: string;
   phase: string;
+  rolledBack?: boolean;
+  restoredVersion?: string | null;
   position: number;
   speed?: number;
   attempt?: number;
