@@ -260,17 +260,13 @@ impl Session {
             return Err(Error::Conflict);
         }
         if id == "fixture-gain" {
-            platform::vst3::isolated(&root, source.is_some())?;
-            let other = if base.ends_with("Library") {
-                "Alternate"
-            } else {
-                "Library"
-            };
-            let alt = Root::portable(&self.profile.join(other))?;
-            if alt.check()? != self.profile.join(other) {
-                return Err(Error::Conflict);
-            }
-            platform::vst3::isolated(&alt, false)?;
+            platform::vst3::isolated_pair(
+                &self.profile,
+                &root,
+                active
+                    .as_ref()
+                    .is_some_and(|g| g.selected.iter().any(|id| id == "vst3")),
+            )?;
         }
         let mut space = Space::default();
         let mut closure = vec![];
@@ -464,6 +460,36 @@ fn obstruction(profile: &Path, id: &str) -> Option<&'static str> {
         b"scanner" => Some("Wait for the test scanner to finish, then retry."),
         _ => unknown,
     }
+}
+pub(super) fn recover(db: &mut Store, profile: &Path, op: &str, id: &str) -> Result<()> {
+    let selected = if id == "fixture-gain" {
+        let saved: String = db.conn().query_row(
+            "SELECT selection FROM operations WHERE id=? AND product=?",
+            params![op, id],
+            |r| r.get(0),
+        )?;
+        let (_, binding): (Intent, Binding) =
+            serde_json::from_str(&saved).map_err(|_| Error::Conflict)?;
+        let [root] = binding.roots.as_slice() else {
+            return Err(Error::Conflict);
+        };
+        if binding.product != id {
+            return Err(Error::Conflict);
+        }
+        Some(db.portable(*root, OWNER))
+    } else {
+        None
+    };
+    manager::recovery::reconcile(db, op, OWNER, || {
+        if let Some(root) = &selected {
+            platform::vst3::isolated_pair(
+                profile,
+                root.as_ref().map_err(|_| Error::Conflict)?,
+                true,
+            )?;
+        }
+        clear(profile, id)
+    })
 }
 pub(super) fn clear(profile: &Path, id: &str) -> Result<()> {
     let name = match id {
@@ -662,6 +688,14 @@ impl Desktop {
             return Err(fail(Code::StaleQuote));
         }
         let profile = s.profile.clone();
+        let selected = if i.id == "fixture-gain" {
+            let [root] = binding.roots.as_slice() else {
+                return Err(Error::Conflict.into());
+            };
+            Some(s.db.portable(*root, OWNER)?)
+        } else {
+            None
+        };
         let Session {
             db,
             sequence,
@@ -674,6 +708,17 @@ impl Desktop {
             OWNER,
             verify_pilot,
             || {
+                #[cfg(test)]
+                if std::env::var("MG_PHASE").as_deref() == Ok("remove-gain")
+                    && i.action == "uninstall"
+                    && !profile.join("Library/Plugins/Gain.vst3").try_exists()?
+                {
+                    let shadow = profile.join("Alternate/Plugins/Gain.vst3");
+                    if !shadow.try_exists()? {
+                        fs::create_dir(&shadow)?;
+                        fs::write(shadow.join("neighbor"), b"unowned")?;
+                    }
+                }
                 // The test runner introduces a late scanner after the outgoing move.
                 #[cfg(test)]
                 if matches!(
@@ -682,6 +727,9 @@ impl Desktop {
                 ) && !binding.destinations[0].try_exists()?
                 {
                     fs::write(profile.join(format!("{}.busy", i.id)), b"scanner")?;
+                }
+                if let Some(root) = &selected {
+                    platform::vst3::isolated_pair(&profile, root, true)?;
                 }
                 clear(&profile, &i.id)
             },

@@ -117,3 +117,48 @@ fn receipts_are_idempotent_and_scoped() {
         .unwrap();
     assert!(db.enqueue(&r).is_ok());
 }
+
+#[test]
+fn uninstall_requires_manual_authority_and_the_active_generation() {
+    use manager::operation::Receipt;
+    use uuid::Uuid;
+    let current = Uuid::new_v4();
+    for (automatic, source, policy_revision) in [
+        (true, Some(current), 0),
+        (false, None, 0),
+        (false, Some(Uuid::new_v4()), 0),
+        (false, Some(current), 1),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(&dir.path().join("library.db")).unwrap();
+        db.conn().execute("INSERT INTO generations VALUES(?,'fixture-gain','Gain','plugin','1.0.0',x'00','[]','[]')",[current.to_string()]).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO installations VALUES('fixture-gain',?,'1.0.0','ready',1)",
+                [current.to_string()],
+            )
+            .unwrap();
+        let r = Receipt {
+            request: Uuid::new_v4(),
+            quote: Uuid::new_v4(),
+            operation: Uuid::new_v4(),
+            product: "fixture-gain",
+            action: "uninstall",
+            source,
+            target: None,
+            selection: "[]",
+            automatic,
+            policy_revision,
+            sequence: 1,
+            retry_of: None,
+        };
+        assert!(db.enqueue(&r).is_err());
+        assert_eq!(
+            db.conn()
+                .query_row("SELECT count(*) FROM operations", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+}

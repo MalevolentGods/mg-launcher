@@ -26,6 +26,10 @@ checkpoint has passed. Leave mixed qualification tasks open.
   in T063–T070, B and C remain open. T071 and T078 cover per-move
   ownership checks, simulated host and scanner activity, unavailable
   probes and retry in the fixture profile. Native observation is separate.
+  T063 and T068 have a temporary ownership ledger with simulated principals,
+  exclusive component claims, rollback, removal and replay protection.
+  T065 rechecks both simulated discovery folders during moves and reversal.
+  No protected machine store or authenticated service has been exercised.
 - US3–US5 share the signed plan, journal and generation commit. The typed
   bridge lives in `src/bridge/client.ts` and `models.ts`. Component, repair,
   removal and version changes use `manager/src/components.rs` and
@@ -38,8 +42,11 @@ checkpoint has passed. Leave mixed qualification tasks open.
   The desktop queue streams multipart archives. The WebView driver in
   `tests/fixtures/desktop-transfer.ts` exercises F and startup profiling.
   T090 exits a child process at 13 boundaries across two roots on one
-  volume. It tests missing roots and simulated helper receipts. Physical
-  volume and privileged recovery still need qualification. Keyboard feedback lives in the views.
+  volume. It also checks six simulated permission refusals, missing roots
+  and fixture helper receipts. Physical volumes and privileged recovery
+  still need qualification. T104 checks manual removal authority at enqueue
+  and commit and retains unrelated preferences through retry. Its elevated
+  path remains open. Keyboard feedback lives in the views.
 - US6 has a local-only publisher and a signed text updater rehearsal.
   Registered source pagination and retry use an isolated adapter.
   T114 uses anonymous loopback HTTP on each native platform. T115

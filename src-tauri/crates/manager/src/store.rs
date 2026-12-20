@@ -1,3 +1,4 @@
+use platform::roots::private_file;
 use rusqlite::Connection;
 use std::{fs::File, path::Path};
 #[derive(Debug, thiserror::Error)]
@@ -10,9 +11,17 @@ pub enum Error {
     Conflict,
 }
 pub type Result<T> = std::result::Result<T, Error>;
+struct LibraryLock(File);
+impl Drop for LibraryLock {
+    fn drop(&mut self) {
+        // A concurrent child launch can briefly retain the open file
+        // description. Unlock explicitly after SQLite has closed.
+        let _ = self.0.unlock();
+    }
+}
 pub struct Store {
     pub(crate) db: Connection,
-    _lock: File,
+    _lock: LibraryLock,
     pub(crate) cache: Root,
 }
 const MIGRATIONS: &[&str] = &[
@@ -28,30 +37,6 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/010_streaming.sql"),
     include_str!("../migrations/011_attempts.sql"),
 ];
-fn private_file(path: &Path) -> Result<File> {
-    let mut options = File::options();
-    options.read(true).write(true);
-    match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            options.create_new(true);
-        }
-        _ => return Err(Error::Conflict),
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let file = options.open(path)?;
-    platform::roots::unique_file(&file)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(file)
-}
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         // macOS temporary directories can start with the /var alias.
@@ -67,6 +52,7 @@ impl Store {
         let path = path.as_path();
         let lock = private_file(&path.with_extension("db.lock"))?;
         lock.try_lock().map_err(|_| Error::Conflict)?;
+        let lock = LibraryLock(lock);
         drop(private_file(path)?);
         let mut db = Connection::open_with_flags(
             path,
@@ -172,4 +158,19 @@ impl Store {
         };
         self.portable(id, owner)
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn closing_store_releases_lock_even_with_a_duplicated_descriptor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let db = Store::open(&path).unwrap();
+    let inherited = db._lock.0.try_clone().unwrap();
+    assert!(matches!(Store::open(&path), Err(Error::Conflict)));
+    drop(db);
+    let reopened = Store::open(&path).unwrap();
+    drop(inherited);
+    assert!(matches!(Store::open(&path), Err(Error::Conflict)));
+    drop(reopened);
 }

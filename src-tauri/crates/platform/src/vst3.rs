@@ -42,3 +42,24 @@ pub fn executable(bundle: &Path, b: &catalog::build::Build) -> io::Result<&'stat
     }
     Ok(entry)
 }
+
+/// A disposable profile has exactly two candidate discovery locations.
+/// Recheck both at each move, including during reversal after restart.
+pub fn isolated_pair(profile: &Path, selected: &Root, owned: bool) -> io::Result<()> {
+    let primary = selected.check()?;
+    let library = profile.join("Library");
+    let alternate = profile.join("Alternate");
+    let other = if primary == library {
+        alternate
+    } else if primary == alternate {
+        library
+    } else {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    };
+    isolated(selected, owned)?;
+    let peer = Root::portable(&other)?;
+    if peer.check()? != other {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    isolated(&peer, false)
+}

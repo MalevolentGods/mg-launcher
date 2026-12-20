@@ -12,12 +12,17 @@ test("journal recovery, conflicting claims and lost fixture helper replies", () 
         "unsafe_archives",
         "second_component_recovery_is_guarded_and_repeatable",
         "late_ownership_conflicts_stop_moves_and_reversal",
+        "declined_authority_blocks_moves_until_reauthorized",
       ],
     ],
     [
       "vst3-helper",
       "ownership",
       [
+        "linked_ledger_never_initializes_a_neighbor",
+        "shared_slot_cannot_be_claimed_under_another_class",
+        "rollback_requires_exact_previous_state_and_retires_the_nonce",
+        "confirmed_removal_releases_only_the_current_slot_and_prevents_replay",
         "rejects_replay_and_preserves_pending_receipts",
         "lost_acknowledgement_is_read_only_and_bound_to_current_claim",
       ],

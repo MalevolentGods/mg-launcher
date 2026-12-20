@@ -267,7 +267,9 @@ impl Prepared {
                 }
             },
             |tx| {
-                if let Some(source) = b.source
+                if b.action == "uninstall" {
+                    crate::uninstall::commit(tx, &op, b)?;
+                } else if let Some(source) = b.source
                     && tx.execute(
                         "DELETE FROM installations WHERE product=? AND generation=?",
                         params![product, source.to_string()],
@@ -342,15 +344,16 @@ impl Prepared {
                             )?;
                         }
                     }
+                    backup::publish(
+                        tx,
+                        product,
+                        b.source,
+                        &b.action,
+                        &plan.version,
+                        plan.healthy,
+                    )?;
                 }
-                backup::publish(
-                    tx,
-                    product,
-                    b.source,
-                    &b.action,
-                    &plan.version,
-                    plan.healthy,
-                )?;
+                backup::prune(tx, product)?;
                 Ok(())
             },
         );

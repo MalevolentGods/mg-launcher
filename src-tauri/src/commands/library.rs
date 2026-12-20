@@ -159,9 +159,7 @@ impl Desktop {
                     .query_row("SELECT product FROM operations WHERE id=?", [&op], |r| {
                         r.get(0)
                     })?;
-            let _ = manager::recovery::reconcile(&mut db, &op, OWNER, || {
-                versions::clear(&profile, &id)
-            });
+            let _ = versions::recover(&mut db, &profile, &op, &id);
         }
         db.conn().execute("DELETE FROM transfers WHERE operation IN (SELECT id FROM operations WHERE phase IN ('complete','cancelled'))",[])?;
         db.conn().execute("UPDATE operations SET phase='paused',error='interrupted',guidance=coalesce(guidance,'Interrupted. Resume to recheck the selection and saved bytes.') WHERE phase IN ('queued','downloading','verifying','staging')",[])?;

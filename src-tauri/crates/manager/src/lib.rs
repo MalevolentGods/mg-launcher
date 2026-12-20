@@ -18,5 +18,6 @@ pub mod schedule;
 pub mod store;
 pub mod transaction;
 pub mod transfer;
+mod uninstall;
 pub mod update;
 pub mod verify;

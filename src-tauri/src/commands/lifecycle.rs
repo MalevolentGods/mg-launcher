@@ -56,7 +56,7 @@ async fn lifecycle() {
     let phase = std::env::var("MG_PHASE").unwrap();
     if matches!(
         phase.as_str(),
-        "maintenance" | "parts" | "pause" | "opt" | "remove-start"
+        "remove-gain" | "maintenance" | "parts" | "pause" | "opt" | "remove-start"
     ) {
         fs::create_dir(&profile).unwrap();
     }
@@ -164,6 +164,8 @@ async fn lifecycle() {
     if !matches!(
         phase.as_str(),
         "remove-start"
+            | "remove-gain"
+            | "recover-gain"
             | "remove-interrupt"
             | "remove-retry"
             | "maintenance"
@@ -179,6 +181,62 @@ async fn lifecycle() {
         assert_eq!(fs::read(&personal).unwrap(), b"personal");
     }
     match phase.as_str() {
+        "remove-gain" => {
+            change(d, GAIN, "install", json!({"components":["presets"]})).await;
+            pref(d, GAIN, json!({"type":"favorite","value":true})).await;
+            pref(d, GAIN, json!({"type":"automatic","value":true})).await;
+            pref(d, GAIN, json!({"type":"pinCurrent"})).await;
+            fs::write(&personal, b"personal").unwrap();
+            let bundle = profile.join("Library/Plugins/Gain.vst3");
+            fs::write(
+                profile.join("expected"),
+                manager::transaction::observe(&bundle).unwrap().unwrap(),
+            )
+            .unwrap();
+            let q = preview(d, GAIN, "uninstall", json!({})).await.unwrap();
+            assert!(
+                submit(d, &q).await.is_err(),
+                "late shadow allowed uninstall"
+            );
+            assert_eq!(item(d, GAIN).await["health"], "recovering");
+            assert!(!bundle.exists());
+            return;
+        }
+        "recover-gain" => {
+            let snap = call(d, json!({"command":"snapshot"})).await.unwrap();
+            let op = snap["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["phase"] == "recovering")
+                .unwrap();
+            let retry = json!({"command":"control","operationId":op["id"],"action":"retry"});
+            let bundle = profile.join("Library/Plugins/Gain.vst3");
+            let shadow = profile.join("Alternate/Plugins/Gain.vst3");
+            assert!(call(d, retry.clone()).await.is_err());
+            assert!(!bundle.exists());
+            assert_eq!(fs::read(shadow.join("neighbor")).unwrap(), b"unowned");
+            fs::rename(shadow, profile.join("saved-neighbor")).unwrap();
+            call(d, retry.clone()).await.unwrap();
+            assert_eq!(
+                manager::transaction::observe(&bundle).unwrap().unwrap(),
+                fs::read_to_string(profile.join("expected")).unwrap()
+            );
+            assert_eq!(item(d, GAIN).await["pin"], "1.0.0");
+            assert_eq!(call(d, retry).await.unwrap(), op["id"]);
+            let state = item(d, GAIN).await;
+            assert!(state["installed"].is_null() && state["pin"].is_null());
+            assert_eq!(state["favorite"], true);
+            assert_eq!(state["automatic"], true);
+            assert!(!bundle.exists());
+            assert_eq!(fs::read(&personal).unwrap(), b"personal");
+            assert_eq!(
+                fs::read(profile.join("saved-neighbor/neighbor")).unwrap(),
+                b"unowned"
+            );
+            println!("Late plugin shadow blocked uninstall and restart recovery until cleared");
+            return;
+        }
         "remove-start" => {
             for id in [UTILITY, SCORE] {
                 change(d, id, "install", json!({})).await;

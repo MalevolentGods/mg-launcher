@@ -118,30 +118,26 @@ pub fn publish(
     version: &str,
     healthy: bool,
 ) -> Result<()> {
-    if action == "uninstall" {
-        tx.execute("DELETE FROM backups WHERE product=?", [product])?;
+    if healthy && matches!(action, "update" | "restore") {
         tx.execute(
-            "UPDATE preferences SET pin=NULL,declined=NULL,revision=revision+1 WHERE product=?",
+            "INSERT OR REPLACE INTO backups VALUES(?,?)",
+            params![product, source.ok_or(Error::Conflict)?.to_string()],
+        )?;
+    }
+    if action == "restore" || action == "update" {
+        tx.execute(
+            "INSERT OR IGNORE INTO preferences(product) VALUES(?)",
             [product],
         )?;
-    } else {
-        if healthy && matches!(action, "update" | "restore") {
-            tx.execute(
-                "INSERT OR REPLACE INTO backups VALUES(?,?)",
-                params![product, source.ok_or(Error::Conflict)?.to_string()],
-            )?;
-        }
-        if action == "restore" || action == "update" {
-            tx.execute(
-                "INSERT OR IGNORE INTO preferences(product) VALUES(?)",
-                [product],
-            )?;
-            tx.execute(
-                "UPDATE preferences SET pin=?,declined=NULL,revision=revision+1 WHERE product=?",
-                params![(action == "restore").then_some(version), product],
-            )?;
-        }
+        tx.execute(
+            "UPDATE preferences SET pin=?,declined=NULL,revision=revision+1 WHERE product=?",
+            params![(action == "restore").then_some(version), product],
+        )?;
     }
+    Ok(())
+}
+#[cfg(feature = "fixtures")]
+pub(crate) fn prune(tx: &Transaction<'_>, product: &str) -> Result<()> {
     tx.execute("DELETE FROM approval_waits WHERE product=?", [product])?;
     tx.execute("DELETE FROM generations WHERE product=?1 AND id NOT IN (SELECT generation FROM installations WHERE product=?1 UNION SELECT generation FROM backups WHERE product=?1)",[product])?;
     Ok(())

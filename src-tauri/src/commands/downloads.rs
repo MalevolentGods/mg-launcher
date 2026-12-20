@@ -54,9 +54,7 @@ impl Desktop {
         }
         if matches!(phase.as_str(), "committed" | "recovering") {
             let profile = s.profile.clone();
-            manager::recovery::reconcile(&mut s.db, &key, OWNER, || {
-                versions::clear(&profile, &product)
-            })?;
+            versions::recover(&mut s.db, &profile, &key, &product)?;
             s.emit();
             return Ok(json!(op));
         }

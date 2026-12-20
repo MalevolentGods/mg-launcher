@@ -79,7 +79,11 @@ Gain uses an adaptation of the MIT-licensed vst3-rs 0.3.0 example in the separat
 class. Their factory preset JSON files are test data. The standalone sample probe
 runs independently. No host installation, protected helper or tested-host claim
 is enabled. The ownership ledger exercises simulated principals under a temporary
-root. Native protected ownership and signed helper testing remain open.
+root. A failed first install can release its slot only after simulated
+absence. A failed update must match the prior inventory digest. Confirmed
+removal retires historical nonces and generations before a different fixture
+principal can claim the slot. These checks use the test ledger directly.
+Native protected ownership and signed helper testing remain open.
 
 ## Extended fixture checks
 
@@ -162,7 +166,17 @@ to check simulated busy states, interrupted ownership changes and helper
 receipts. The crash test starts fresh child processes and exits each one at a
 different journal boundary. Exit code 86 is expected only from those children.
 Their parent reopens the databases and verifies the files. Both roots are
-temporary directories on one volume. No system helper is registered.
+temporary directories on one volume. Another test denies permission at
+preflight, before each of four moves and before commit. Recovery must
+preserve both sets while denied and restore the previous files when allowed.
+No system helper is registered.
+
+The Gain uninstall journey creates a competing bundle in Alternate after
+the original has moved to recovery. The test restarts the launcher, checks
+that reversal is still blocked, then moves the competing bundle out of the
+simulated scan folder. Retry must restore the original bundle digest before
+a second retry completes removal. The personal preset, favorite and automatic
+update preference survive. The pin clears only when removal commits.
 
 `npm run test:journey` also simulates a scanner appearing during a move,
 runs Utility while Score is recovering, and verifies a populated library

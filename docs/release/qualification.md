@@ -1,7 +1,7 @@
 # MG Launcher qualification review
 
 **Release blocked.** This is a development review of 0.1.0 based on
-`f810387` plus local changes. The fixture runs used Apple Silicon macOS
+`935ae93` plus local changes. The fixture runs used Apple Silicon macOS
 27.2 and Windows 11 x64 build 22631 on Zeus. They used a disposable library,
 synthetic signing identities and a loopback catalog. The Mac app uses ad hoc
 signing. The Windows app is unsigned. No production action is authorized by
@@ -29,6 +29,38 @@ known fixture keys, profile identifiers or automation controls checked by
 the audit. The database and lock rejected hard links. Mac mode checks
 covered the database, lock, migration backup and payload folder.
 Windows ACL qualification and production installer audits are pending.
+
+## Ownership and removal checks after 935ae93
+
+A hard-linked helper database and competing class IDs for a single
+product component were accepted in the initial negative tests. Both now
+fail without granting ownership. The isolated ledger tests cover lost
+acknowledgements, rollback to a prior digest, consent, removal and replay.
+The desktop uses its own user database. The simulated principals and
+absence checks do not authenticate a system caller.
+
+The two-root recovery tests denied permission at six points and repeated
+reconciliation after clearance. A late Gain bundle in the alternate folder
+blocked both uninstall and reversal across restart. Moving that test bundle
+aside allowed the original digest to be restored. The approved removal
+then cleared the pin and retained personal files and unrelated preferences.
+
+The Mac integration run initially encountered a lock conflict on reopen.
+A duplicated descriptor reproduced the problem. Explicit unlock after
+SQLite closes passed the regression test, including rejection of a second
+writer. The repeat Mac run passed 10 renderer tests, 17 integration tests
+and 47 workspace tests. Both additional tests passed separately.
+`npm run test:profile` measured 38 ms p95 for offline warm store access,
+cache reads and card serialization over 20 runs. `npm run test:large`
+verified extraction of a 2,147,488,253-byte archive in three parts with
+SHA-256 `720208d0dc9d9b0a348c917d1aabbfbc50a04740c7d49061ac07d86ddc6e9e82`.
+Zeus passed the Windows storage, privacy, foundation and ownership suites.
+Both platforms passed the disposable journey and development binary audit.
+
+| Fixture desktop executable | SHA-256 from `npm run audit:fixtures` |
+| --- | --- |
+| Mac arm64 | `7f7392d03531a2361907066876dd0d8af1af8c3bc0d143559854790cc9225ab9` |
+| Zeus x64 | `d85d553128ac987823bee7e3bdf1d01a29c69d6fc4be7db692b8d40cee20b226` |
 
 ## Scenarios
 

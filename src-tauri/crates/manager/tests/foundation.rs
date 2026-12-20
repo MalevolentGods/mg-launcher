@@ -375,3 +375,79 @@ fn late_ownership_conflicts_stop_moves_and_reversal() {
         assert!(!base.join("undo").exists());
     }
 }
+
+#[test]
+fn declined_authority_blocks_moves_until_reauthorized() {
+    use manager::store::Error;
+    // Initial preflight, four renames and the final commit guard.
+    for deny_at in 0..6 {
+        let rig = tempfile::tempdir().unwrap();
+        let path = rig.path().join("library.db");
+        let mut db = Store::open(&path).unwrap();
+        let roots = ["one", "two"].map(|name| {
+            let base = rig.path().join(name);
+            fs::create_dir(&base).unwrap();
+            for (file, value) in [("live", "old"), ("stage", "new"), ("personal", "keep")] {
+                fs::write(base.join(file), value).unwrap();
+            }
+            let root = Root::portable(&base).unwrap();
+            db.remember_portable(&root, "tester").unwrap();
+            root
+        });
+        let changes = roots.each_ref().map(|root| {
+            transaction::Change::new(
+                root,
+                "live",
+                Some("stage"),
+                "undo",
+                Some(catalog::sha(b"old")),
+                Some(catalog::sha(b"new")),
+            )
+            .unwrap()
+        });
+        let op = test_operation(&mut db).unwrap();
+        let denied = || Err(Error::Io(std::io::ErrorKind::PermissionDenied.into()));
+        let mut calls = 0;
+        let result = transaction::apply(
+            &mut db,
+            &op,
+            &changes,
+            || {
+                if calls == deny_at {
+                    return denied();
+                }
+                calls += 1;
+                Ok(())
+            },
+            |_, _| {},
+            |_| panic!("no commit without authorization"),
+        );
+        assert!(
+            matches!(result,Err(Error::Io(e)) if e.kind()==std::io::ErrorKind::PermissionDenied)
+        );
+        let state = || {
+            roots
+                .each_ref()
+                .map(|r| transaction::observe(r.check().unwrap()).unwrap())
+        };
+        let interrupted = state();
+        drop(db);
+        let mut db = Store::open(&path).unwrap();
+        if deny_at > 0 {
+            let recovery = recovery::reconcile(&mut db, &op, "tester", denied);
+            // A refusal before the first rename leaves nothing to reverse.
+            assert_eq!(recovery.is_err(), deny_at > 1);
+            assert_eq!(state(), interrupted);
+            for _ in 0..2 {
+                recovery::reconcile(&mut db, &op, "tester", || Ok(())).unwrap();
+            }
+        }
+        for root in &roots {
+            let base = root.check().unwrap();
+            assert_eq!(fs::read(base.join("live")).unwrap(), b"old");
+            assert_eq!(fs::read(base.join("stage")).unwrap(), b"new");
+            assert_eq!(fs::read(base.join("personal")).unwrap(), b"keep");
+            assert!(!base.join("undo").exists());
+        }
+    }
+}

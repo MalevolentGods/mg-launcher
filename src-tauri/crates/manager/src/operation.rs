@@ -98,6 +98,12 @@ impl Store {
             }
             return existing.parse().map_err(|_| Error::Conflict);
         }
+        if r.action == "uninstall" {
+            if !downloads.is_empty() {
+                return Err(Error::Conflict);
+            }
+            crate::uninstall::authorize(&tx, r)?;
+        }
         let retry = r.retry_of.map(|id| id.to_string());
         if let Some(previous) = &retry
             && !tx.prepare("SELECT 1 FROM operations WHERE id=? AND product=? AND action=? AND phase='failed'")?

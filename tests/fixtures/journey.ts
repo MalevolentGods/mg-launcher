@@ -58,6 +58,9 @@ extended = true;
 name = "mg-journey-" + randomUUID();
 const service = await serve(1432, packages());
 try {
+  await run("remove-gain");
+  await run("recover-gain");
+  name = "mg-journey-" + randomUUID();
   await run("maintenance");
   name = "mg-journey-" + randomUUID();
   await run("remove-start");
