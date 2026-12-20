@@ -140,3 +140,17 @@ inventory checks with 6 GiB of temporary space.
 
 The launcher rehearsal verifies two signed text payloads, then changes a
 profile-local version record. No system installer runs.
+
+### Reading memory measurements
+
+The desktop exercise reports launcher memory in bytes. Windows reads
+the operating system's peak working set at the end of each test phase.
+macOS samples resident memory every 200 ms. Take the maximum across the
+transfer phases because each restart creates a new process. The measurements
+exclude the fixture service and child webviews. Warm startup is separate.
+
+On Zeus, the 2,149,081,282-byte fixture peaked at 42,876,928 bytes
+(40.9 MiB) with Utility downloading concurrently. The 1,593,027-byte
+fixture peaked at 36,298,752 bytes (34.6 MiB). These are development
+measurements for the instrumented build based on `714f512`. See the
+local report in `artifacts/story/profile.md` for individual phases.

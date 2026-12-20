@@ -188,6 +188,16 @@ fn source_and_history() {
     );
     let (compact, pages) = sign::pages(&root, inline - 1, 8 << 20, 1024).unwrap();
     assert_eq!(pages.len(), 3);
+    let cap = pages.iter().map(Vec::len).max().unwrap();
+    assert_eq!(sign::pages(&root, inline - 1, cap, 1024).unwrap().1, pages);
+    let (split, parts) = sign::pages(&root, inline - 1, cap - 1, 1024).unwrap();
+    assert!(parts.len() > 3 && parts.iter().all(|b| b.len() < cap));
+    let (key, wire) = sign::fixture(&split).unwrap();
+    let reassembled = VerifiedRoot::verify(&wire, "fixture-catalog", &key)
+        .unwrap()
+        .complete(&parts.iter().map(Vec::as_slice).collect::<Vec<_>>(), None)
+        .unwrap();
+    assert_eq!(reassembled.releases.len(), 9);
     let (public, bytes) = sign::fixture(&compact).unwrap();
     let refs = pages.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let verified = VerifiedRoot::verify(&bytes, "fixture-catalog", &public)
@@ -195,6 +205,11 @@ fn source_and_history() {
         .complete(&refs, None)
         .unwrap();
     assert_eq!(verified.releases.len(), 9);
+    assert!(
+        sign::assemble(&verified, root.clone(), sign::FixtureKey::Current)
+            .unwrap()
+            .is_none()
+    );
     assert!(sign::pages(&root, inline - 1, 8 << 20, 2).is_err());
     assert!(sign::pages(&root, inline - 1, 100, 1024).is_err());
     assert!(sign::pages(&root, 100, 8 << 20, 1024).is_err());
@@ -257,8 +272,8 @@ fn multipart() {
 }
 
 // Generate signed negative vectors independently of the desktop keys.
-#[test]
-fn overlapping_signers_and_signed_invalid_artifacts() {
+#[tokio::test]
+async fn overlapping_signers_and_signed_invalid_artifacts() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use ed25519_dalek::{Signer, SigningKey};
     use publisher::validate;
@@ -355,7 +370,7 @@ fn overlapping_signers_and_signed_invalid_artifacts() {
     drop(zip);
     let release = resign(&d).verify(&overlap).unwrap();
     assert!(
-        validate::local(base, &overlap, &release).is_err(),
+        validate::local(base, &overlap, &release).await.is_err(),
         "signed content still needs a compatible executable"
     );
     d.components[0].role = Role::Docs;
@@ -372,10 +387,129 @@ fn overlapping_signers_and_signed_invalid_artifacts() {
     d.components[0].builds = vec![package::pack(&docs, &mut zip, "guide", None).unwrap()];
     drop(zip);
     let valid = resign(&d).verify(&overlap).unwrap();
-    assert_eq!(validate::local(base, &overlap, &valid).unwrap(), 1);
+    assert_eq!(validate::local(base, &overlap, &valid).await.unwrap(), 1);
+    let payload = fs::read(base.join("guide.zip")).unwrap();
+    let mut altered = payload.clone();
+    altered[0] ^= 1;
+    for bad in [
+        altered.as_slice(),
+        &payload[1..],
+        &[payload.as_slice(), b"x"].concat(),
+    ] {
+        fs::write(base.join("guide.zip"), bad).unwrap();
+        assert!(validate::local(base, &overlap, &valid).await.is_err());
+    }
+    fs::write(base.join("guide.zip"), payload).unwrap();
     d.components[0].builds[0].inventory_sha256 = "0".repeat(64);
     let corrupt = resign(&d).verify(&overlap).unwrap();
-    assert!(validate::local(base, &overlap, &corrupt).is_err());
+    assert!(validate::local(base, &overlap, &corrupt).await.is_err());
     fs::rename(base.join("guide.zip"), base.join("unavailable")).unwrap();
-    assert!(validate::local(base, &overlap, &valid).is_err());
+    assert!(validate::local(base, &overlap, &valid).await.is_err());
+}
+
+#[test]
+fn changes_rotation_and_emergency_withdrawal() {
+    use sign::{FixtureKey, assemble};
+    let data = std::process::Command::new("node")
+        .arg("../../../tests/fixtures/catalog.ts")
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&data.stdout).unwrap();
+    let prior = VerifiedRoot::verify(
+        &serde_json::to_vec(&v["valid"]).unwrap(),
+        "catalog",
+        v["catalogKey"].as_str().unwrap(),
+    )
+    .unwrap()
+    .complete(&[], None)
+    .unwrap();
+    let mut root = prior.root.data.clone();
+    root.products.reverse();
+    for product in &mut root.products {
+        product.releases.reverse();
+    }
+    root.issued_at = "2026-12-21T00:00:00Z".into();
+    root.sequence = 999;
+    assert!(
+        assemble(&prior, root.clone(), FixtureKey::Current)
+            .unwrap()
+            .is_none()
+    );
+    let target = root.products[0].id.clone();
+    root.withdrawals.push(catalog::withdrawal::Withdrawal {
+        product_id: target.clone(),
+        version: "3.0.0".into(),
+        target: None,
+        sequence: prior.root.data.sequence + 1,
+        reason: "withdrawn".into(),
+    });
+    let a = assemble(&prior, root.clone(), FixtureKey::Current)
+        .unwrap()
+        .unwrap();
+    assert!(!a.emergency);
+    assert_eq!(a.snapshot.root.data.sequence, prior.root.data.sequence + 1);
+    assert_eq!(a.snapshot.releases.len(), 8);
+    let mut reordered = root.clone();
+    reordered.products.reverse();
+    let b = assemble(&prior, reordered, FixtureKey::Next)
+        .unwrap()
+        .unwrap();
+    assert_eq!(a.snapshot.root.digest, b.snapshot.root.digest);
+    assert_ne!(a.snapshot.root.key_id, b.snapshot.root.key_id);
+    assert_ne!(a.snapshot.root.signed, b.snapshot.root.signed);
+    assert!(
+        VerifiedRoot::verify(
+            &b.snapshot.root.signed,
+            "fixture-catalog-next",
+            &FixtureKey::Current.public()
+        )
+        .is_err()
+    );
+    let mut replay = root.clone();
+    replay.withdrawals.clear();
+    assert!(
+        assemble(&b.snapshot, replay, FixtureKey::Next)
+            .unwrap()
+            .is_none()
+    );
+    root.products[1].releases[0].descriptor.signature.clear();
+    let rescue = assemble(&prior, root.clone(), FixtureKey::Current)
+        .unwrap()
+        .unwrap();
+    assert!(rescue.emergency);
+    assert_eq!(rescue.snapshot.root.digest, a.snapshot.root.digest);
+    root.withdrawals.clear();
+    assert!(assemble(&prior, root, FixtureKey::Current).is_err());
+}
+
+#[cfg(feature = "loopback")]
+#[tokio::test]
+#[ignore = "the isolated journey owns the loopback service"]
+async fn anonymous_recheck() {
+    let bytes = fs::read("../../../artifacts/fixtures/catalog-3.json").unwrap();
+    let snapshot = VerifiedRoot::verify(
+        &bytes,
+        "catalog",
+        "SizEqR4/yrtyZGTGHvJoKQW5EsLFD42CKCBGVplP0r8=",
+    )
+    .unwrap()
+    .complete(&[], None)
+    .unwrap();
+    let source = provider::download::fixtures::Loopback;
+    let mut count = 0;
+    for release in &snapshot.releases {
+        let reg = snapshot
+            .root
+            .data
+            .products
+            .iter()
+            .find(|p| p.id == release.descriptor.product_id)
+            .unwrap()
+            .validate()
+            .unwrap();
+        count += publisher::validate::anonymous(&source, &reg, release)
+            .await
+            .unwrap();
+    }
+    assert_eq!(count, 18);
 }

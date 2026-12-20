@@ -147,13 +147,17 @@ async function exercise(id: string, phase: string) {
         }
       }, 200)
     : undefined;
-  const [status, signal] = await once(app, "exit");
+  const [status, signal] = await once(app, "close");
   clearInterval(timer);
+  if (!mac) {
+    rss = Number(output.match(/^PeakWorkingSetBytes (\d+)/m)?.[1]);
+    assert(Number.isSafeInteger(rss) && rss > 0, "Missing Windows working set");
+  }
   console.log(output.trim(), {
     status,
     signal,
     ms: Math.round(performance.now() - start),
-    rss: mac ? rss : undefined,
+    rss,
   });
   assert.equal(status, 0);
   assert(output.includes("Desktop PASS " + phase));

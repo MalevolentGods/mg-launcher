@@ -322,10 +322,34 @@ async fn lifecycle() {
             };
             let _ = tokio::join!(submit(d, &q1), submit(d, &q2), controls);
             assert!(!bin(&profile, "Score").exists() && !bin(&profile, "Utility").exists());
+            let records = call(d, json!({"command":"snapshot"})).await.unwrap();
+            let offer = call(d, json!({"command":"checkLauncher"})).await.unwrap();
+            let applied = call(
+                d,
+                json!({"command":"applyLauncher","updateId":offer["updateId"]}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(applied, "simulated");
+            fs::write(
+                profile.join("paused-operations.json"),
+                serde_json::to_vec(&records["operations"]).unwrap(),
+            )
+            .unwrap();
             return;
         }
         "resume" => {
             let snap = call(d, json!({"command":"snapshot"})).await.unwrap();
+            let before: Value =
+                serde_json::from_slice(&fs::read(profile.join("paused-operations.json")).unwrap())
+                    .unwrap();
+            assert_eq!(snap["operations"], before);
+            assert!(
+                call(d, json!({"command":"checkLauncher"}))
+                    .await
+                    .unwrap()
+                    .is_null()
+            );
             let ops = snap["operations"].as_array().unwrap();
             let paused = ops.iter().find(|op| op["phase"] == "paused").unwrap();
             call(
@@ -498,6 +522,14 @@ async fn lifecycle() {
                 .find(|op| op["phase"] == "recovering")
                 .unwrap();
             assert_eq!(op["actions"], json!(["retry"]));
+            let offer = call(d, json!({"command":"checkLauncher"})).await.unwrap();
+            let blocked = call(
+                d,
+                json!({"command":"applyLauncher","updateId":offer["updateId"]}),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(blocked.code, crate::protocol::Code::Busy));
             let retry = json!({"command":"control","operationId":op["id"],"action":"retry"});
             assert!(call(d, retry.clone()).await.is_err());
             fs::remove_file(profile.join("fixture-score.busy")).unwrap();

@@ -3,7 +3,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use manager::store::{Error, Result};
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{fs, path::Path};
 const PUBLIC: &str =
     "untrusted comment: fixture only\nRWRNR1VQREFURUUIoHqpQXB/PrLblMiJeoCywRl0drbeITrCc999hsT/";
 #[derive(Deserialize)]
@@ -14,11 +14,19 @@ struct Artifact {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Platforms {
+    #[serde(rename = "darwin-aarch64")]
+    mac: Artifact,
+    #[serde(rename = "windows-x86_64")]
+    windows: Artifact,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Feed {
     version: String,
     notes: String,
     pub_date: String,
-    platforms: BTreeMap<String, Artifact>,
+    platforms: Platforms,
 }
 pub struct Offer {
     pub version: String,
@@ -55,12 +63,20 @@ fn read(base: &Path, current: &str, key: &str) -> Result<Option<Offer>> {
     {
         return Ok(None);
     }
-    if feed.platforms.len() != 2 || !feed.pub_date.ends_with('Z') {
+    if !feed.pub_date.ends_with('Z')
+        || time::OffsetDateTime::parse(
+            &feed.pub_date,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .is_err()
+    {
         return Err(Error::Conflict);
     }
     let public = PublicKey::decode(key).map_err(|_| Error::Conflict)?;
-    for target in ["darwin-aarch64", "windows-x86_64"] {
-        let part = feed.platforms.get(target).ok_or(Error::Conflict)?;
+    for (target, part) in [
+        ("darwin-aarch64", &feed.platforms.mac),
+        ("windows-x86_64", &feed.platforms.windows),
+    ] {
         let name = format!("{target}.txt");
         if part.url != format!("https://fixtures.invalid/{name}") {
             return Err(Error::Conflict);
@@ -107,6 +123,11 @@ fn invalid_updater_inputs() {
     let feed = fs::read_to_string(&path).unwrap();
     for wrong in [
         "{}".into(),
+        feed.replace("2026-12-20T00:00:00Z", "badZ"),
+        feed.replace(
+            "\"platforms\":{",
+            r#""platforms":{"darwin-aarch64":{"url":"","signature":""},"#,
+        ),
         feed.replace("0.2.0", "2.0.0"),
         feed.replace("windows-x86_64", "other"),
         feed.replace("fixtures.invalid", "localhost"),

@@ -39,6 +39,11 @@ checkpoint has passed. Leave mixed qualification tasks open.
   recovery still need qualification. Keyboard feedback lives in the views.
 - US6 has a local-only publisher and a signed text updater rehearsal.
   Registered source pagination and retry use an isolated adapter.
+  T114 uses anonymous loopback HTTP on each native platform. T115
+  uses fixture-only catalog keys and a verified previous snapshot.
+  Production signing isolation and publication remain part of T117.
+  T112 and T119 have inert update checks and queue recovery coverage.
+  Real updater artifacts and installer handoff remain open.
   Public integrations and installer handoff remain disabled. Development
   evidence is in `artifacts/story/fixture-results.md` with reproduction
   instructions in [development setup](../../docs/development.md).
@@ -282,8 +287,8 @@ Keep the publisher CLI in this workspace. Paths under `distribution/templates/` 
 - [X] T111 [P] [US6] Implement inventory creation from final signed bytes, ZIP64 packaging, ordered part hashes and release descriptor generation in `src-tauri/crates/publisher/src/package.rs`.
 - [ ] T112 [P] [US6] Implement the separate Tauri update feed client with explicit check and apply, target matching, signature checks and newer-version enforcement in `src-tauri/src/updater.rs`.
 - [X] T113 [US6] Implement registered-source enumeration, stable filtering, retries, retention and previous-snapshot reconciliation in `src-tauri/crates/publisher/src/reconcile.rs`.
-- [ ] T114 [US6] Validate every new advertised download anonymously, enforce descriptor, component, platform, file and asset limits and recheck existing identities in `src-tauri/crates/publisher/src/validate.rs`. Never execute downloaded code.
-- [ ] T115 [US6] Implement deterministic snapshot assembly, bounded digest-addressed history pages, overflow alerts, durable withdrawal precedence, change-only sequencing, isolated signing and key rotation in `src-tauri/crates/publisher/src/sign.rs` and `src-tauri/crates/publisher/src/main.rs`.
+- [X] T114 [US6] Validate every new advertised download anonymously, enforce descriptor, component, platform, file and asset limits and recheck existing identities in `src-tauri/crates/publisher/src/validate.rs`. Never execute downloaded code.
+- [X] T115 [US6] Implement deterministic snapshot assembly, bounded digest-addressed history pages, overflow alerts, durable withdrawal precedence, change-only sequencing, isolated signing and key rotation in `src-tauri/crates/publisher/src/sign.rs` and `src-tauri/crates/publisher/src/main.rs`.
 - [ ] T116 [P] [US6] Create the product packaging workflow in `distribution/templates/product/.github/workflows/release.yml`. Sign platform code, notarize Mac builds, sign descriptors, verify all assets before stable publication and restrict signing credentials.
 - [ ] T117 [P] [US6] Create the serialized hourly, registration-change, withdrawal-change and manual catalog workflow in `distribution/templates/catalog/.github/workflows/catalog.yml`. Pin the CLI revision, isolate validation from signing, publish and validate anonymous history access before switching the Pages root.
 - [ ] T118 [US6] Configure separate signed updater artifacts and production trust roots in `src-tauri/tauri.conf.json`. Configure protected Mac and Windows NSIS build jobs and feed validation in `.github/workflows/launcher.yml`. Defer candidate generation until after T119.

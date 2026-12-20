@@ -52,6 +52,8 @@ pub fn run() {
                             if result == "READY warm" {
                                 return;
                             }
+                            #[cfg(windows)]
+                            println!("PeakWorkingSetBytes {}", peak_working_set());
                             window.app_handle().exit(if result.starts_with("PASS") {
                                 0
                             } else {
@@ -96,3 +98,21 @@ fn rejects_navigation() {
     assert!(local(&"tauri://localhost/".parse().unwrap()))
 }
 pub mod protocol;
+
+#[cfg(all(windows, feature = "desktop-test"))]
+fn peak_working_set() -> usize {
+    use windows_sys::Win32::System::{
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+        Threading::GetCurrentProcess,
+    };
+    let mut counters = PROCESS_MEMORY_COUNTERS::default();
+    counters.cb = std::mem::size_of_val(&counters) as u32;
+    // SAFETY: the pseudo-handle refers to this process and the buffer
+    // remains writable for the full byte count for the duration of the call.
+    let ok =
+        unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, counters.cb) };
+    if ok == 0 {
+        return 0;
+    }
+    counters.PeakWorkingSetSize
+}

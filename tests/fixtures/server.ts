@@ -24,6 +24,7 @@ export async function serve(port = 1432, files: Packages = {}) {
       res.writeHead(code, { "Retry-After": "60" });
       res.end();
     };
+    if (req.headers.authorization || req.headers.cookie) return fail(403);
     if (req.method !== "GET") return fail(405);
     if (state.offline || state.status)
       return fail(state.offline ? 503 : state.status);

@@ -16,6 +16,23 @@ count, archive failure or changed identity fails the command. Rebuild test
 inputs from source and rerun. Never promote these synthetic keys, sample
 repositories, class IDs or artifacts.
 
+### Catalog reconciliation checks
+
+The rehearsal reopens the assets for previously listed releases and verifies
+their advertised digests. The journey requests all 18 platform archives
+over anonymous loopback HTTP. Run it on both platforms to cover both sets.
+The test service rejects cookies and authorization headers. No release
+contents execute during validation.
+
+The previous verified snapshot supplies the sequence and past withdrawals.
+An unchanged listing set keeps its sequence, including when a source
+reorders releases. The publisher warns when 10% or less of a size or
+page budget remains. If new listings cannot be included, the assembly
+test verifies a withdrawal-only snapshot against the last complete set.
+The command fails closed on capacity or validation errors. The signing
+tests use two public fixture seeds to check rotation. Neither seed is
+suitable for deployment.
+
 ## Before live activation
 
 1. Record owner approval, redistribution scope, permanent product ID, numeric

@@ -9,6 +9,7 @@ test("signed publication, registration history, key overlap, archive validation 
       ["--test", "reconcile"],
       [
         "source_and_history",
+        "changes_rotation_and_emergency_withdrawal",
         "overlapping_signers_and_signed_invalid_artifacts",
       ],
     ],

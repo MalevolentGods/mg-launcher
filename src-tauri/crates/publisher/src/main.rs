@@ -5,17 +5,18 @@ use publisher::{
     sign, validate,
 };
 use std::{fs, path::Path};
-fn main() {
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
     if std::env::args().skip(1).collect::<Vec<_>>() != ["rehearse"] {
         eprintln!("The only enabled command is rehearse (isolated fixtures).");
         std::process::exit(2)
     }
-    if let Err(e) = run() {
+    if let Err(e) = run().await {
         eprintln!("Rehearsal failed: {e}");
         std::process::exit(1)
     }
 }
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let dir = root.join("artifacts/fixtures");
     let read = |name: &str| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
@@ -59,14 +60,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .iter()
                 .filter(|r| r.descriptor.product_id == product.id && r.version.0[0] == version)
             {
-                count += validate::local(&dir, &reg, r)?;
+                count += validate::local(&dir, &reg, r).await?;
             }
             history.accept(product)?;
         }
         latest = Some(snapshot);
     }
-    let mut root = latest.ok_or("no products")?.root.data;
-    root.sequence += 1;
+    let prior = latest.ok_or("no products")?;
+    let mut root = prior.root.data.clone();
     root.withdrawals = withdrawals;
     for product in &mut root.products {
         let reg = product.validate()?;
@@ -82,6 +83,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 })
             })
             .collect::<Result<Vec<_>, catalog::Invalid>>()?;
+        // Recheck availability and bytes for retained versions, even when
+        // the source has not changed its descriptor or release ID.
+        for listing in &product.releases {
+            let release = listing.verify(&reg)?;
+            validate::local(&dir, &reg, &release).await?;
+        }
         let mut releases = input.into_iter().peekable();
         let outcome = history.enumerate(product, &root.withdrawals, 1024, |source, _| {
             Ok(SourcePage {
@@ -95,15 +102,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         *product = outcome.product;
     }
-    let (compact, pages) = sign::pages(
-        &root,
-        catalog::envelope::ROOT,
-        catalog::envelope::PAGE,
-        1024,
-    )?;
-    let (public, bytes) = sign::fixture(&compact)?;
-    let snap = VerifiedRoot::verify(&bytes, "fixture-catalog", &public)?
-        .complete(&pages.iter().map(Vec::as_slice).collect::<Vec<_>>(), None)?;
+    let publication = sign::assemble(&prior, root.clone(), sign::FixtureKey::Current)
+        .map_err(|_| "Catalog validation or capacity check failed. Retain the previous feed.")?
+        .ok_or("expected a new withdrawal")?;
+    if publication.near_capacity {
+        eprintln!("Less than 10% catalog headroom. Plan a format upgrade.");
+    }
+    if publication.emergency {
+        return Err(
+            "Additions failed validation. Only the withdrawal snapshot is eligible.".into(),
+        );
+    }
+    let snap = publication.snapshot;
+    if sign::assemble(&snap, root, sign::FixtureKey::Current)?.is_some() {
+        return Err("Repeated input unexpectedly changed the sequence".into());
+    }
     if count != 18 || snap.releases.len() != 8 {
         return Err("unexpected pilot coverage".into());
     }

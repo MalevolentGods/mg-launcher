@@ -1,4 +1,5 @@
-use reqwest::{Client, Url, header, redirect::Policy};
+pub use reqwest::Url;
+use reqwest::{Client, header, redirect::Policy};
 use std::{
     io::Write,
     sync::atomic::{AtomicBool, Ordering},

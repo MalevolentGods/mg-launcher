@@ -68,6 +68,31 @@ try {
   service.state.version = 2;
   await run("two");
   service.state.version = 3;
+  // Repeat the publisher checks over actual anonymous HTTP, including
+  // assets advertised by earlier versions of the same source.
+  const before = service.state.requests;
+  const check = spawn(
+    "cargo",
+    [
+      "test",
+      "--manifest-path",
+      "src-tauri/Cargo.toml",
+      "--locked",
+      "-p",
+      "publisher",
+      "--features",
+      "loopback",
+      "--test",
+      "reconcile",
+      "anonymous_recheck",
+      "--",
+      "--ignored",
+      "--exact",
+    ],
+    { stdio: "inherit" },
+  );
+  if ((await once(check, "exit"))[0] !== 0 || service.state.requests - before !== 18)
+    throw Error("Missing anonymous publisher asset checks");
   await run("three");
   service.state.offline = true;
   await run("rollback");
