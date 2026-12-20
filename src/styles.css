@@ -795,3 +795,147 @@ dialog:has(.batch-items) footer {
 .history .flex:empty {
   display: none;
 }
+
+:root {
+  --nav-height: 73px;
+  scroll-padding-top: calc(var(--nav-height) + 55px);
+}
+header,
+.product-nav {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.product-nav {
+  top: var(--nav-height);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 50px;
+  background: var(--color-background);
+  border-bottom: 1px solid var(--line);
+  z-index: 4;
+}
+.product-nav span {
+  color: var(--muted);
+  font-size: 14px;
+}
+.product-nav strong {
+  overflow-wrap: anywhere;
+}
+.required {
+  color: var(--color-primary);
+}
+.parts input:disabled:checked {
+  opacity: 1;
+  appearance: none;
+  border: 2px solid #95a774;
+  border-radius: 5px;
+  background: #29351c;
+  display: grid;
+  place-content: center;
+}
+.parts input:disabled:checked::after {
+  content: "✓";
+  color: var(--color-primary);
+  font-size: 14px;
+}
+.folder-actions,
+.row-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.folder-actions {
+  flex-wrap: wrap;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(155px, 1fr) minmax(0, 32%) 220px 40px;
+}
+.row > button:first-child:hover strong,
+.row > button:first-child:focus-visible strong {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.row .mini {
+  flex-shrink: 0;
+}
+.version-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.row-actions button {
+  width: 104px;
+  padding-inline: 6px;
+}
+.batch [role="status"] {
+  flex: 1;
+}
+.batch[data-outcome] {
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+.batch[data-outcome="success"] {
+  color: #87edc1;
+}
+.batch[data-outcome="attention"] {
+  color: #ffd28a;
+}
+.batch-items summary {
+  color: #e2ff65;
+  font-weight: 600;
+}
+.batch-items details {
+  margin-top: 2px;
+}
+@media (max-width: 940px) {
+  .row {
+    grid-template-columns: minmax(155px, 1fr) minmax(0, 36%) 184px 40px;
+  }
+  .row-actions button {
+    width: 88px;
+  }
+  .folder-actions button {
+    padding-inline: 10px;
+  }
+  .folder-actions {
+    min-width: 255px !important;
+  }
+}
+@media (max-height: 650px) {
+  :root {
+    --nav-height: 59px;
+  }
+  .product-nav {
+    min-height: 44px;
+  }
+  .parts .setting {
+    padding: 7px 0;
+  }
+  .parts .setting p {
+    margin: 2px 0;
+  }
+  .batch-items > div {
+    padding: 5px 0;
+  }
+  .batch-items {
+    line-height: 1.32;
+  }
+  dialog:has(.batch-items) p {
+    margin-top: 6px;
+    font-size: 14px;
+  }
+}
+.setting > .flex,
+.folder-actions {
+  flex-shrink: 0;
+}
+.settings .folder-actions {
+  flex-wrap: nowrap;
+}

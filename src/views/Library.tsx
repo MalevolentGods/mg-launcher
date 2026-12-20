@@ -68,7 +68,9 @@ export function Library(browse: Browse) {
       <UpdateAll browse={browse} />
       {!visible.length && (
         <div className="empty">
-          No products match these filters.
+          {query.trim()
+            ? "No results for “" + query.trim() + "”"
+            : "No products match these filters."}
           <Button
             variant="outline"
             onClick={() => {
@@ -92,9 +94,13 @@ export function Library(browse: Browse) {
               <small>{category[p.category]}</small>
             </span>
           </button>
-          <Status offline={browse.offline} p={p} />
-          {p.pin && <span>Pinned · {p.pin}</span>}
-          <QuickAction p={p} browse={browse} />
+          <div className="version-cell">
+            <Status offline={browse.offline} p={p} />
+            {p.pin && <span>Pinned · {p.pin}</span>}
+          </div>
+          <div className="row-actions">
+            <QuickAction p={p} browse={browse} />
+          </div>
           <Favorite p={p} click={favorite} />
         </div>
       ))}

@@ -42,7 +42,12 @@ const op = {
   total: 2048,
   actions: [],
 };
-function setup(offline = false, elevated = false, failure?: string) {
+function setup(
+  offline = false,
+  elevated = false,
+  failure?: string,
+  stale = false,
+) {
   const run = vi.fn(async (r: Request) =>
     r.command === "preview"
       ? {
@@ -55,9 +60,22 @@ function setup(offline = false, elevated = false, failure?: string) {
           peak: 5000,
           destination: "Library",
         }
-      : r.command === "confirm" && r.quoteId === failure
-        ? undefined
-        : "ok",
+      : r.command === "snapshot"
+        ? {
+            products: products.map((p) => ({
+              ...p,
+              installed: stale ? "1.0.0" : "2.0.0",
+            })),
+            operations: products.map((p) => ({
+              ...op,
+              id: p.id,
+              productId: p.id,
+              phase: p.id === failure ? "failed" : "complete",
+            })),
+          }
+        : r.command === "confirm"
+          ? r.quoteId
+          : "ok",
   );
   const view = render(
     <Library
@@ -94,6 +112,9 @@ it("previews eligible updates across filters, preserves launch and confirms only
       r.command === "confirm" ? [r.quoteId] : [],
     ),
   ).toEqual(["Score", "Utility"]);
+  expect(
+    await screen.findByText("All 2 products updated successfully."),
+  ).toBeVisible();
 });
 it("rejects the entire preview if a later quote requires elevation", async () => {
   const { u, run } = setup(false, true);
@@ -164,6 +185,14 @@ it("reports only the unsuccessful request when the other product succeeds", asyn
   await u.click(screen.getByText("Update all"));
   await u.click(await screen.findByText("Confirm updates"));
   expect(
-    await screen.findByText(/Check Utility before retrying/),
+    await screen.findByText(/1 of 2 updates verified. Check Utility/),
   ).toBeVisible();
+});
+
+it("does not report success for complete receipts with an older installed version", async () => {
+  const { u } = setup(false, false, undefined, true);
+  await u.click(screen.getByText("Update all"));
+  await u.click(await screen.findByText("Confirm updates"));
+  expect(await screen.findByText(/0 of 2 updates verified/)).toBeVisible();
+  expect(screen.queryByText(/updated successfully/)).toBeNull();
 });

@@ -4,9 +4,15 @@ import { FolderOpen, RefreshCw } from "lucide-react";
 import { Button } from "../components/ui/button";
 import type { Location, Snapshot, Send } from "../bridge/models";
 export function time(seconds?: number) {
-  return seconds
-    ? new Date(seconds * 1000).toLocaleString()
-    : "Never checked successfully";
+  if (!seconds) return "Never checked successfully";
+  const date = new Date(seconds * 1000);
+  const today = date.toDateString() === new Date().toDateString();
+  return today
+    ? "Today at " + date.toLocaleTimeString(undefined, { timeStyle: "short" })
+    : date.toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
 }
 export function Settings({
   data,
@@ -56,13 +62,23 @@ export function Settings({
           <h2>Default library</h2>
           <p>{data.folder ?? "Folder unavailable"}</p>
           <small>
-            Use Library or Alternate in this test profile. Existing
-            installations stay in place.
+            Choose Library or Alternate. Existing installs stay in place.
           </small>
         </div>
-        <Button variant="outline" onClick={choose}>
-          <FolderOpen size={17} /> Choose folder
-        </Button>
+        <div className="folder-actions">
+          <Button
+            variant="outline"
+            aria-label="Open default library folder"
+            disabled={!data.folder}
+            onClick={() => run({ command: "openLibrary" })}
+          >
+            <FolderOpen size={17} />
+            Open folder
+          </Button>
+          <Button variant="outline" onClick={choose}>
+            Choose folder
+          </Button>
+        </div>
       </section>
       <section className="setting">
         <div>

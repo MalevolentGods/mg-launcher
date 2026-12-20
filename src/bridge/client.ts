@@ -11,7 +11,7 @@ export type Selection = {
 export type Action =
   "install" | "components" | "update" | "repair" | "restore" | "uninstall";
 export type Request =
-  | { command: "snapshot" | "refresh" | "checkLauncher" }
+  | { command: "snapshot" | "openLibrary" | "refresh" | "checkLauncher" }
   | { command: "details" | "verify"; productId: string }
   | { command: "chooseRoot"; purpose: "default" | "product" }
   | { command: "setDefaultRoot"; rootId: string }

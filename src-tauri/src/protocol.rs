@@ -87,6 +87,7 @@ pub enum Request {
         operation_id: Uuid,
         action: Control,
     },
+    OpenLibrary {},
     OpenFolder {
         product_id: Id,
         component_id: Id,

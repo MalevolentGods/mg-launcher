@@ -637,7 +637,9 @@ impl Desktop {
                 Code::Interrupted => "interrupted",
                 _ => "transfer",
             };
-            let guidance = if busy {
+            let guidance = if matches!(e.code, Code::IntegrityFailure) {
+                "Verification failed. Nothing from this download was installed. Retry to download a fresh copy. If it fails again, cancel and refresh the catalog."
+            } else if busy {
                 obstruction(&s.profile, &i.id)
                     .unwrap_or("Close the running test application and retry.")
             } else {

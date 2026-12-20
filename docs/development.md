@@ -212,13 +212,18 @@ the signed-in interactive session for WebView2. Ordinary SSH sessions can
 fail with an invalid window handle. Images stay under
 `artifacts/review/<platform>/`. Run `node tests/fixtures/gallery.ts` after
 collecting both platform folders to rebuild `artifacts/review/index.html`.
-Each platform contributes 18 states at two sizes. The driver changes only
-loopback responses and temporary profile markers. It corrupts one response,
+Each platform contributes 26 states at two sizes. The driver changes only
+loopback responses and files inside each disposable profile. It corrupts one response,
 retries with the original bytes, interrupts an update after the outgoing move,
 then clears the simulated scanner and verifies rollback guidance. It opens download
 history, checks that the offline Library still offers local actions, reconnects
-and confirms one review covering three independent product updates. The final
-capture requires all three installations to report version 2.0.0.
+and confirms three independent product updates. The success banner requires
+matching completed operation IDs and healthy installations at the quoted
+versions. A second batch delivers a corrupt Utility archive. The walkthrough
+requires two verified results, retries Utility from Downloads and checks 3.0.0.
+It then pins and unpins Score, cancels the local restore and uninstall previews,
+moves the fixture executable aside within the temporary profile, runs Verify,
+confirms repair and checks the managed inventory again.
 
 Update all covers eligible products across the library, including those hidden
 by filters. It skips pins, pending approvals, active operations and products
@@ -226,7 +231,8 @@ with health or availability problems. Each product has a separate quote and
 request ID. Cancelling the preview starts nothing. The manager revalidates
 each confirmation, and one failure does not reverse other successful updates.
 
-In the interactive fixture build, Open folder resolves installed Gain component
+In the interactive fixture build, Open folder uses the registered default
+library or resolves installed Gain component
 IDs under Library or Alternate. It opens the containing directory for bundles
 and the content folder for presets and documentation. Automated builds verify
 the directory without starting Finder or Explorer. The

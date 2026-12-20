@@ -340,6 +340,10 @@ impl Desktop {
                         cached.as_ref().ok_or(Error::Conflict)?,
                         Intent::new(product_id.0, action, selection)?,
                     ),
+                    Request::OpenLibrary {} => {
+                        reveal(&s.location(None)?)?;
+                        Ok(Value::Null)
+                    }
                     Request::OpenFolder {
                         product_id,
                         component_id,

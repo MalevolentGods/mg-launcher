@@ -33,6 +33,7 @@ const initial: Snapshot = {
 export function App({ send = request }: { send?: Send }) {
   const [data, replace] = useState(initial),
     [page, go] = useState("Discover"),
+    [showHistory, setHistory] = useState(false),
     [id, open] = useState<string>(),
     [error, setError] = useState(""),
     [errorSource, source] = useState<string>(),
@@ -48,6 +49,7 @@ export function App({ send = request }: { send?: Send }) {
       setError("");
       try {
         const result = await send(req);
+        if (req.command === "snapshot") replace(result as Snapshot);
         if (
           [
             "confirm",
@@ -165,6 +167,12 @@ export function App({ send = request }: { send?: Send }) {
           ["recovering", "committed", "failed", "waiting"].includes(op.phase),
       ));
   const browse = {
+    downloads: (history: boolean) => {
+      setHistory(history);
+      go("Downloads");
+      open(undefined);
+      document.documentElement.scrollTop = 0;
+    },
     products: data.products,
     open,
     favorite,
@@ -185,7 +193,9 @@ export function App({ send = request }: { send?: Send }) {
               <button
                 key={label}
                 onClick={() => {
+                  setHistory(false);
                   go(label);
+                  document.documentElement.scrollTop = 0;
                   open(undefined);
                 }}
                 aria-current={page === label ? "page" : undefined}
@@ -249,7 +259,11 @@ export function App({ send = request }: { send?: Send }) {
               </button>
             </div>
             {page === "Downloads" ? (
-              <Downloads items={data.operations ?? []} run={run} />
+              <Downloads
+                showHistory={showHistory}
+                items={data.operations ?? []}
+                run={run}
+              />
             ) : page === "Settings" ? (
               <Settings run={run} data={data} refresh={refresh} />
             ) : !data.products.length ? (

@@ -112,10 +112,14 @@ export function Product({
   }
   return (
     <>
-      <Button autoFocus variant="ghost" className="mb-4 pl-0" onClick={back}>
-        <ArrowLeft size={16} />
-        Back
-      </Button>
+      <div className="product-nav">
+        <Button autoFocus variant="ghost" className="pl-0" onClick={back}>
+          <ArrowLeft size={16} />
+          Back
+        </Button>
+        <strong>{p.name}</strong>
+        {p.installed && <span>Installed · {p.installed}</span>}
+      </div>
       <section className={"hero " + (p.category !== "game" ? "detail" : "")}>
         <Artwork product={p} />
         <div className="hero-copy">

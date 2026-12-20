@@ -85,6 +85,15 @@ window.addEventListener("DOMContentLoaded", async () => {
       await shot("discover");
       await click("Library");
       await shot("library");
+      const search = document.querySelector("input[type=search]");
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      ).set.call(search, "No match");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      await wait("empty search", () => button("Clear filters"));
+      await shot("empty");
+      await click("Clear filters");
       await click("Discover");
       (
         await wait("Gain", () =>
@@ -120,7 +129,10 @@ window.addEventListener("DOMContentLoaded", async () => {
       await wait("restore focus", () => document.activeElement === trigger);
       await click("Settings");
       scrollTo(0, 0);
+      await click("Open folder");
       await shot("settings");
+      if (document.querySelector("[role=alert]"))
+        throw Error("Default folder lookup failed");
       await click("Check launcher");
       const offer = await wait("offer", () =>
         button("Simulate update to 0.2.0"),
@@ -170,7 +182,9 @@ window.addEventListener("DOMContentLoaded", async () => {
       await shot("installed");
       await click("Settings");
       document.querySelector(".settings summary").click();
-      const folder = await wait("open folder", () => button("Open folder"));
+      const folder = await wait("open folder", () =>
+        button("Open folder", document.querySelector(".settings details")),
+      );
       folder.scrollIntoView({ block: "center" });
       folder.click();
       await shot("locations");
@@ -252,7 +266,76 @@ window.addEventListener("DOMContentLoaded", async () => {
               el.textContent.includes("2.0.0"),
           ).length === 3,
       );
+      await wait("verified batch", () =>
+        document.querySelector(".batch[data-outcome=success]"),
+      );
       await shot("updated");
+      await click("Catalog verified");
+      await wait("version three", () =>
+        product("score")().textContent.includes("3.0.0"),
+      );
+      await click("Update all");
+      await click("Confirm updates");
+      const result = await wait("partial update", () =>
+        document.querySelector(".batch[data-outcome=attention]"),
+      );
+      if (
+        !result.textContent.includes("2 of 3 updates verified. Check Utility")
+      )
+        throw Error(result.textContent);
+      await shot("partial");
+      await click("Review downloads");
+      await click("Retry", () => row("Utility"));
+      await wait(
+        "utility retry",
+        () => row("Utility")?.dataset.phase === "complete",
+      );
+      await click("Library");
+      await wait("Utility verified", () =>
+        product("utility")().textContent.includes("Installed · 3.0.0"),
+      );
+      product("score")().querySelector("button").click();
+      await click("Pin current version");
+      (await wait("pin", () => button("Unpin"))).scrollIntoView({
+        block: "center",
+      });
+      await shot("pinned");
+      await click("Unpin");
+      await wait("unpinned", () => button("Pin current version"));
+      const previewShot = async (label, tag, action) => {
+        await click(label);
+        await wait("confirmation", () => button("Confirm " + action));
+        await shot(tag);
+        await click("Cancel");
+      };
+      await previewShot("Restore local backup · 2.0.0", "rollback", "restore");
+      await previewShot("Uninstall", "uninstall", "uninstall");
+      await click("Verify");
+      (await wait("damaged", () => button("Repair"))).scrollIntoView({
+        block: "center",
+      });
+      await shot("damaged");
+      await click("Repair");
+      await wait("repair preview", () => button("Confirm repair"));
+      await shot("repair");
+      await click("Confirm repair");
+      await wait(
+        "repair complete",
+        () => button("Play") && button("Verify") && !button("Repair"),
+      );
+      await click("Verify");
+      await wait("inventory restored", () =>
+        document.body.textContent.includes("Verified all managed files."),
+      );
+      const verified = document.querySelector(
+        '[aria-label="Verification result"]',
+      );
+      verified.scrollIntoView({ block: "center" });
+      await wait(
+        "visible repair result",
+        () => verified.getBoundingClientRect().bottom <= innerHeight + 1,
+      );
+      await shot("repaired");
     } else if (phase === "pause" || phase === "small") {
       await click("Score");
       await install();

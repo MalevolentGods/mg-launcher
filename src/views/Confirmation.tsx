@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ProductData, Quote } from "../bridge/models";
+import { category, type ProductData, type Quote } from "../bridge/models";
 import { Button } from "../components/ui/button";
 import { size } from "./format";
 const titles = {
@@ -11,6 +11,12 @@ const titles = {
   update: "Update",
   repair: "Repair",
 };
+export function componentName(p: ProductData, id: string) {
+  return (
+    p.parts?.find((part) => part.id === id)?.label ??
+    (id === "portable" ? category[p.category] : id)
+  );
+}
 export function Confirmation({
   p,
   quote,
@@ -23,9 +29,7 @@ export function Confirmation({
   confirm: () => void;
 }) {
   function componentNames(ids: string[]) {
-    return ids
-      .map((id) => p.parts?.find((part) => part.id === id)?.label ?? id)
-      .join(", ");
+    return ids.map((id) => componentName(p, id)).join(", ");
   }
   return (
     <ReviewDialog

@@ -36,6 +36,7 @@ accepted as an authority to write or launch. Reject unknown parameters and actio
 | `confirm(quoteId, requestId)` | Revalidate quote, permissions and effective policy. Return operation ID. A duplicate request returns the same receipt. |
 | `verify(productId)` | Operation ID. Report missing or changed owned entries without writing them. |
 | `control(operationId, action)` | Pause, resume, cancel transfer or retry when allowed. Return current state. No cancellation during replacement. |
+| `openLibrary()` | Reveal the registered default library after rechecking the profile root. Accept no arguments. Desktop tests validate the directory without opening an external file manager. |
 | `openFolder(productId, componentId)` | Reveal a ready installed Gain fixture component in the OS file manager. Resolve its registered root and fixed destination from IDs. Reject links, uninstalled components and caller paths. Open the parent of a bundle or the content directory itself. Desktop tests stop after directory validation. |
 | `launch(productId, componentId)` | Start a verified installed runnable component with its approved working directory. Return started, busy or actionable failure. Never accept arguments or shell input. |
 | `checkLauncher()` / `applyLauncher(updateId)` | Return verified available metadata or no update. Explicit application waits for quiescence, persists queue, verifies artifact and hands off to updater. |
@@ -49,6 +50,8 @@ Update all groups independent manual quotes in one review. Only the products sho
 in that review may be confirmed, each with its own request ID. Skip pinned or
 approval-pending products. Block the batch preview if any quote requires elevation
 or removes components. Each update may succeed or fail independently.
+Count a verified result only when a fresh snapshot shows the matching completed
+update operation and a ready installation of the quoted version for that product.
 Automatic jobs use identical checks under the saved opt-in. When a destination changes
 or elevation is needed, show **Awaiting approval** with the affected path, reason,
 **Review** and **Cancel**. Review opens a fresh preview. Only a user confirmation of

@@ -51,6 +51,7 @@ export type Quote = {
 };
 export type Location = { rootId: string; path: string };
 export type Browse = {
+  downloads?: (history: boolean) => void;
   run: Send;
   offline: boolean;
   operations?: Operation[];

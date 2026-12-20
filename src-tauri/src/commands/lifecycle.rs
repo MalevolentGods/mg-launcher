@@ -552,6 +552,13 @@ async fn lifecycle() {
             return;
         }
         "parts" => {
+            call(d, json!({"command":"openLibrary"})).await.unwrap();
+            assert!(
+                serde_json::from_value::<crate::protocol::Request>(
+                    json!({"command":"openLibrary","path":"Alternate"})
+                )
+                .is_err()
+            );
             let folder = |component: &str| json!({"command":"openFolder","productId":GAIN,"componentId":component});
             assert!(call(d, folder("vst3")).await.is_err());
             assert!(

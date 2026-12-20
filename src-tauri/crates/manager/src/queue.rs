@@ -29,9 +29,11 @@ pub fn snapshot(db: &Store) -> Result<Vec<Value>> {
         let hint = match phase.as_str() {
             "waiting" => "Close the test host or scanner, then retry.",
             "recovering" | "committed" => {
-                "Check the destination and close the test host before retrying."
+                "Close the app or scanner using these files, then retry recovery. Your update will not restart automatically."
             }
-            "failed" => "Check the source and refresh before retrying.",
+            "failed" => {
+                "Refresh the catalog, then retry. If the problem continues, check the library folder."
+            }
             _ => "",
         };
         let name = match id.as_str() {

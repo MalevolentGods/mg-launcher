@@ -13,6 +13,7 @@ const defaults = () => ({
   status: 0,
   range: true,
   corrupt: false,
+  corruptUtility: false,
   interrupt: false,
   slow: false,
   chunkDelay: 30,
@@ -67,7 +68,11 @@ export async function serve(port = 1432, files: Packages = {}) {
     const etag = '"' + sha(body) + '"';
     res.setHeader("ETag", etag);
     if (req.headers["if-none-match"] === etag) return fail(304);
-    if (!catalog && state.corrupt) {
+    if (
+      !catalog &&
+      (state.corrupt ||
+        (state.corruptUtility && path.startsWith("fixture-utility-")))
+    ) {
       body = Buffer.from(body);
       body[0] ^= 1;
     }

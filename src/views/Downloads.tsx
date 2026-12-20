@@ -1,7 +1,15 @@
 import { size, eta } from "./format";
 import type { Operation, Send } from "../bridge/models";
 import { Button } from "../components/ui/button";
-export function Downloads({ items, run }: { items: Operation[]; run: Send }) {
+export function Downloads({
+  items,
+  run,
+  showHistory,
+}: {
+  items: Operation[];
+  run: Send;
+  showHistory?: boolean;
+}) {
   const history = items.filter((op) =>
     ["complete", "cancelled"].includes(op.phase),
   );
@@ -41,7 +49,11 @@ export function Downloads({ items, run }: { items: Operation[]; run: Send }) {
               "Previous state restored · Dismissed"
             ) : (
               <>
-                {recovery ? "Recovery paused" : op.phase}
+                {recovery
+                  ? "Recovery paused"
+                  : op.phase === "failed" && op.guidance
+                    ? op.action + " stopped"
+                    : op.phase}
                 {!archived && op.guidance && " · " + op.guidance}
               </>
             )}
@@ -104,7 +116,7 @@ export function Downloads({ items, run }: { items: Operation[]; run: Send }) {
     <div className="downloads">
       {current.map(card)}
       {history.length > 0 && (
-        <details className="history">
+        <details className="history" open={showHistory || undefined}>
           <summary>Download history ({history.length})</summary>
           {history.reverse().map(card)}
         </details>

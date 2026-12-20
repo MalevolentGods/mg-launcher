@@ -4,6 +4,8 @@ import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import {
   mkdirSync,
+  realpathSync,
+  renameSync,
   copyFileSync,
   readFileSync,
   writeFileSync,
@@ -46,6 +48,7 @@ try {
       chunkDelay: 150,
       version: 1,
       corrupt: false,
+      corruptUtility: false,
       offline: false,
     });
     const id = randomUUID(),
@@ -68,7 +71,7 @@ try {
             MG_DESKTOP_TEST_ID: id,
           },
           stdio: ["ignore", "pipe", "inherit"],
-          timeout: 240000,
+          timeout: 360000,
         },
       );
       let buffer = "";
@@ -100,6 +103,21 @@ try {
           }
           if (name === "history") state.offline = true;
           if (name === "offline") state.offline = false;
+          if (name === "updated") {
+            state.version = 3;
+            state.corruptUtility = true;
+          }
+          if (name === "partial") state.corruptUtility = false;
+          if (name === "uninstall") {
+            // Move only the disposable fixture binary. The repair must replace it.
+            const path = join(
+              realpathSync(dir),
+              "Library",
+              mac ? "Score.app/Contents/MacOS/Score" : "Score-bin/Score.exe",
+            );
+            assert.equal(realpathSync(path), path);
+            renameSync(path, join(dir, "missing-score"));
+          }
           const png = join(dest, name + ".png");
           const bytes = Buffer.from(data, "base64");
           if (mac) {

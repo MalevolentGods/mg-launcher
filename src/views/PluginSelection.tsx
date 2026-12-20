@@ -66,8 +66,10 @@ export function PluginSelection({
               {p.label}
             </label>
             <p>
+              {required.has(p.id) && (
+                <strong className="required">Required · </strong>
+              )}
               {p.location}
-              {required.has(p.id) ? " · Required" : ""}
             </p>
           </div>
           <small>{size(p.bytes)}</small>
