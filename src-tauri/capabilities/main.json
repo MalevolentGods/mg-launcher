@@ -1,0 +1,7 @@
+{
+  "identifier": "main",
+  "description": "Only the local launcher webview may request manager operations",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-dispatch", "allow-subscribe"]
+}

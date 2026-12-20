@@ -1,0 +1,27 @@
+[package]
+name = "manager"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+unicode-normalization = "0.1"
+tempfile.workspace = true
+catalog.workspace = true
+platform.workspace = true
+provider.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+zip.workspace = true
+hex.workspace = true
+tokio.workspace = true
+
+[features]
+fixtures = []
+
+[dev-dependencies]
+tempfile.workspace = true

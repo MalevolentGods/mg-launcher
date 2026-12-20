@@ -1,0 +1,194 @@
+mod support;
+use manager::archive::{Entry, validate_paths};
+use manager::{recovery, store::Store, transaction};
+use platform::roots::Root;
+use std::fs;
+use support::Rig;
+fn file_entry(path: &str) -> Entry {
+    Entry {
+        path: path.into(),
+        kind: "file".into(),
+        size: 0,
+        sha256: Some(catalog::sha(b"")),
+        target: None,
+        executable: false,
+    }
+}
+#[test]
+fn unsafe_archives() {
+    for path in [
+        "../file",
+        "/absolute",
+        "A/../../x",
+        "C:/run.exe",
+        "A/aux",
+        "A/ads:abc",
+        "A/dir\\file",
+        "A/link/../outside",
+    ] {
+        assert!(
+            validate_paths(&[file_entry(path)], "A", false).is_err(),
+            "{path}"
+        );
+    }
+    for (a, b) in [
+        ("A/B", "A/b"),
+        ("A/c", "A/c"),
+        ("A/a", "A/a/file"),
+        ("A/é", "A/e\u{301}"),
+    ] {
+        assert!(validate_paths(&[file_entry(a), file_entry(b)], "A", false).is_err());
+    }
+    let mut link = file_entry("A/Contents/Frameworks/B.framework/Versions/Current");
+    link.kind = "symlink".into();
+    link.target = Some("../../../../../../outside".into());
+    assert!(validate_paths(&[link], "A", true).is_err());
+}
+#[test]
+fn reverse_after_every_crash() {
+    for stop in 0..=10 {
+        let rig = Rig::new();
+        let base = rig.path().join("volume");
+        fs::create_dir(&base).unwrap();
+        let root = Root::portable(&base).unwrap();
+        let dbpath = rig.path().join("library.db");
+        for (file, data) in [("live", "old"), ("stage", "new"), ("save", "personal")] {
+            fs::write(base.join(file), data).unwrap()
+        }
+        let mut db = Store::open(&dbpath).unwrap();
+        db.remember_portable(&root, "tester").unwrap();
+        let op = test_operation(&mut db).unwrap();
+        let change = transaction::Change::new(
+            &root,
+            "live",
+            Some("stage"),
+            "undo",
+            Some(catalog::sha(b"old")),
+            Some(catalog::sha(b"new")),
+        )
+        .unwrap();
+        let mut step = 0;
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            transaction::apply(
+                &mut db,
+                &op,
+                &[change],
+                || Ok(()),
+                |_| {
+                    if step == stop {
+                        panic!("crash")
+                    }
+                    step += 1
+                },
+                |_| Ok(()),
+            )
+            .unwrap()
+        }));
+        assert_eq!(interrupted.is_err(), stop < 9);
+        assert_eq!(step, stop.min(9));
+        drop(db);
+        let mut db = Store::open(&dbpath).unwrap();
+        for _ in 0..2 {
+            recovery::reconcile(&mut db, &op, "tester", || Ok(())).unwrap();
+        }
+        let phase: String = db
+            .conn()
+            .query_row("SELECT phase FROM operations WHERE id=?", [&op], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(phase, if stop >= 8 { "complete" } else { "failed" });
+        assert_eq!(
+            fs::read(base.join("live")).unwrap(),
+            if phase == "complete" { b"new" } else { b"old" }
+        );
+        assert_eq!(fs::read(base.join("save")).unwrap(), b"personal");
+    }
+}
+fn test_operation(db: &mut Store) -> manager::store::Result<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    db.conn().execute("INSERT INTO operations (id,request,quote,product,action,origin,selection,policy_revision,sequence,position,phase) VALUES(?,'request','quote','game','install','manual','[]',0,0,1,'staging')",[&id])?;
+    Ok(id)
+}
+
+#[test]
+fn altered_stage_or_foreign_live_never_replaced() {
+    let rig = Rig::new();
+    let root = Root::portable(rig.path()).unwrap();
+    fs::write(rig.path().join("live"), "foreign").unwrap();
+    fs::write(rig.path().join("stage"), "tampered").unwrap();
+    let before = rig.snapshot();
+    assert!(
+        transaction::Change::new(
+            &root,
+            "live",
+            Some("stage"),
+            "undo",
+            None,
+            Some(catalog::sha(b"tampered"))
+        )
+        .is_err()
+    );
+    assert!(
+        transaction::Change::new(
+            &root,
+            "live",
+            Some("stage"),
+            "undo",
+            Some(catalog::sha(b"foreign")),
+            Some(catalog::sha(b"expected"))
+        )
+        .is_err()
+    );
+    fs::hard_link(rig.path().join("live"), rig.path().join("duplicate")).unwrap();
+    assert!(transaction::observe(&rig.path().join("live")).is_err());
+    fs::remove_file(rig.path().join("duplicate")).unwrap();
+    assert_eq!(before, rig.snapshot());
+}
+#[test]
+fn extraction_is_bounded_and_private() {
+    use manager::archive::{Inventory, extract};
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let temp = Rig::new();
+    let mut archive = tempfile::tempfile().unwrap();
+    let mut zip = zip::ZipWriter::new(&mut archive);
+    let mut f = file_entry("A/run.exe");
+    f.size = 3;
+    f.sha256 = Some(catalog::sha(b"abc"));
+    let bytes = serde_json::to_vec(&Inventory { entries: vec![f] }).unwrap();
+    for (name, data) in [
+        ("inventory.json", bytes.as_slice()),
+        ("payload/A/run.exe", b"abc".as_slice()),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default().large_file(true))
+            .unwrap();
+        zip.write_all(data).unwrap();
+    }
+    zip.finish().unwrap();
+    let mut build = catalog::build::Build {
+        target: catalog::Target::Windows,
+        min_os: "11.0".into(),
+        root_name: "A".into(),
+        archive_bytes: archive.metadata().unwrap().len(),
+        unpacked_bytes: 3,
+        file_count: 1,
+        archive_sha256: "a".repeat(64),
+        inventory_sha256: "b".repeat(64),
+        parts: vec![],
+        entry: Some("run.exe".into()),
+        class_ids: None,
+        rescan_notes: None,
+    };
+    let before = temp.snapshot();
+    assert!(extract(&mut archive, &build, temp.path()).is_err());
+    build.inventory_sha256 = catalog::sha(&bytes);
+    build.unpacked_bytes = 2;
+    assert!(extract(&mut archive, &build, temp.path()).is_err());
+    assert_eq!(before, temp.snapshot());
+    build.unpacked_bytes = 3;
+    let (stage, _) = extract(&mut archive, &build, temp.path()).unwrap();
+    assert_eq!(fs::read(stage.path().join("A/run.exe")).unwrap(), b"abc");
+    drop(stage);
+    assert_eq!(before, temp.snapshot());
+}

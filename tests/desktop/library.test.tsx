@@ -1,0 +1,76 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { it, expect, vi } from "vitest";
+import { App } from "../../src/App";
+const products = ["Score", "Utility", "Gain"].map((name, i) => ({
+  id: "fixture-" + name.toLowerCase(),
+  name,
+  category: ["game", "application", "plugin"][i],
+  version: "1.0.0",
+  notes: "Initial release",
+  description: "About " + name,
+  featuredRank: i + 1,
+  favorite: false,
+  revision: 0,
+}));
+function setup(unsupported = false) {
+  const local = structuredClone(products);
+  if (unsupported)
+    Object.assign(local[0], {
+      version: null,
+      reason: "No compatible processor build",
+    });
+  const api = vi.fn(async (r: { command: string; productId?: string }) => {
+    if (r.command === "snapshot")
+      return {
+        products: local.map((p) => ({ ...p })),
+        status: "verified",
+        revision: 0,
+        operations: [],
+        profile: "Test profile",
+      };
+    if (r.command === "setPreference")
+      local.find((p) => p.id === r.productId)!.favorite = true;
+    if (r.command === "preview")
+      return {
+        quoteId: "q",
+        destination: "Test library",
+        bytes: 123,
+        peak: 456,
+        components: ["portable"],
+      };
+  });
+  render(<App send={api} />);
+  return { user: userEvent.setup(), api };
+}
+it("discovers, favorites and intersects library filters", async () => {
+  const { user } = setup();
+  expect(await screen.findByText("About Score")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Library" }));
+  await user.click(screen.getByRole("button", { name: "Favorite Score" }));
+  await user.click(screen.getByRole("button", { name: "Favorites" }));
+  await user.type(screen.getByRole("searchbox"), "sc");
+  expect(screen.getByText("Score")).toBeVisible();
+  expect(screen.queryByText("Utility")).toBeNull();
+  await user.selectOptions(screen.getByLabelText("Category"), "plugin");
+  await user.click(screen.getByText("Clear filters"));
+  expect(screen.getByText("Utility")).toBeVisible();
+});
+it("starts a default install in two keyboard actions from details", async () => {
+  const { user, api } = setup();
+  await user.click(await screen.findByText("Score"));
+  screen.getByRole("button", { name: "Install" }).focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByText("Test library")).toBeVisible();
+  screen.getByRole("button", { name: "Confirm" }).focus();
+  await user.keyboard("{Enter}");
+  expect(api.mock.calls.filter(([r]) => r.command === "confirm")).toHaveLength(
+    1,
+  );
+});
+it("explains an incompatible target without offering Install", async () => {
+  const { user } = setup(true);
+  await user.click(await screen.findByText("Score"));
+  expect(screen.getByText("No compatible processor build")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
+});

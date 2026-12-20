@@ -1,0 +1,209 @@
+use crate::{journal::Step, operation::Phase, store::*};
+use platform::roots::Root;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+};
+pub struct Change<'a> {
+    pub root: &'a Root,
+    pub live: &'a str,
+    pub staged: Option<&'a str>,
+    pub undo: &'a str,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+impl<'a> Change<'a> {
+    pub fn new(
+        root: &'a Root,
+        live: &'a str,
+        staged: Option<&'a str>,
+        undo: &'a str,
+        before: Option<String>,
+        after: Option<String>,
+    ) -> Result<Self> {
+        if before.is_none() && after.is_none() || staged.is_some() != after.is_some() {
+            return Err(Error::Conflict);
+        }
+        let change = Self {
+            root,
+            live,
+            staged,
+            undo,
+            before,
+            after,
+        };
+        change.preflight()?;
+        Ok(change)
+    }
+    fn preflight(&self) -> Result<()> {
+        if observe(&path(self.root, self.live)?)? != self.before
+            || observe(&path(self.root, self.undo)?)?.is_some()
+        {
+            return Err(Error::Conflict);
+        }
+        if let Some(stage) = self.staged
+            && observe(&path(self.root, stage)?)? != self.after
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+}
+pub(crate) fn path(root: &Root, rel: &str) -> Result<PathBuf> {
+    if !catalog::build::relative(rel) {
+        return Err(Error::Conflict);
+    }
+    let base = root.check()?;
+    let out = base.join(rel);
+    for ancestor in out.parent().ok_or(Error::Conflict)?.ancestors() {
+        if ancestor == base {
+            break;
+        }
+        let m = ancestor.symlink_metadata()?;
+        if !m.is_dir() || m.is_symlink() || ancestor.canonicalize()? != ancestor {
+            return Err(Error::Conflict);
+        }
+    }
+    Ok(out)
+}
+pub fn observe(p: &Path) -> Result<Option<String>> {
+    let m = match p.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    if m.is_dir() && !m.is_symlink() {
+        if p.canonicalize()? != p {
+            return Err(Error::Conflict);
+        }
+        let mut entries = std::fs::read_dir(p)?.collect::<io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|e| e.file_name());
+        let mut hash = Sha256::new();
+        for item in entries {
+            let name = item.file_name();
+            let name = name.to_str().ok_or(Error::Conflict)?;
+            if !catalog::build::safe_name(name) {
+                return Err(Error::Conflict);
+            }
+            hash.update((name.len() as u64).to_le_bytes());
+            hash.update(name.as_bytes());
+            let child = observe(&item.path())?.ok_or(Error::Conflict)?;
+            hash.update(child.as_bytes());
+        }
+        return Ok(Some(format!("tree-{}", hex::encode(hash.finalize()))));
+    }
+    if !m.is_file() || m.is_symlink() {
+        return Err(Error::Conflict);
+    }
+    let mut file = File::open(p)?;
+    platform::roots::unique_file(&file)?;
+    let mut h = Sha256::new();
+    io::copy(&mut file, &mut h)?;
+    Ok(Some(hex::encode(h.finalize())))
+}
+pub(crate) fn move_checked(root: &Root, src: &str, dst: &str, expected: &str) -> Result<()> {
+    let (from, to) = (path(root, src)?, path(root, dst)?);
+    if observe(&from)?.as_deref() != Some(expected) || observe(&to)?.is_some() {
+        return Err(Error::Conflict);
+    }
+    #[cfg(unix)]
+    File::open(&from)?.sync_all()?;
+    platform::roots::move_exclusive(&from, &to)?;
+    flush(&from)?;
+    flush(&to)?;
+    if observe(&path(root, dst)?)?.as_deref() != Some(expected) {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+pub(crate) fn flush(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(path.parent().ok_or(Error::Conflict)?)?.sync_all()?;
+    #[cfg(windows)]
+    let _ = path;
+    Ok(())
+}
+/// Mutate only named owned files. The commit callback publishes the generation
+/// and ownership rows in the same SQLite transaction as the commit marker.
+pub fn apply(
+    db: &mut Store,
+    op: &str,
+    changes: &[Change<'_>],
+    mut guard: impl FnMut() -> Result<()>,
+    mut checkpoint: impl FnMut(&str),
+    commit: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
+) -> Result<()> {
+    if changes.is_empty() {
+        return Err(Error::Conflict);
+    }
+    let mut seen = std::collections::HashSet::new();
+    for c in changes {
+        c.preflight()?;
+        for item in [Some(c.live), c.staged, Some(c.undo)].into_iter().flatten() {
+            if !seen.insert(crate::archive::normalized(
+                path(c.root, item)?.to_str().ok_or(Error::Conflict)?,
+            )) {
+                return Err(Error::Conflict);
+            }
+        }
+    }
+    guard()?;
+    db.advance(op, Phase::Staging, Phase::Prepared)?;
+    checkpoint("prepared");
+    for (i, c) in changes.iter().enumerate() {
+        db.intent(&Step {
+            operation: op,
+            ordinal: i as i64,
+            root: &c.root.id().to_string(),
+            old_path: Some(c.live),
+            new_path: c.staged,
+            recovery: c.undo,
+            old_inventory: c.before.as_deref().map(str::as_bytes),
+            new_inventory: c.after.as_deref().map(str::as_bytes),
+        })?;
+        checkpoint("intent");
+    }
+    db.advance(op, Phase::Prepared, Phase::Replacing)?;
+    checkpoint("replacing");
+    for (i, c) in changes.iter().enumerate() {
+        c.preflight()?;
+        if let Some(hash) = &c.before {
+            guard()?;
+            move_checked(c.root, c.live, c.undo, hash)?;
+            checkpoint("outgoing")
+        }
+        if let (Some(hash), Some(stage)) = (&c.after, c.staged) {
+            guard()?;
+            move_checked(c.root, stage, c.live, hash)?;
+            checkpoint("incoming")
+        }
+        db.observed(op, i as i64, false)?;
+        checkpoint("recorded");
+    }
+    db.advance(op, Phase::Replacing, Phase::Checking)?;
+    checkpoint("checking");
+    for (i, c) in changes.iter().enumerate() {
+        if observe(&path(c.root, c.live)?)? != c.after
+            || observe(&path(c.root, c.undo)?)? != c.before
+        {
+            return Err(Error::Conflict);
+        }
+        db.observed(op, i as i64, true)?;
+    }
+    checkpoint("verified");
+    guard()?;
+    let tx = db.db.transaction()?;
+    commit(&tx)?;
+    if tx.execute(
+        "UPDATE operations SET phase='committed' WHERE id=? AND phase='checking'",
+        [op],
+    )? != 1
+    {
+        return Err(Error::Conflict);
+    }
+    tx.execute("UPDATE library SET revision=revision+1", [])?;
+    tx.commit()?;
+    checkpoint("committed");
+    Ok(())
+}

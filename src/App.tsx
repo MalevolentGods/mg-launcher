@@ -1,0 +1,213 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  Compass,
+  LibraryBig,
+  Settings2,
+  RefreshCw,
+  CloudOff,
+} from "lucide-react";
+import { Button } from "./components/ui/button";
+import mark from "./mark.svg";
+import { request, connect, subscribe } from "./bridge/client";
+import type { Send, Snapshot, ProductData } from "./bridge/models";
+import { Discover } from "./views/Discover";
+import { Library } from "./views/Library";
+import { Settings, time } from "./views/Settings";
+import { Product } from "./views/Product";
+
+const pages = [
+  ["Discover", Compass],
+  ["Library", LibraryBig],
+  ["Settings", Settings2],
+] as const;
+const initial: Snapshot = {
+  products: [],
+  status: "unchecked",
+  revision: 0,
+  profile: "Development",
+  folder: undefined,
+};
+export function App({ send = request }: { send?: Send }) {
+  const [data, replace] = useState(initial),
+    [page, go] = useState("Discover"),
+    [id, open] = useState<string>(),
+    [error, setError] = useState(""),
+    [loading, busy] = useState(false);
+  const native = send === request;
+  const load = useCallback(
+    async () => (await send({ command: "snapshot" })) as Snapshot,
+    [send],
+  );
+  const run: Send = useCallback(
+    async (req) => {
+      setError("");
+      try {
+        const result = await send(req);
+        if (
+          ["confirm", "refresh", "setDefaultRoot", "setPreference"].includes(
+            req.command,
+          )
+        )
+          replace(await load());
+        return result;
+      } catch (e) {
+        setError(
+          (e as { message?: string })?.message ??
+            "The library is unavailable. Start the isolated test profile and retry.",
+        );
+        try {
+          replace(await load());
+        } catch {
+          /* Keep the prior local snapshot. */
+        }
+      }
+    },
+    [send, load],
+  );
+  const refresh = useCallback(async () => {
+    busy(true);
+    try {
+      await run({ command: "refresh" });
+    } finally {
+      busy(false);
+    }
+  }, [run]);
+  useEffect(() => {
+    let active = true;
+    const sync = connect(
+      load,
+      (s) => {
+        if (active) replace(s);
+      },
+      () => {
+        if (active)
+          void load()
+            .then(replace)
+            .catch(() => setError("Library disconnected. Retry to reconnect."));
+      },
+    );
+    async function start() {
+      await sync.reconnect();
+      if (native && active) {
+        await subscribe((e) => {
+          if (active) void sync.event(e);
+        });
+        if (active) await refresh();
+      }
+    }
+    void start().catch(() => {
+      if (active)
+        setError("Open the isolated fixture build to connect to a library.");
+    });
+    return () => {
+      active = false;
+    };
+  }, [load, native, refresh]);
+  const current = data.products.find((p) => p.id === id);
+  function favorite(p: ProductData) {
+    void run({
+      command: "setPreference",
+      productId: p.id,
+      revision: p.revision,
+      change: { type: "favorite", value: !p.favorite },
+    });
+  }
+  const browse = { products: data.products, open, favorite };
+  const offline = data.status === "offline" || data.status === "invalid";
+  return (
+    <>
+      <header>
+        <div className="frame bar">
+          <div className="brand">
+            <img src={mark} width="34" height="34" alt="" />
+            MG Launcher
+          </div>
+          <nav>
+            {pages.map(([label, Icon]) => (
+              <button
+                key={label}
+                onClick={() => {
+                  go(label);
+                  open(undefined);
+                }}
+                aria-current={page === label ? "page" : undefined}
+              >
+                <Icon size={17} />
+                {label}
+              </button>
+            ))}
+          </nav>
+          <span className="profile">{data.profile}</span>
+        </div>
+      </header>
+      <main className="frame">
+        {error && <div role="alert">{error}</div>}
+        {offline && (
+          <div className="offline" role="status">
+            <CloudOff size={16} />
+            {data.status === "invalid"
+              ? "Verification failed"
+              : "Offline"} · {time(data.lastSuccess)}
+            <Button variant="outline" onClick={refresh}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {current ? (
+          <Product
+            key={current.id}
+            p={current}
+            run={run}
+            back={() => open(undefined)}
+            favorite={favorite}
+          />
+        ) : (
+          <>
+            <div className="title">
+              <h1>{page}</h1>
+              <button
+                onClick={refresh}
+                disabled={loading}
+                aria-label="Refresh catalog"
+                className="status"
+              >
+                <RefreshCw
+                  className={loading ? "animate-spin" : ""}
+                  size={15}
+                />
+                {loading
+                  ? "Checking catalog…"
+                  : data.status === "verified"
+                    ? "Catalog verified"
+                    : "Refresh catalog"}
+              </button>
+            </div>
+            {page === "Settings" ? (
+              <Settings run={run} data={data} refresh={refresh} />
+            ) : !data.products.length ? (
+              <div className="empty">
+                <LibraryBig size={38} />
+                <h2>
+                  {loading ? "Opening your library…" : "No catalog available"}
+                </h2>
+                <p>
+                  Connect to the fixture service to discover games, applications
+                  and plugins.
+                </p>
+                {!offline && (
+                  <Button disabled={loading} onClick={refresh}>
+                    Retry
+                  </Button>
+                )}
+              </div>
+            ) : page === "Library" ? (
+              <Library {...browse} />
+            ) : (
+              <Discover {...browse} />
+            )}
+          </>
+        )}
+      </main>
+    </>
+  );
+}

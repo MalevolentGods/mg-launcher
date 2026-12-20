@@ -1,0 +1,15 @@
+[package]
+name = "mg-fixture-gain"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vst3 = "=0.3.0"
+
+[[bin]]
+name = "mg-gain-probe"
+path = "src/main.rs"

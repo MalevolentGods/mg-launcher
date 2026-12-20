@@ -1,0 +1,66 @@
+#[cfg(not(debug_assertions))]
+compile_error!("Fixtures cannot be included in a release build");
+
+use std::path::Path;
+pub const KEY: &str = "SizEqR4/yrtyZGTGHvJoKQW5EsLFD42CKCBGVplP0r8=";
+pub const TITLE: &str = "MG Launcher · Isolated test profile";
+pub struct Profile(std::path::PathBuf);
+impl Profile {
+    pub fn new(identifier: &str) -> std::io::Result<Self> {
+        if identifier != "com.malevolentgods.launcher.fixtures" {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(Self(session()?))
+    }
+    pub fn allows(&self, dest: &Path, key: &str) -> bool {
+        key == KEY
+            && dest
+                .canonicalize()
+                .is_ok_and(|p| self.0.canonicalize().is_ok_and(|base| p.starts_with(base)))
+    }
+    pub fn root(&self) -> &Path {
+        &self.0
+    }
+}
+#[test]
+fn isolated_only() {
+    assert!(Profile::new("live").is_err());
+    let tmp = tempfile::tempdir().unwrap();
+    let p = Profile(tmp.path().to_owned());
+    assert!(p.allows(p.root(), KEY));
+    assert!(!p.allows(p.root(), "other"));
+    assert!(!p.allows(p.root().parent().unwrap(), KEY));
+}
+
+/// Keep one disposable profile per development workspace across app restarts.
+pub fn session() -> std::io::Result<std::path::PathBuf> {
+    use std::fs;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../artifacts/fixtures");
+    let manifest = fs::read(dir.join("manifest.json"))?;
+    let id_file = dir.join(format!("session-{}", catalog::sha(&manifest)));
+    let id = if id_file.try_exists()? {
+        fs::read_to_string(&id_file)?
+            .parse::<uuid::Uuid>()
+            .map_err(|_| std::io::ErrorKind::InvalidData)?
+    } else {
+        let id = uuid::Uuid::new_v4();
+        fs::write(&id_file, id.to_string())?;
+        id
+    };
+    let path = std::env::temp_dir()
+        .canonicalize()?
+        .join(format!("mg-launcher-{id}"));
+    if !path.try_exists()? {
+        let builder = &mut fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&path)?;
+    }
+    if path.symlink_metadata()?.is_symlink() || path.canonicalize()? != path {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(path)
+}

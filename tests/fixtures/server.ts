@@ -1,0 +1,95 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { packages } from "./portable.ts";
+import { epoch, sha, vectors, type Packages } from "./catalog.ts";
+
+const defaults = () => ({
+  version: 1,
+  now: epoch,
+  offline: false,
+  withdraw: false,
+  status: 0,
+  range: true,
+  corrupt: false,
+  interrupt: false,
+});
+export async function serve(port = 1432, files: Packages = {}) {
+  const state = defaults();
+  const server = createServer((req, res) => {
+    const fail = (code: number) => {
+      res.writeHead(code, { "Retry-After": "60" });
+      res.end();
+    };
+    if (req.method !== "GET") return fail(405);
+    if (state.offline || state.status)
+      return fail(state.offline ? 503 : state.status);
+    const { assets, valid } = vectors(
+      state.version,
+      state.now,
+      state.withdraw,
+      files,
+    );
+    const path = req.url?.slice(1) ?? "";
+    const catalog = path === "catalog-v1.json";
+    if (!catalog && !Object.hasOwn(assets, path)) return fail(404);
+    let body = catalog ? Buffer.from(JSON.stringify(valid)) : assets[path];
+    const etag = '"' + sha(body) + '"';
+    res.setHeader("ETag", etag);
+    if (req.headers["if-none-match"] === etag) return fail(304);
+    if (!catalog && state.corrupt) body[0] ^= 1;
+    if (
+      state.range &&
+      req.headers.range &&
+      (!req.headers["if-range"] || req.headers["if-range"] === etag)
+    ) {
+      const match = /^bytes=(\d+)-$/.exec(req.headers.range);
+      if (!match || +match[1] >= body.length) return fail(416);
+      const start = +match[1];
+      res.statusCode = 206;
+      res.setHeader(
+        "Content-Range",
+        `bytes ${start}-${body.length - 1}/${body.length}`,
+      );
+      body = body.subarray(start);
+    }
+    res.setHeader("Content-Length", body.length);
+    if (!catalog && state.interrupt) {
+      res.write(body.subarray(0, 2));
+      res.destroy();
+      return;
+    }
+    res.end(body);
+  });
+  server.listen(port, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw Error("Missing fixture address");
+  return { server, state, url: "http://127.0.0.1:" + address.port };
+}
+if (import.meta.main) {
+  const { state, url } = await serve(1432, packages());
+  console.log(
+    "Fixture only",
+    url,
+    "Enter 1/2/3, day, reset, status 429 (0 clears) or toggle offline, withdraw, corrupt, interrupt, range",
+  );
+  createInterface({ input: process.stdin }).on("line", (line) => {
+    if (line === "reset") Object.assign(state, defaults());
+    else if (line === "day") state.now += 86400000;
+    else if (/^[123]$/.test(line)) state.version = Number(line);
+    else if (/^status (0|[45]\d\d)$/.test(line))
+      state.status = Number(line.split(" ")[1]);
+    else
+      for (const flag of [
+        "offline",
+        "withdraw",
+        "corrupt",
+        "interrupt",
+        "range",
+      ] as const)
+        if (line === flag) state[flag] = !state[flag];
+    console.log(state);
+  });
+}
