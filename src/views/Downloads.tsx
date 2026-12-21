@@ -66,6 +66,7 @@ export function Downloads({
           )}
           {!restored &&
             !recovery &&
+            op.phase !== "waiting" &&
             op.total > 0 &&
             (op.bytes > 0 || !["cancelled", "failed"].includes(op.phase)) && (
               <>

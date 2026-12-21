@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  copyFileSync,
   createReadStream,
   existsSync,
   mkdirSync,
@@ -21,6 +22,8 @@ import assert from "node:assert/strict";
 import { unzipSync } from "fflate";
 import { envelope, sha, vectors } from "./catalog.ts";
 import { serve } from "./server.ts";
+import { panel } from "./panel.ts";
+import { sessionControls } from "./usability.ts";
 import { scaleCatalog } from "./scale.ts";
 import { packages, target } from "./portable.ts";
 
@@ -116,17 +119,37 @@ function prepare(dir: string, large: boolean) {
     catalog: Buffer.from(JSON.stringify(envelope(root))),
   };
 }
-async function exercise(id: string, phase: string) {
+async function exercise(
+  id: string,
+  phase: string,
+  onStep?: (step: string) => Promise<void>,
+) {
   const start = performance.now();
   const app = spawn(desktop, [], {
-    env: { ...process.env, MG_DESKTOP_TEST_ID: id, MG_DESKTOP_PHASE: phase },
+    env: {
+      ...process.env,
+      MG_DESKTOP_TEST_ID: id,
+      MG_DESKTOP_PHASE: phase,
+      ...(onStep ? { MG_SMOKE_SESSION: "1" } : {}),
+    },
     stdio: ["ignore", "pipe", "inherit"],
     timeout: 480000,
   });
   let output = "";
   let elapsed = 0;
+  const steps = ["installed", "waiting"];
   app.stdout.on("data", (b) => {
     output += b.toString();
+    if (
+      onStep &&
+      steps.length &&
+      output.includes("Desktop READY " + steps[0])
+    ) {
+      void onStep(steps.shift()!).catch((error) => {
+        console.error(error);
+        app.kill();
+      });
+    }
     const marker = ["warm", "populated"].includes(phase)
       ? "Desktop READY " + phase
       : "Desktop PASS ";
@@ -173,6 +196,8 @@ export async function exerciseTransfers(large: boolean) {
   const dir = join(tmpdir(), "mg-desktop-" + id);
   mkdirSync(dir, { mode: 0o700 });
   const requests: { part: number; offset: number }[] = [];
+  const network = large && process.argv.includes("--network");
+  let fault = "";
   let corrupt = large;
   let checks = 0;
   try {
@@ -230,6 +255,14 @@ export async function exerciseTransfers(large: boolean) {
       });
       requests.push({ part: part.index, offset });
       console.log("GET", part.index, offset);
+      if (part.index === 1 && fault === "outage") {
+        res.writeHead(503).end();
+        return;
+      }
+      if (part.index === 1 && fault === "throttle") {
+        res.writeHead(429, { "Retry-After": "5" }).end();
+        return;
+      }
       if (range)
         res.setHeader(
           "Content-Range",
@@ -245,6 +278,22 @@ export async function exerciseTransfers(large: boolean) {
         res.write(Buffer.from([1]));
         start++;
       }
+      if (part.index === 1 && fault === "drop") {
+        // Send a short, uneven body while advertising the entire remaining part.
+        const burst = 2 ** 20;
+        for (let i = 0; i < 12; i++) {
+          const chunk = createReadStream(archive, {
+            start: start + i * burst,
+            end: start + (i + 1) * burst - 1,
+          });
+          for await (const bytes of chunk) {
+            if (!res.write(bytes)) await once(res, "drain");
+          }
+          await delay(i % 2 ? 90 : 15);
+        }
+        res.destroy();
+        return;
+      }
       const stream = createReadStream(archive, {
         start,
         end: part.index * gib + part.bytes - 1,
@@ -259,8 +308,11 @@ export async function exerciseTransfers(large: boolean) {
     server.listen(1433, "127.0.0.1");
     await once(server, "listening");
     const read = (sql: string) => {
-      const db = new DatabaseSync(join(dir, "library.db"), { readOnly: true });
+      // Abrupt WebView exit can leave a hot rollback journal. Allow SQLite
+      // to recover this disposable database while keeping probes query-only.
+      const db = new DatabaseSync(join(dir, "library.db"));
       try {
+        db.exec("PRAGMA query_only=ON");
         return db.prepare(sql).all();
       } finally {
         db.close();
@@ -317,18 +369,66 @@ export async function exerciseTransfers(large: boolean) {
         assert(
           Number(second.received) > gib && Number(second.received) < 2 * gib,
         );
-        await exercise(id, "retry");
-        assert.equal(checks, 4);
+        const failures: { error: string; received: number }[] = [];
+        if (network) {
+          let checkpoint = Number(second.received);
+          let offlineSince = 0;
+          for (const [phase, error] of [
+            ["drop", "interrupted"],
+            ["outage", "offline"],
+            ["outage", "offline"],
+            ["throttle", "throttled"],
+          ]) {
+            fault = phase;
+            if (phase === "outage" && offlineSince) await delay(60000);
+            await exercise(id, phase);
+            const current = progress();
+            assert.equal(current.id, second.id);
+            assert.equal(current.token, second.token);
+            assert.equal(current.phase, "failed");
+            assert.equal(installed().length, 0);
+            assert(!existsSync(join(dir, "Library", build.rootName)));
+            const saved = read(
+              "SELECT error,next_try FROM operations JOIN queue_state ON operations.id=queue_state.operation WHERE product='fixture-score'",
+            )[0];
+            assert.equal(saved.error, error);
+            if (phase === "drop") {
+              assert(
+                Number(current.received) > checkpoint &&
+                  Number(current.received) <= checkpoint + 12 * 2 ** 20,
+              );
+              checkpoint = Number(current.received);
+              await verifyPrefix(current);
+            }
+            assert.equal(current.received, checkpoint);
+            if (phase === "outage") offlineSince ||= performance.now();
+            if (phase === "throttle") {
+              assert(performance.now() - offlineSince >= 60000);
+              const waitMs = Number(saved.next_try) * 1000 - Date.now();
+              assert(waitMs > 0 && waitMs <= 5000);
+              await delay(waitMs + 100);
+            }
+            failures.push({ error, received: checkpoint });
+          }
+          fault = "";
+        }
+        await exercise(id, network ? "recover" : "retry");
+        assert.equal(checks, 4 + failures.length);
         const history = read(
-          "SELECT phase,received FROM prior_attempts WHERE operation=(SELECT id FROM operations WHERE product='fixture-score') ORDER BY attempt",
+          "SELECT phase,received,error FROM prior_attempts WHERE operation=(SELECT id FROM operations WHERE product='fixture-score') ORDER BY attempt",
         );
         assert.deepEqual(
           history.map((r) => [r.phase, r.received]),
           [
             ["paused", first.received],
             ["paused", second.received],
+            ...failures.map((f) => ["failed", f.received]),
             ["failed", 2 * gib],
           ],
+        );
+        assert.deepEqual(
+          history.slice(2, -1).map((r) => r.error),
+          failures.map((f) => f.error),
         );
         assert.equal(installed()[0].token, first.token);
         assert.deepEqual(requests, [
@@ -336,6 +436,7 @@ export async function exerciseTransfers(large: boolean) {
           { part: 0, offset: Number(first.received) },
           { part: 1, offset: 0 },
           { part: 1, offset: Number(second.received) - gib },
+          ...failures.map((f) => ({ part: 1, offset: f.received - gib })),
           { part: 2, offset: 0 },
           { part: 2, offset: 0 },
         ]);
@@ -343,7 +444,7 @@ export async function exerciseTransfers(large: boolean) {
           read(
             "SELECT attempt FROM queue_state WHERE operation=(SELECT id FROM operations WHERE product='fixture-score')",
           )[0].attempt,
-          3,
+          3 + failures.length,
         );
       } else await exercise(id, "small");
       console.log(
@@ -436,6 +537,43 @@ async function warmStarts(populated = false) {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 }
+async function rehearse() {
+  const id = randomUUID();
+  const dir = join(tmpdir(), "mg-desktop-" + id);
+  const { server, state } = await serve(1433, files);
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+    try {
+      copyFileSync(
+        "artifacts/fixtures/manifest.json",
+        join(dir, "manifest.json"),
+      );
+      const control = sessionControls(state);
+      const ui = await panel(
+        dir,
+        true,
+        () => {},
+        (action) => control(dir, action),
+      );
+      try {
+        const { drive } = await import("./panel-rehearsal.js");
+        await drive(ui.url, (signal) => exercise(id, "walk", signal));
+        const text = readFileSync(join(dir, "smoke-tests.md"), "utf8");
+        assert.match(text, /Rehearsal only/);
+        assert.match(text, /Install Gain \| Yes \| No/);
+      } finally {
+        ui.close();
+      }
+      console.log("Rehearsal only. Participant answers and scores pending.");
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 export async function desktopTransfers() {
   execFileSync(
     "cargo",
@@ -458,6 +596,7 @@ export async function desktopTransfers() {
       },
     },
   );
+  if (process.argv.includes("--rehearse")) return rehearse();
   execFileSync(
     "cargo",
     [
@@ -474,9 +613,13 @@ export async function desktopTransfers() {
     { stdio: "inherit" },
   );
   console.log("Desktop SHA-256", await digest(desktop));
+  if (process.argv.includes("--network")) return exerciseTransfers(true);
   if (!process.argv.includes("--warm-only")) {
     await exerciseTransfers(false);
     await exerciseTransfers(true);
   }
   await warmStarts(process.argv.includes("--populated"));
 }
+
+if (import.meta.main && process.argv.includes("--rehearse"))
+  await desktopTransfers();

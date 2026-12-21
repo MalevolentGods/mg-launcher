@@ -40,6 +40,23 @@ pub fn run() {
                 let profile = fixtures::Profile::new(&app.config().identifier)?;
                 let desktop = commands::library::Desktop::open(profile.root().to_owned())?;
                 app.manage(desktop.with_updater(updater::client(app.handle())?));
+                // Only supervised fixtures receive a mid-session catalog change.
+                if std::env::var("MG_SMOKE_SESSION").as_deref() == Ok("1") {
+                    let handle = app.handle().clone();
+                    let marker = profile.root().join("fixture-gain.busy");
+                    tauri::async_runtime::spawn(async move {
+                        let tick = std::time::Duration::from_millis(200);
+                        while !marker.is_file() {
+                            tokio::time::sleep(tick).await;
+                        }
+                        let desktop = handle.state::<commands::library::Desktop>();
+                        let _ = desktop.handle(protocol::Request::Refresh {}).await;
+                        while marker.is_file() {
+                            tokio::time::sleep(tick).await;
+                        }
+                        let _ = desktop.gain_host_released().await;
+                    });
+                }
                 builder.title(fixtures::TITLE)
             };
             // Only the separate debug exercise binary drives the rendered UI.
@@ -69,7 +86,7 @@ pub fn run() {
                                 review::mark("ready");
                             }
                             println!("Desktop {result}");
-                            if matches!(result, "READY warm" | "READY populated") {
+                            if result.starts_with("READY ") {
                                 return;
                             }
                             #[cfg(windows)]

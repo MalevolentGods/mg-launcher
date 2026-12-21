@@ -523,6 +523,81 @@ window.addEventListener("DOMContentLoaded", async () => {
       details.open = true;
       if (!details.querySelector('[role="status"][aria-atomic=true]'))
         throw Error("History lacks status semantics");
+    } else if (phase === "walk") {
+      await wait("verified", () => button("Catalog verified"));
+      if (
+        document.querySelector(".profile")?.textContent !==
+        "Isolated test profile"
+      )
+        throw Error("Missing isolation indicator");
+      const gain = () =>
+        document.querySelector('[data-product="fixture-gain"]');
+      const pending = () =>
+        document.querySelector(
+          '.downloads section[aria-label="Gain"][data-phase="waiting"]',
+        );
+      {
+        (
+          await wait("Gain", () =>
+            [...document.querySelectorAll("button.tile")].find(
+              (b) => b.querySelector("strong")?.textContent === "Gain",
+            ),
+          )
+        ).click();
+        await wait("Gain parts", () => document.querySelector(".parts"));
+        await click("Install");
+        const dialog = await wait("confirmation", () =>
+          document.querySelector("dialog[open]"),
+        );
+        const parts = dialog.querySelector("dd").textContent.split(", ").sort();
+        if (
+          parts.join(",") !== "Factory presets,VST3" ||
+          !dialog.textContent.includes("No administrator access") ||
+          document.activeElement !== button("Cancel", dialog)
+        )
+          throw Error("Unexpected confirmation " + parts);
+        await click("Confirm install");
+        await wait("Gain installed", () => button("Manage"));
+        await wait("version one", () =>
+          document.body.textContent.includes("Installed · 1.0.0"),
+        );
+        if (button("Update")) throw Error("Premature update");
+        document.title = "MGTEST READY installed";
+        await click("Update");
+        await click("Confirm update");
+        await click("Downloads");
+        await wait(
+          "host delay",
+          () =>
+            pending()?.textContent.includes(
+              "A simulated music app is using Gain. The update can’t start until that app closes.",
+            ) &&
+            pending().textContent.includes("then choose Retry") &&
+            !pending().querySelector("progress") &&
+            button("Retry", pending()),
+        );
+        document.title = "MGTEST READY waiting";
+        await wait("host release", () =>
+          pending()?.textContent.includes(
+            "The music app has closed. Choose Retry to update Gain.",
+          ),
+        );
+        await click("Retry", pending);
+        await wait("completed update", () =>
+          [
+            ...document.querySelectorAll(
+              '.history section[aria-label="Gain"][data-phase="complete"]',
+            ),
+          ].some((r) => r.textContent.includes("update")),
+        );
+        await click("Library");
+        await wait(
+          "version two",
+          () =>
+            gain()?.textContent.includes("Installed · 2.0.0") &&
+            button("Manage", gain()),
+        );
+      }
     } else if (phase === "pause" || phase === "small") {
       await click("Score");
       await install();
@@ -555,9 +630,34 @@ window.addEventListener("DOMContentLoaded", async () => {
         await click("Pause", () => row());
         await wait("paused", () => row()?.textContent.includes("paused"));
       }
-    } else if (phase === "interrupt" || phase === "retry") {
+    } else if (["drop", "outage", "throttle"].includes(phase)) {
+      await wait("verified", () => button("Catalog verified"));
       await click("Downloads");
-      await click("Resume", () => row());
+      await wait("saved download", () => row());
+      const attempt = row().querySelector("small").textContent;
+      await click(phase === "drop" ? "Resume" : "Retry", () => row());
+      const message = {
+        drop: "Transfer interrupted. Choose Retry",
+        outage: "service is offline",
+        throttle: "Retry after",
+      }[phase];
+      await wait(
+        message,
+        () =>
+          row()?.dataset.phase === "failed" &&
+          row().querySelector("small").textContent !== attempt &&
+          row().textContent.includes(message) &&
+          button("Retry", row()),
+      );
+      if (phase === "throttle") {
+        await click("Retry", () => row());
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        if (!row()?.textContent.includes("Retry after"))
+          throw Error("early retry bypassed delay");
+      }
+    } else if (["interrupt", "retry", "recover"].includes(phase)) {
+      await click("Downloads");
+      await click(phase === "recover" ? "Retry" : "Resume", () => row());
       if (phase === "interrupt") {
         await wait(
           "second part",

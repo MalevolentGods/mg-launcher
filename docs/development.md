@@ -142,6 +142,17 @@ navigation with a stalled catalog. Use
 `npm run test:large` separately exercises file-based streaming and
 inventory checks with 6 GiB of temporary space.
 
+Run `npm run test:network` with the same desktop prerequisites for the
+extended loopback case. During part two of the three-part Score download,
+the server sends 12 MiB in uneven bursts and drops the connection.
+It returns 503 on two attempts at least a minute apart, then 429 with a
+five-second Retry-After. The runner checks that an early Retry makes no
+request, the saved prefix and operation survive restarts, and no partial
+installation appears. It checks the exact HTTP ranges and attempt history,
+rejects a corrupt final part, and verifies the full archive and reopened
+installation. Look for `Verified live inventory after restart` and exit
+status zero. This standalone test omits the warm startup benchmark.
+
 The launcher rehearsal verifies two signed text payloads, then changes a
 profile-local version record. No system installer runs.
 
@@ -245,6 +256,13 @@ npm run test:regression -- desktop
   retained generations, ownership and completed operation count. It reopens
   the database before deleting the temporary profile. The test process
   needs permission to read its own memory via ps or PowerShell.
+  Use `npm run test:soak:long` separately for 120 cycles (600 operations).
+  Both lengths save samples after cycle one and every fourth cycle to
+  `artifacts/regression/<platform>/soak-<cycles>.json` on success. Check
+  the completion timestamp. Resident bytes cover the Rust test process.
+  Logical profile bytes include the database, journal sidecars and retained
+  operation history. Peak disk bytes are sampled after update and uninstall.
+  These observations do not establish a memory or disk ceiling.
 - **Desktop** runs the two-size review below, checks control names, current
   navigation, focus restoration, IDs and capture dimensions, then searches
   a 100-product Library and times two sets of 20 warm launches with a stalled
@@ -376,7 +394,7 @@ journey tests a second blocked restart, stale uninstall retry after reinstall
 and a backup altered between rollback preview and confirmation. It sets
 an 8 MiB Rust worker stack for the debug test processes.
 
-For first-use sessions follow the [facilitator guide](release/usability-fixtures.md).
+For supervised Gain smoke tests follow the [facilitator guide](release/usability-fixtures.md).
 The interactive command `npm run test:usability` needs a signed-in desktop
 and a participant. Automated runs test the facilitator controls separately
 and never create a human acceptance record.

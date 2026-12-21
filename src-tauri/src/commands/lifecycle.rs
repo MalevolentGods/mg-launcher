@@ -686,7 +686,7 @@ async fn lifecycle() {
             let q = preview(d, GAIN, "update", json!({})).await.unwrap();
             let op = submit(d, &q).await.unwrap();
             for (state, reason) in [
-                ("host", "host"),
+                ("host", "simulated music app is using Gain"),
                 ("scanner", "scanner"),
                 ("unknown", "verify"),
             ] {
@@ -1107,7 +1107,11 @@ async fn repeated_lifecycle() {
     .unwrap();
     let mut peak = disk_bytes(&profile);
     let start = std::time::Instant::now();
-    for cycle in 1..=24 {
+    let cycles = match std::env::var("MG_SOAK_CYCLES").as_deref() {
+        Ok("120") => 120,
+        _ => 24,
+    };
+    for cycle in 1..=cycles {
         change(&d, UTILITY, "install", json!({})).await;
         assert_eq!(item(&d, UTILITY).await["installed"], "2.0.0");
         change(&d, UTILITY, "restore", json!({"releaseId":201})).await;
@@ -1167,8 +1171,16 @@ async fn repeated_lifecycle() {
         let disk = disk_bytes(&profile);
         peak = peak.max(disk);
         if cycle == 1 || cycle % 4 == 0 {
+            let database = fs::metadata(profile.join("library.db")).unwrap().len();
+            let mut sidecars = 0;
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let file = profile.join(format!("library.db{suffix}"));
+                if file.try_exists().unwrap() {
+                    sidecars += file.metadata().unwrap().len();
+                }
+            }
             println!(
-                "SOAK {cycle} {} {disk} {peak} {}",
+                "SOAK {cycle} {} {disk} {peak} {} {database} {sidecars}",
                 resident_bytes(),
                 start.elapsed().as_millis()
             );

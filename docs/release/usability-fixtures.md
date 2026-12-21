@@ -1,65 +1,50 @@
-# First-use fixture walkthrough
+# Gain smoke test
 
-Run separately with a first-time participant on Apple Silicon and on
-Windows x64. Use an ordinary signed-in session and a fresh run per person.
-Keep the terminal and scoring notes out of sight. Use no real files, plugin
-locations, host applications or administrator prompts. Stop if the isolated
-test profile indicator is missing. Use the pinned development tools with
-port 1432 free and run `npm run test:usability` from the repository root.
+Double-click **Start Usability.command** on Mac or **Start Usability.cmd**
+on Windows in the prepared checkout. Keep the terminal and browser on
+the facilitator's screen. Click **Start launcher**. Only show the launcher
+to the participant. Stop if the “Isolated test profile” indicator is missing.
 
-## Participant tasks
+## Run the four checks
 
-Read one prompt at a time. Allow the participant to work unassisted. Record
-their first answer before asking the next question. Avoid explaining the UI.
+| Step | Ask the participant | What to look for |
+| --- | --- | --- |
+| Install | “Can you install Gain?” | The app shows Gain 1.0.0 installed. |
+| Find the update | “Can you find an update for Gain?” | First click **Offer update + simulate busy host** in the panel. Update should appear on the open Gain page within a few seconds. |
+| Understand the delay | “Try the update. What happened?” | After confirmation, Downloads explains that a simulated music app is using Gain. The download has not started. Can they explain the delay? |
+| Retry | “Can you finish the update now?” | Click **Release host**. Downloads confirms the music app has closed. They choose Retry. Library shows Gain 2.0.0 installed. |
 
-1. “Find Gain and prepare to install it. Stop at the confirmation screen.
-   What will be installed if you continue?”
-2. “Complete the installation.” Wait for the facilitator setup below.
-   “Check the catalog for changes and try to update Gain. What happened
-   and why?”
-3. “Where would you go and what would you do to continue?”
+No real host or plugin location is involved. The panel offers version 2
+and simulates the delay. The participant starts the update. If the offer
+doesn't appear, mark the second check **No** before trying a manual
+catalog refresh from Library. You can stop and save at any step.
 
-## Facilitator notes
+## Record results
 
-Record the visible component list on confirmation, including any optional
-changes. After installation completes, enter `hold` in the terminal. Wait
-for `held` before the second part of prompt 2. This creates a simulated host
-marker and offers version 2. The participant must initiate the update.
-Keep the marker until the first answers are recorded. If the participant
-gets stuck, record where and count the answer as unassisted only if no
-hint was given. Enter `clear` and wait for `released`. Ask the participant to
-continue. Check that the installed version becomes 2.0.0. Quit the app
-normally to clean up the temporary session. Start a new run to repeat.
+- **Did it work?** Choose Yes if the app behaved as expected, No if it failed.
+- **Did they understand?** Choose Yes if they understood without help,
+  No if they were confused or needed a hint.
+- Leave either answer **Skipped** if you couldn't judge it. For example,
+  if the Update button never appeared, the app failed the check and you
+  can skip judging the participant's understanding.
 
-Score one point for each exact match in meaning with the displayed state.
-The first answer should cover all selected components and exclude unselected
-ones. The second should identify a busy test host. The third should locate
-the delayed Gain item in Downloads and identify Retry after the host closes.
-Record failures even if later attempts succeed. Require 3/3 on each platform.
-Do not count a facilitator rehearsal as participant evidence.
+Click **Save smoke test** once before quitting. Keep the panel open until
+it confirms the save. Start a fresh session for each person. No free text
+or technical details are required. The platform and OS are recorded locally.
 
-## Separate accessibility pass
+## Local reports and rehearsal
 
-After the uncoached questions, repeat in a fresh session. Use the keyboard
-to reach Gain, inspect the preview, cancel and reopen it, then finish the
-install. Check Tab and Shift+Tab order, visible focus, Enter and Space,
-initial focus on Cancel and return to the trigger. Check that busy, retry
-and completion states are understandable without color. Record any clipped
-text at 800 × 560 and 1152 × 768. When available, record VoiceOver or
-Narrator announcements for the dialog, progress and status. Mark checks
-that were skipped as untested.
+Each machine writes results under `artifacts/story/smoke-tests/` and
+generates `artifacts/story/smoke-tests.md`. To combine results, copy the
+Windows JSON files into the Mac smoke-tests folder without renaming them
+and run `npm run usability:report` with the pinned tools. The smoke checks
+are separate from the detailed first-use evidence for T128. Existing
+`observations/` files and `usability.md` are left alone.
 
-## Blank observation record
-
-Keep raw notes local. Do not include personal identifiers or file paths.
-Use one copy per platform. Only completed observations belong in
-`artifacts/story/usability.md` for review against T128.
-
-- Platform, OS, fixture revision and window size
-- First use confirmed and no coaching confirmed
-- Selected components shown / answer / score
-- Delay shown / answer / score
-- Continuation shown / answer / score
-- First obstacle, hints given, outcome after release and final version
-- Keyboard, assistive technology and scaling observations
-- Total out of three and follow-up issues
+The launchers use cached dependencies offline. Leave port 1432 free for
+live sessions. If the panel doesn't open, use the private address printed
+in the terminal. For automated rehearsal, free port 1433 and run
+`./"Start Usability.command" --rehearse` on Mac or
+`call "Start Usability.cmd" --rehearse` in Command Prompt on Windows.
+The rehearsal drives the facilitator panel in jsdom and the launcher
+in one desktop WebView session. Its synthetic report is temporary.

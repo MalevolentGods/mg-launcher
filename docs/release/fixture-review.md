@@ -181,6 +181,42 @@ the accessibility simulation are documented in the
 The automated checks provide no VoiceOver or Narrator listening evidence
 and do not satisfy the first-time participant requirement.
 
+## Extended fixture checks
+
+The separate 120-cycle run completed 600 operations on each platform.
+All 31 post-uninstall samples on each machine contained the SQLite database
+and eight bytes outside it, matching the preserved personal file. No
+managed payloads remained. The launcher reopened the database before
+removing its temporary profile.
+
+| Measurement | Apple Silicon | Zeus x64 |
+| --- | ---: | ---: |
+| Worker memory at cycle 1 | 28.1 MiB | 18.3 MiB |
+| Worker memory at cycle 120 | 30.8 MiB | 21.2 MiB |
+| Database at cycle 1 | 360 KiB | 360 KiB |
+| Database at cycle 120 | 1304 KiB | 1284 KiB |
+| Highest sampled profile size | 2.41 MiB | 5.81 MiB |
+
+Worker memory increased alongside retained operation history. The run
+does not isolate the cause or establish a steady-state memory bound.
+
+Both desktop runs resumed the second part of a greater-than-2-GiB
+archive after a dropped connection, two 503 responses a minute apart
+and a 429 delay. An early retry produced no extra request. The launcher
+rejected a corrupt final part, then verified the archive and installation
+after recovery. The Mac probe needed SQLite rollback journal recovery
+after forced exit. The repeat passed with query-only probes on a writable
+fixture connection.
+
+Both [Gain smoke tests](usability-fixtures.md) ran in a single desktop
+WebView per platform. The driver installed version 1, stayed on the Gain
+page and waited for Update without a restart or manual catalog refresh.
+It verified the test host delay in Downloads, retried after release and
+checked that Library showed 2.0.0. The facilitator panel ran in jsdom.
+Synthetic responses verified separate functionality and understanding
+ratings. The report was deleted with the disposable profile. T128 remains
+open for uncoached participant evidence.
+
 ## Security findings
 
 | Boundary | Review and evidence | Remaining risk |

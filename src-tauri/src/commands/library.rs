@@ -47,7 +47,7 @@ fn now() -> u64 {
 fn fail(code: Code) -> Failure {
     let message = match code {
         Code::Throttled => "The source requested a delay. Retry later.",
-        Code::Interrupted => "Transfer interrupted. Resume from Downloads.",
+        Code::Interrupted => "Transfer interrupted. Choose Retry in Downloads.",
         Code::AccessDenied => "Choose a folder inside this test profile.",
         Code::StaleQuote => "The preview has changed. Review it again.",
         Code::Busy => "This product is already running.",

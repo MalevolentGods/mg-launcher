@@ -461,6 +461,24 @@ impl Session {
         )
     }
 }
+const HOST_BUSY: &str = "Close the test host, then retry.";
+const GAIN_IN_USE: &str = "A simulated music app is using Gain. The update can’t start until that app closes. Wait for the facilitator to close it, then choose Retry.";
+
+impl Desktop {
+    pub(crate) async fn gain_host_released(&self) -> Result<()> {
+        let mut s = self.session.lock().await;
+        if obstruction(&s.profile, "fixture-gain").is_none()
+            && s.db.conn().execute(
+                "UPDATE operations SET guidance=? WHERE product='fixture-gain' AND action='update' AND phase='waiting' AND error='busy' AND guidance=?",
+                params!["The music app has closed. Choose Retry to update Gain.", GAIN_IN_USE],
+            )? > 0
+        {
+            s.emit();
+        }
+        Ok(())
+    }
+}
+
 // Only simulated host state lives here. Unknown or inaccessible observations
 // defer writes and never supply text, commands or paths to the renderer.
 fn obstruction(profile: &Path, id: &str) -> Option<&'static str> {
@@ -480,7 +498,7 @@ fn obstruction(profile: &Path, id: &str) -> Option<&'static str> {
         return unknown;
     }
     match state.as_slice() {
-        b"host" => Some("Close the test host, then retry."),
+        b"host" => Some(HOST_BUSY),
         b"scanner" => Some("Wait for the test scanner to finish, then retry."),
         _ => unknown,
     }
@@ -652,8 +670,13 @@ impl Desktop {
             let guidance = if matches!(e.code, Code::IntegrityFailure) {
                 "Verification failed. Nothing from this download was installed. Retry to download a fresh copy. If it fails again, cancel and refresh the catalog."
             } else if busy {
-                obstruction(&s.profile, &i.id)
-                    .unwrap_or("Close the running test application and retry.")
+                match obstruction(&s.profile, &i.id) {
+                    Some(HOST_BUSY) if i.id == "fixture-gain" && i.action == "update" => {
+                        GAIN_IN_USE
+                    }
+                    Some(message) => message,
+                    None => "Close the running test application and retry.",
+                }
             } else {
                 e.message
             };

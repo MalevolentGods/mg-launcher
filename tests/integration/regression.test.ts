@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { facilitator } from "../fixtures/usability.ts";
 import { warmMemory, warmStages } from "../fixtures/measurements.ts";
 test("facilitator holds one disposable session and releases it without resetting progress", () => {
@@ -22,6 +23,15 @@ test("facilitator holds one disposable session and releases it without resetting
     assert.match(control("hold"), /Waiting/);
     const root = join(dir, "mg-launcher-" + randomUUID());
     mkdirSync(root);
+    const db = new DatabaseSync(join(root, "library.db"));
+    db.exec(
+      "CREATE TABLE installations(product TEXT, version TEXT, health TEXT)",
+    );
+    assert.equal(control("hold"), "install");
+    db.exec(
+      "INSERT INTO installations VALUES ('fixture-gain','1.0.0','ready')",
+    );
+    db.close();
     const marker = join(root, "fixture-gain.busy");
     writeFileSync(marker, "scanner");
     assert.throws(() => control("hold"));
