@@ -22,9 +22,9 @@ if test -e artifacts/regression/darwin/running || lsof -nP -iTCP:1432 -sTCP:LIST
   exit 1
 fi
 remote 'powershell -NoProfile -Command "if ((Test-Path artifacts/regression/win32/running) -or (Get-NetTCPConnection -State Listen -LocalPort 1432 -ErrorAction SilentlyContinue)) {throw \"Windows busy\"}"'
-# Limit the Windows overlay to tracked test inputs, plus the new runner on its first run.
+# Sync only tracked test inputs and the gallery measurement source under review.
 git ls-files -z -- .cargo .nvmrc package*.json rust-toolchain.toml *.config.* tsconfig.json index.html components.json src src-tauri tests distribution/templates docs/release specs/001-mg-launcher/tasks.md > "$out/inputs"
-printf 'tests/fixtures/overnight.cmd\0' >> "$out/inputs"
+git ls-files -z --others --exclude-standard -- src-tauri/crates/catalog/examples/review_progress.rs >> "$out/inputs"
 tar -cf - --null -T "$out/inputs" | remote 'tar.exe xf -'
 encoded=$({ echo "\$pair='$pair'"; cat tests/fixtures/overnight.ps1; } | iconv -f UTF-8 -t UTF-16LE | base64 | tr -d '\n')
 remote "powershell -NoProfile -EncodedCommand $encoded" >"$out/windows.log" 2>&1 &

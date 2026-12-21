@@ -437,7 +437,10 @@ Only the scripted review suppresses pointer hover and CSS transitions,
 uses a fixed last-check timestamp and displays a fixture rate of 64 KiB/s.
 The local server stops sending at 256 KiB until the review pauses the
 transfer. The screen still uses the actual byte count and renders the
-remaining time from the fixture rate. The damaged-file capture waits for both
+remaining time from the fixture rate. The review checks the rendered
+fill against 256 KiB divided by the platform-specific Score archive size.
+If the bar colors or shape change, review the pixel detector in
+`src-tauri/crates/catalog/examples/review_progress.rs`. The damaged-file capture waits for both
 Repair and the missing-file result, then focuses Repair and checks that
 the page reached the bottom. On Mac the driver temporarily blurs
 a focused page button during the snapshot, then restores focus without

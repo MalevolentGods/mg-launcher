@@ -290,3 +290,38 @@ including a write before SQLite commit, plus six repeat interruptions
 during rollback or cleanup. These use two temporary directories on one
 volume. Real cross-volume, privileged helper and native plugin checks
 remain deferred.
+
+## Follow-up on 4e5e79c
+
+The prior 1152 × 768 Mac active and paused images both measured 26.8%
+fill against 256 KiB out of 397,117 bytes (66.0%). Removing the WebKit
+progress width transition let the fill update with the byte count. The
+review now decodes the active and paused PNGs at both sizes and checks
+the painted fraction against the platform's actual archive length to
+within one percentage point. Existing Zeus images measured 16.4–16.5%
+for the larger 1,593,027-byte Windows archive.
+
+Both new Mac passes measured 66.1% active and 66.0% paused at both sizes.
+The strict [repeat check](../../artifacts/repeat/darwin/results.json)
+failed on one of 52 comparisons. The 300 changed pixels in the small
+Gain Components view fall within the Factory presets checkbox at
+x=31–48, y=255–272. Investigate native checkbox appearance with the
+window active and inactive. The reference images remain unchanged.
+
+Zeus repeated the prior paired run's exact desktop binary on Balanced
+power, with no parallel regression suite. Before each group the peak
+of three one-second CPU samples was below 2%. Each group used a fresh
+seed followed by 20 launches. The order was warm, populated, populated,
+warm. The [local timings](../../artifacts/startup-4e5e79c/summary.json)
+use round 0 for the prior full suite.
+
+| Windows p95 | Prior suite | Repeat 1 | Repeat 2 |
+| --- | ---: | ---: | ---: |
+| Uninstalled catalog | 736 ms | 600 ms | 655 ms |
+| Populated library | 670 ms | 606 ms | 595 ms |
+
+The previous slowdown did not recur at the same magnitude. In the second
+warm group, the p95 launch spent 114 ms reaching the first snapshot after
+window creation. The slowest launch instead spent 189 ms reading the
+catalog and 159 ms reaching the ready signal after product descriptions.
+Continue tracking these stages before changing startup behavior.
