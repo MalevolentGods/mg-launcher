@@ -302,7 +302,7 @@ within one percentage point. Existing Zeus images measured 16.4–16.5%
 for the larger 1,593,027-byte Windows archive.
 
 Both new Mac passes measured 66.1% active and 66.0% paused at both sizes.
-The strict [repeat check](../../artifacts/repeat/darwin/results.json)
+The strict [repeat check](../../artifacts/repeat/before-checkbox-1f907da/results.json)
 failed on one of 52 comparisons. The 300 changed pixels in the small
 Gain Components view fall within the Factory presets checkbox at
 x=31–48, y=255–272. Investigate native checkbox appearance with the
@@ -325,3 +325,21 @@ warm group, the p95 launch spent 114 ms reaching the first snapshot after
 window creation. The slowest launch instead spent 189 ms reading the
 catalog and 159 ms reaching the ready signal after product descriptions.
 Continue tracking these stages before changing startup behavior.
+
+## Gain checkbox follow-up on 1f907da
+
+Checked components now use a consistent fill and tick in the default color
+mode. Required items keep a muted fill and optional selections use the
+bright accent. Contrast preferences and forced colors retain native checkbox
+rendering. The keyboard test toggles Factory presets twice with Space and
+verifies that VST3 stays selected. The WebView checks that Factory presets
+is selected and enabled before capturing Components and Install.
+
+Two consecutive gallery passes per system matched all 52 images on
+[Mac](../../artifacts/repeat/darwin/results.json) and all 52 on
+[Zeus](../../artifacts/repeat/win32/results.json). No masks or tolerances
+were added. Against the unchanged paired reference, the
+[eight changed images](../../artifacts/repeat/gain-changes.json) cover
+Components and Install at both sizes on each system. The other 96 images
+matched the reference. This focused run covered the default desktop theme.
+It did not exercise OS contrast settings or the scheduled overnight job.

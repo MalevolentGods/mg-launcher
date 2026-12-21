@@ -161,6 +161,13 @@ window.addEventListener("DOMContentLoaded", async () => {
         await new Promise((resolve) => setTimeout(resolve, 300));
         if (document.querySelectorAll('nav [aria-current="page"]').length !== 1)
           throw Error(name + " missing current page");
+        if (name === "components" || name === "install") {
+          const presets = [...document.querySelectorAll(".parts label")]
+            .find((label) => label.textContent.trim() === "Factory presets")
+            ?.querySelector('input[type="checkbox"]');
+          if (!presets?.checked || presets.disabled)
+            throw Error(name + " missing selected optional Factory presets");
+        }
         const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
         if (new Set(ids).size !== ids.length)
           throw Error(name + " duplicate id");

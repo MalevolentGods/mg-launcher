@@ -820,19 +820,29 @@ header,
 .required {
   color: var(--color-primary);
 }
-.parts input:disabled:checked {
-  opacity: 1;
-  appearance: none;
-  border: 2px solid #95a774;
-  border-radius: 5px;
-  background: #29351c;
-  display: grid;
-  place-content: center;
-}
-.parts input:disabled:checked::after {
-  content: "✓";
-  color: var(--color-primary);
-  font-size: 14px;
+/* Native checked fills can change when the WebView loses focus. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  .parts input:checked {
+    appearance: none;
+    display: grid;
+    place-content: center;
+    border: 2px solid var(--color-primary);
+    border-radius: 5px;
+    background: var(--color-primary);
+    color: var(--color-primary-foreground);
+  }
+  .parts input:disabled:checked {
+    opacity: 1;
+    border-color: #95a774;
+    background: #29351c;
+    color: var(--color-primary);
+  }
+  .parts input:checked::after {
+    content: "✓";
+    font-size: 14px;
+    line-height: 1;
+    font-weight: 800;
+  }
 }
 .folder-actions,
 .row-actions {
