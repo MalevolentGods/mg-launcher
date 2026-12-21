@@ -217,6 +217,36 @@ Synthetic responses verified separate functionality and understanding
 ratings. The report was deleted with the disposable profile. T128 remains
 open for uncoached participant evidence.
 
+The expanded Mac and Zeus rehearsals also passed separate Score and
+Utility install, launch, update and uninstall sessions. Hidden launch
+probes verified each fixture's state file before the update and after
+removal. The recovery session interrupted Score's first transfer, observed
+a range request on retry, rejected a damaged update with version 1 still
+available to play, installed version 2 on retry and restored pinned
+version 1 from the local backup. These are automated observations.
+Participant ratings remain separate.
+
+## Participant smoke results
+
+The latest saved participant session for each scenario on each platform
+received the following Yes ratings. Counts are checks, not participant
+counts. The original Mac Gain run remains in the local report separately.
+
+| Scenario | Mac worked | Mac understood | Windows worked | Windows understood |
+| --- | ---: | ---: | ---: | ---: |
+| Gain | 4/4 | 4/4 | 4/4 | 4/4 |
+| Score | 4/4 | 4/4 | 4/4 | 4/4 |
+| Utility | 4/4 | 4/4 | 4/4 | 4/4 |
+| Score recovery | 5/5 | 5/5 | 5/5 | 5/5 |
+| Total | 17/17 | 17/17 | 17/17 | 17/17 |
+
+In the original Mac Gain run, finding the update was skipped and the
+participant did not understand the delay. The retest covered both steps
+after the launcher explained why Gain was in use and when to retry.
+The sample is small. These simple ratings do not capture the three
+uncoached answers required by T128 or qualify native plugins. Raw records
+stay in ignored local artifacts. See the [smoke test guide](usability-fixtures.md).
+
 ## Security findings
 
 | Boundary | Review and evidence | Remaining risk |

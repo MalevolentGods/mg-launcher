@@ -523,6 +523,70 @@ window.addEventListener("DOMContentLoaded", async () => {
       details.open = true;
       if (!details.querySelector('[role="status"][aria-atomic=true]'))
         throw Error("History lacks status semantics");
+    } else if (["score", "utility", "recovery"].includes(phase)) {
+      if (
+        document.querySelector(".profile")?.textContent !==
+        "Isolated test profile"
+      )
+        throw Error("Missing isolation indicator");
+      const recovery = phase === "recovery";
+      const name = phase === "utility" ? "Utility" : "Score";
+      const card = () =>
+        document.querySelector(
+          '[data-product="fixture-' + name.toLowerCase() + '"]',
+        );
+      const version = (n) =>
+        wait("installed " + n, () =>
+          card()?.textContent.includes("Installed · " + n + ".0.0"),
+        );
+      const recover = async (message) => {
+        await click("Downloads");
+        const failed = () =>
+          document.querySelector(
+            '.downloads section[aria-label="Score"][data-phase="failed"]',
+          );
+        await wait(message, () => failed()?.textContent.includes(message));
+        if (message === "Verification failed") {
+          await click("Library");
+          await wait(
+            "version one retained",
+            () =>
+              card()?.textContent.includes("1.0.0 → 2.0.0") &&
+              button("Play", card()),
+          );
+          await click("Downloads");
+        }
+        await click("Retry", failed);
+        await click("Library");
+      };
+      await click("Library");
+      await click("Install", card);
+      await click("Confirm install");
+      if (recovery) await recover("Transfer interrupted");
+      await version(1);
+      if (!recovery) await click(name === "Score" ? "Play" : "Launch", card);
+      document.title = "MGTEST READY installed";
+      await click("Update", card);
+      await click("Confirm update");
+      if (recovery) await recover("Verification failed");
+      await version(2);
+      card().querySelector("[data-details]").click();
+      if (recovery) {
+        await click("Restore local backup · 1.0.0");
+        await click("Confirm restore");
+        await wait(
+          "pinned rollback",
+          () =>
+            button("Unpin") &&
+            document
+              .querySelector(".product-nav")
+              ?.textContent.includes("Installed · 1.0.0"),
+        );
+      } else {
+        await click("Uninstall");
+        await click("Confirm uninstall");
+        await wait("removed", () => button("Install") && !button("Uninstall"));
+      }
     } else if (phase === "walk") {
       await wait("verified", () => button("Catalog verified"));
       if (

@@ -13,13 +13,17 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { panel } from "./panel.ts";
-import { story } from "./observations.ts";
+import { story, type Scenario } from "./observations.ts";
 import { serve } from "./server.ts";
 import { packages } from "./portable.ts";
 
 // Facilitator controls only. The participant uses the ordinary fixture desktop.
-export function facilitator(dir: string, state: { version: number }) {
-  const control = sessionControls(state);
+export function facilitator(
+  dir: string,
+  state: { version: number },
+  scenario: Scenario = "gain",
+) {
+  const control = sessionControls(state, scenario);
   return (command: string) => {
     const entries = readdirSync(dir, { withFileTypes: true }).filter(
       (e) => e.isDirectory() && /^mg-launcher-[0-9a-f-]{36}$/.test(e.name),
@@ -31,7 +35,11 @@ export function facilitator(dir: string, state: { version: number }) {
   };
 }
 
-export function sessionControls(state: { version: number }) {
+export function sessionControls(
+  state: { version: number },
+  scenario: Scenario = "gain",
+) {
+  const product = scenario === "recovery" ? "score" : scenario;
   let phase = "install";
   return (root: string, command: string) => {
     const busy = join(root, "fixture-gain.busy");
@@ -41,18 +49,22 @@ export function sessionControls(state: { version: number }) {
         if (
           !db
             .prepare(
-              "SELECT 1 FROM installations WHERE product='fixture-gain' AND version='1.0.0' AND health='ready'",
+              "SELECT 1 FROM installations WHERE product=? AND version='1.0.0' AND health='ready'",
             )
-            .get()
+            .get("fixture-" + product)
         )
           return phase;
       } finally {
         db.close();
       }
-      writeFileSync(busy, "host", { flag: "wx" });
+      writeFileSync(
+        scenario === "gain" ? busy : join(root, "smoke-update"),
+        "host",
+        { flag: "wx" },
+      );
       state.version = 2;
       phase = "held";
-    } else if (command === "clear" && phase === "held") {
+    } else if (scenario === "gain" && command === "clear" && phase === "held") {
       unlinkSync(busy);
       phase = "released";
     }
@@ -62,7 +74,7 @@ export function sessionControls(state: { version: number }) {
 if (import.meta.main) {
   const { server, state } = await serve(1432, packages());
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "mg-participant-")));
-  const control = facilitator(dir, state);
+  let control: ReturnType<typeof facilitator>;
   let controls: Awaited<ReturnType<typeof panel>> | undefined;
   try {
     const exe =
@@ -78,13 +90,15 @@ if (import.meta.main) {
     controls = await panel(
       story,
       false,
-      () => {
+      (scenario) => {
+        control = facilitator(dir, state, scenario);
+        state.recovery = scenario === "recovery";
         process.off("SIGINT", cancel);
         const app = spawn(join("artifacts", "desktop", exe), [], {
           stdio: ["ignore", "inherit", "inherit"],
           env: {
             ...process.env,
-            MG_SMOKE_SESSION: "1",
+            MG_SMOKE_SESSION: scenario,
             TMPDIR: dir,
             TMP: dir,
             TEMP: dir,
@@ -95,7 +109,7 @@ if (import.meta.main) {
           () => finish(1),
         );
       },
-      control,
+      (action) => control(action),
     );
     console.log(
       "Facilitator only. Open this local address privately:",

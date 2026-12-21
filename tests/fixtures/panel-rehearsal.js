@@ -16,7 +16,11 @@ export async function drive(url, exercise) {
     for (let i = 0; i < 150 && b.disabled; i++) await delay(20);
     assert(!b.disabled, id + " " + doc.querySelector("output").textContent);
     b.click();
-    const next = { start: "hold", hold: "clear", clear: "save" }[id];
+    const next = {
+      start: "hold",
+      hold: doc.getElementById("clear").hidden ? "save" : "clear",
+      clear: "save",
+    }[id];
     if (next) {
       for (let i = 0; i < 150 && doc.getElementById(next).disabled; i++)
         await delay(20);

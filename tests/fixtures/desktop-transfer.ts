@@ -22,6 +22,7 @@ import assert from "node:assert/strict";
 import { unzipSync } from "fflate";
 import { envelope, sha, vectors } from "./catalog.ts";
 import { serve } from "./server.ts";
+import { scenarios, type Scenario } from "./observations.ts";
 import { panel } from "./panel.ts";
 import { sessionControls } from "./usability.ts";
 import { scaleCatalog } from "./scale.ts";
@@ -130,7 +131,12 @@ async function exercise(
       ...process.env,
       MG_DESKTOP_TEST_ID: id,
       MG_DESKTOP_PHASE: phase,
-      ...(onStep ? { MG_SMOKE_SESSION: "1" } : {}),
+      ...(onStep
+        ? {
+            MG_SMOKE_SESSION: phase === "walk" ? "gain" : phase,
+            MG_TEST_PROBE: "1",
+          }
+        : {}),
     },
     stdio: ["ignore", "pipe", "inherit"],
     timeout: 480000,
@@ -537,7 +543,7 @@ async function warmStarts(populated = false) {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 }
-async function rehearse() {
+async function rehearse(scenario: Scenario) {
   const id = randomUUID();
   const dir = join(tmpdir(), "mg-desktop-" + id);
   const { server, state } = await serve(1433, files);
@@ -548,19 +554,47 @@ async function rehearse() {
         "artifacts/fixtures/manifest.json",
         join(dir, "manifest.json"),
       );
-      const control = sessionControls(state);
+      const control = sessionControls(state, scenario);
       const ui = await panel(
         dir,
         true,
-        () => {},
+        (selected) => {
+          assert.equal(selected, scenario);
+          state.recovery = selected === "recovery";
+        },
         (action) => control(dir, action),
       );
       try {
         const { drive } = await import("./panel-rehearsal.js");
-        await drive(ui.url, (signal) => exercise(id, "walk", signal));
+        const name = scenario === "utility" ? "Utility" : "Score";
+        const marker = join(dir, "Library", "." + name + ".state");
+        await drive(ui.url + "?scenario=" + scenario, (signal) =>
+          exercise(
+            id,
+            scenario === "gain" ? "walk" : scenario,
+            async (step) => {
+              if (
+                step === "installed" &&
+                ["score", "utility"].includes(scenario)
+              ) {
+                for (let i = 0; i < 150 && !existsSync(marker); i++)
+                  await delay(30);
+                assert.equal(readFileSync(marker, "utf8"), "1");
+              }
+              await signal(step);
+            },
+          ),
+        );
+        if (scenario === "recovery") {
+          assert(
+            state.interruptedScore && state.rejectedScore && state.ranges > 0,
+          );
+        } else if (scenario !== "gain") {
+          assert.equal(readFileSync(marker, "utf8"), "1");
+        }
         const text = readFileSync(join(dir, "smoke-tests.md"), "utf8");
         assert.match(text, /Rehearsal only/);
-        assert.match(text, /Install Gain \| Yes \| No/);
+        assert(text.includes(scenarios[scenario].checks[0][0] + " | Yes | No"));
       } finally {
         ui.close();
       }
@@ -596,7 +630,11 @@ export async function desktopTransfers() {
       },
     },
   );
-  if (process.argv.includes("--rehearse")) return rehearse();
+  if (process.argv.includes("--rehearse")) {
+    for (const scenario of Object.keys(scenarios) as Scenario[])
+      await rehearse(scenario);
+    return;
+  }
   execFileSync(
     "cargo",
     [

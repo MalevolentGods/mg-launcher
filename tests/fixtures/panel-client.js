@@ -1,12 +1,27 @@
 const form = document.querySelector("form");
 const statusLine = document.querySelector("output");
+const scenario = document.querySelector("h1").dataset.scenario;
+const product =
+  scenario === "utility" ? "Utility" : scenario === "gain" ? "Gain" : "Score";
 const messages = {
   start:
     "Keep this screen private. Start the app and check for the isolated test profile.",
-  hold: "Once Gain 1.0.0 is installed, offer the update.",
+  hold:
+    scenario === "gain"
+      ? "Once Gain 1.0.0 is installed, offer the update."
+      : scenario === "recovery"
+        ? "The first Score download will stop. After Retry installs version 1, offer the update."
+        : "After they install " +
+          product +
+          " and close its dialog, offer the update.",
   clear:
     "Wait for Update on Gain. Let them try it. Release the host when Downloads shows the delay.",
-  save: "Let them retry. Save your checks before quitting the app.",
+  save:
+    scenario === "gain"
+      ? "Let them retry. Save your checks before quitting the app."
+      : scenario === "recovery"
+        ? "The first update fails verification. After Retry succeeds, ask them to restore version 1."
+        : "Ask them to update " + product + " and then uninstall it.",
   done: "Saved locally. Close this tab and quit the launcher.",
 };
 async function send(action) {
@@ -26,6 +41,7 @@ async function send(action) {
     });
     if (!response.ok) throw Error();
     const next = await response.text();
+    document.querySelector("nav").hidden = next !== "start";
     for (const b of document.querySelectorAll("button"))
       b.disabled =
         b.id === "save"
@@ -42,7 +58,7 @@ async function send(action) {
       action === "save"
         ? "Mark at least one check Yes or No. If saving still fails, keep this tab open."
         : action === "hold"
-          ? "Wait until Gain 1.0.0 is installed, then try again."
+          ? "Wait until " + product + " 1.0.0 is installed, then try again."
           : "Control unavailable. Check the launcher and try again.";
   }
 }

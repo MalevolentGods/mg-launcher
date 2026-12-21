@@ -15,6 +15,9 @@ const defaults = () => ({
   corrupt: false,
   corruptUtility: false,
   interrupt: false,
+  recovery: false,
+  interruptedScore: false,
+  rejectedScore: false,
   slow: false,
   chunkDelay: 30,
   holdAtBytes: 0,
@@ -76,6 +79,20 @@ export async function serve(port = 1432, files: Packages = {}) {
     const etag = '"' + sha(body) + '"';
     res.setHeader("ETag", etag);
     if (req.headers["if-none-match"] === etag) return fail(304);
+    // Fault only the first request for each Score version in a recovery session.
+    const drop =
+      state.recovery &&
+      path.startsWith("fixture-score-1-portable-") &&
+      !state.interruptedScore;
+    if (
+      state.recovery &&
+      path.startsWith("fixture-score-2-portable-") &&
+      !state.rejectedScore
+    ) {
+      state.rejectedScore = true;
+      body = Buffer.from(body);
+      body[0] ^= 1;
+    }
     if (
       !catalog &&
       (state.corrupt ||
@@ -100,6 +117,12 @@ export async function serve(port = 1432, files: Packages = {}) {
       body = body.subarray(start);
     }
     res.setHeader("Content-Length", body.length);
+    if (drop) {
+      state.interruptedScore = true;
+      res.write(body.subarray(0, Math.floor(body.length / 2)));
+      setTimeout(() => res.destroy(), 400);
+      return;
+    }
     if (!catalog && state.interrupt) {
       res.write(body.subarray(0, 2));
       res.destroy();

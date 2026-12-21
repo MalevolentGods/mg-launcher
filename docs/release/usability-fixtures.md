@@ -1,11 +1,13 @@
-# Gain smoke test
+# Participant smoke tests
 
 Double-click **Start Usability.command** on Mac or **Start Usability.cmd**
 on Windows in the prepared checkout. Keep the terminal and browser on
-the facilitator's screen. Click **Start launcher**. Only show the launcher
+the facilitator's screen. Choose **Gain**, **Score**, **Utility** or
+**Score recovery** before clicking **Start launcher**. Each scenario
+uses a new profile. Save and quit before starting another one. Only show the launcher
 to the participant. Stop if the “Isolated test profile” indicator is missing.
 
-## Run the four checks
+## Gain
 
 | Step | Ask the participant | What to look for |
 | --- | --- | --- |
@@ -19,6 +21,33 @@ and simulates the delay. The participant starts the update. If the offer
 doesn't appear, mark the second check **No** before trying a manual
 catalog refresh from Library. You can stop and save at any step.
 
+## Score and Utility
+
+Run once per product. Ask one question at a time and let the participant
+choose the controls. These small local apps show a single dialog.
+
+| Step | Ask the participant | What to look for |
+| --- | --- | --- |
+| Install | “Can you install this product?” | Version 1.0.0 appears in Library. |
+| Launch | “Can you open it and tell me what it shows?” | Play opens Score's points dialog. Launch opens Utility's dark mode dialog. Have them close it. |
+| Update | “Can you bring it up to date?” | Click **Offer update** first. The participant installs 2.0.0. |
+| Uninstall | “Can you remove it?” | They find Uninstall in product details, confirm, and can install it again. |
+
+## Score recovery
+
+The fixture server interrupts one download and sends one damaged update.
+Both faults clear automatically, leaving the next attempt clean. Do not
+disconnect the machine or edit any files. Score these checks **Yes** for
+functionality when the launcher handles the planned problem correctly.
+
+| Step | Ask the participant | What to look for |
+| --- | --- | --- |
+| Interruption | “Install Score. What happened?” | Downloads explains the interruption. Score is not ready yet. |
+| Resume | “Can you finish installing it?” | Retry completes version 1.0.0. |
+| Failed update | “Try the update. Can you still play?” | Click **Offer update** first. Verification fails. Version 1 stays available. Close the Score dialog if opened. |
+| Retry | “Can you finish the update?” | Retry in Downloads installs 2.0.0. |
+| Rollback | “Can you return to the version you started with?” | Restore local backup in Score details returns it to 1.0.0 and pins it. |
+
 ## Record results
 
 - **Did it work?** Choose Yes if the app behaved as expected, No if it failed.
@@ -30,7 +59,7 @@ catalog refresh from Library. You can stop and save at any step.
 
 Click **Save smoke test** once before quitting. Keep the panel open until
 it confirms the save. Start a fresh session for each person. No free text
-or technical details are required. The platform and OS are recorded locally.
+or technical details are required. The scenario, platform and OS are recorded locally. Older records without a scenario are Gain sessions.
 
 ## Local reports and rehearsal
 
@@ -47,4 +76,4 @@ in the terminal. For automated rehearsal, free port 1433 and run
 `./"Start Usability.command" --rehearse` on Mac or
 `call "Start Usability.cmd" --rehearse` in Command Prompt on Windows.
 The rehearsal drives the facilitator panel in jsdom and the launcher
-in one desktop WebView session. Its synthetic report is temporary.
+in a separate hidden WebView for each scenario. Launch probes verify the fixture state files without opening dialogs. Synthetic reports are temporary.

@@ -117,3 +117,58 @@ test("an installation failure can be saved before offering the update", async (t
   assert.match(report, /Install Gain \| No \| Skipped/);
   assert.match(report, /Retry the update \| Skipped \| Skipped/);
 });
+
+test("a recovery session locks its scenario and reports rollback separately from older Gain observations", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "mg-recovery-"));
+  const ui = await panel(
+    dir,
+    false,
+    (scenario) => assert.equal(scenario, "recovery"),
+    (cmd) => {
+      assert.equal(cmd, "hold");
+      return "held";
+    },
+  );
+  t.after(() => {
+    ui.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const recovery = ui.url + "?scenario=recovery";
+  const send = (action: string, data?: unknown) =>
+    fetch(recovery, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: new URL(ui.url).origin,
+      },
+      body: JSON.stringify({ action, data }),
+    });
+  assert.equal((await fetch(ui.url + "?scenario=other")).status, 404);
+  assert.match(await (await fetch(recovery)).text(), /Roll back/);
+  assert.equal(await (await send("start")).text(), "hold");
+  assert.equal((await fetch(ui.url + "?scenario=utility")).status, 409);
+  assert.equal(await (await send("hold")).text(), "save");
+  assert.equal((await send("clear")).status, 409);
+  assert.equal((await send("save", sample())).status, 400);
+  assert.equal(
+    await (
+      await send("save", { ...sample(), worked4: "No", understood4: "Skipped" })
+    ).text(),
+    "done",
+  );
+  const read = () => readFileSync(join(dir, "smoke-tests.md"), "utf8");
+  assert.match(read(), /Roll back \| No \| Skipped/);
+  assert.doesNotMatch(read(), /Install Gain/);
+  writeFileSync(
+    join(dir, "smoke-tests", randomUUID() + ".json"),
+    JSON.stringify({
+      mode: "participant",
+      platform: "darwin",
+      os: "Test",
+      answers: sample(),
+    }),
+  );
+  report(dir);
+  assert.match(read(), /Install Gain/);
+  assert.match(read(), /Score recovery/);
+});

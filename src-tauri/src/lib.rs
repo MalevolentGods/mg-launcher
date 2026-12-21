@@ -41,9 +41,16 @@ pub fn run() {
                 let desktop = commands::library::Desktop::open(profile.root().to_owned())?;
                 app.manage(desktop.with_updater(updater::client(app.handle())?));
                 // Only supervised fixtures receive a mid-session catalog change.
-                if std::env::var("MG_SMOKE_SESSION").as_deref() == Ok("1") {
+                if let Ok(scenario @ ("gain" | "score" | "utility" | "recovery")) =
+                    std::env::var("MG_SMOKE_SESSION").as_deref()
+                {
+                    let gain = scenario == "gain";
                     let handle = app.handle().clone();
-                    let marker = profile.root().join("fixture-gain.busy");
+                    let marker = profile.root().join(if gain {
+                        "fixture-gain.busy"
+                    } else {
+                        "smoke-update"
+                    });
                     tauri::async_runtime::spawn(async move {
                         let tick = std::time::Duration::from_millis(200);
                         while !marker.is_file() {
@@ -51,6 +58,9 @@ pub fn run() {
                         }
                         let desktop = handle.state::<commands::library::Desktop>();
                         let _ = desktop.handle(protocol::Request::Refresh {}).await;
+                        if !gain {
+                            return;
+                        }
                         while marker.is_file() {
                             tokio::time::sleep(tick).await;
                         }
@@ -65,7 +75,10 @@ pub fn run() {
                 use tauri::Manager;
                 review::mark("profile");
                 let phase = std::env::var("MG_DESKTOP_PHASE")?;
-                let builder = if phase == "review-small" {
+                let builder = if matches!(phase.as_str(), "walk" | "score" | "utility" | "recovery")
+                {
+                    builder.visible(false).focused(false)
+                } else if phase == "review-small" {
                     builder.inner_size(800., 560.)
                 } else {
                     builder
