@@ -346,11 +346,11 @@ logical file lengths in the entire profile, sampled after update and
 uninstall. They include retained operation history. Neither series is
 a continuous peak measurement or a proof of leak freedom.
 
-### Overnight Mac and Zeus checks
+### On-demand Mac and Zeus checks
 
-Run `bash tests/fixtures/overnight.sh` in this provisioned Mac checkout.
-The local Codex schedule invokes the same command daily at 02:00 local
-time. Keep Codex available, both machines awake and signed in, the Mac
+Run targeted checks as features and fixes land. For a full paired run,
+invoke `bash tests/fixtures/overnight.sh` on demand in this provisioned
+Mac checkout. Keep both machines awake and signed in, the Mac
 developer tools selected, and the Zeus SSH alias available without a prompt.
 The runner needs the existing pinned toolchains, dependencies and offline
 caches on both systems and the local `paired-reference` baseline.
