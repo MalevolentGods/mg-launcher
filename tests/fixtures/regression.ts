@@ -146,6 +146,14 @@ try {
         log,
         /Verified restart and stale uninstall retry after reinstall/,
       );
+      for (const id of ["score", "utility", "gain"])
+        assert.ok(
+          log.includes(
+            "Verified clean reinstall and stale removal refusal for fixture-" +
+              id,
+          ),
+          "Missing reinstall evidence for " + id,
+        );
       assert.match(log, /Passed rollback in disposable profile/);
       assert.match(log, /Validated resume after process restart/);
       assert.match(log, /Populated library and retained archives unchanged/);

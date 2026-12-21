@@ -21,6 +21,62 @@ const scopes = [
   "Catalog registration and signing",
   "Launcher binary and updater signing",
 ];
+// This checks the scope of the evidence register, never the quality of the evidence.
+export function coverage(spec: string, review: string) {
+  const scenarios: string[] = [];
+  let story = "";
+  for (const line of spec.split(/\r?\n/)) {
+    if (line.startsWith("##"))
+      story = line.match(/^### User Story (\d+) /)?.[1] ?? "";
+    const number = line.match(/^(\d+)\. \*\*Given\*\*/)?.[1];
+    if (story && number) scenarios.push(story + "." + number);
+  }
+  const definitions = [...spec.matchAll(/^- \*\*((?:FR|SC)-\d{3})\*\*/gm)].map(
+    (m) => m[1],
+  );
+  const expected = [...scenarios, ...definitions];
+  const rows = review
+    .split(/\r?\n/)
+    .filter((line) => /^\| (?:\d+\.|FR-|SC-)/.test(line));
+  const actual = rows.flatMap((line) => {
+    const cells = line
+      .split("|")
+      .slice(1, -1)
+      .map((s) => s.trim());
+    const columns = cells[0]?.startsWith("FR-")
+      ? 4
+      : cells[0]?.startsWith("SC-")
+        ? 2
+        : 3;
+    return cells.length === columns && cells.every(Boolean)
+      ? cells[0].split(/,\s*/)
+      : [];
+  });
+  const blockers: string[] = [];
+  if (
+    scenarios.length !== 28 ||
+    definitions.length !== 24 ||
+    new Set(expected).size !== 52
+  )
+    blockers.push(
+      "Check specification scope against the qualification register.",
+    );
+  for (const id of new Set([...expected, ...actual])) {
+    if (
+      !expected.includes(id) ||
+      actual.filter((entry) => entry === id).length !== 1
+    )
+      blockers.push(
+        "Check missing, duplicate or unexpected qualification entry " + id,
+      );
+  }
+  return {
+    scenarios: scenarios.length,
+    definitions: definitions.length,
+    blockers,
+  };
+}
+
 export function assess(
   tasks: string,
   pilots: string,
@@ -104,16 +160,23 @@ function read(path: string) {
 if (import.meta.main) {
   const git = (...args: string[]) =>
     execFileSync("git", args, { encoding: "utf8" }).trim();
+  const review = read("docs/release/qualification.md");
+  const scope = coverage(read("specs/001-mg-launcher/spec.md"), review);
   const report = {
+    scope,
     revision: git("rev-parse", "HEAD"),
     dirty: !!git("status", "--porcelain"),
     ...assess(
       read("specs/001-mg-launcher/tasks.md"),
       read("docs/release/pilots.md"),
-      read("docs/release/qualification.md"),
+      review,
       present,
     ),
   };
+  if (scope.blockers.length) {
+    report.status = "BLOCKED";
+    report.blockers.push(...scope.blockers);
+  }
   if (report.dirty) {
     report.status = "BLOCKED";
     report.blockers.push(
@@ -136,6 +199,8 @@ if (import.meta.main) {
     "Revision " + report.revision + (report.dirty ? " with local changes" : ""),
     "",
     "This local inventory checks the registers and evidence files. It cannot certify signatures, match candidate builds or authorize publication.",
+    "",
+    `Specification inventory covers ${scope.scenarios} scenarios and ${scope.definitions} requirements and outcomes. ${scope.blockers.length} mapping issues.`,
     "",
     "## Blockers",
     "",

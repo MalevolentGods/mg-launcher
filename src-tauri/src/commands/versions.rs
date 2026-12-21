@@ -329,7 +329,17 @@ impl Session {
                 let dest = base.join(destination(c.role, b));
                 let installed = active.as_ref().is_some_and(|g| g.selected.contains(&c.id));
                 if !installed && dest.try_exists()? {
-                    return Err(Error::Conflict);
+                    if action != "install" || c.role != Role::Presets {
+                        return Err(Error::Conflict);
+                    }
+                    let (_, digest) = manager::components::retired_presets(
+                        &self.db,
+                        &root,
+                        id,
+                        &destination(c.role, b),
+                    )?;
+                    digests.push(digest.clone());
+                    before.insert(c.id.clone(), Some(digest));
                 }
                 let cached = if local {
                     Some(backup::archive(

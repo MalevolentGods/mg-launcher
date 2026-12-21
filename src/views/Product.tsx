@@ -38,13 +38,16 @@ export function Product({
     [manage, toggle] = useState(false),
     [report, setReport] = useState("");
   const firstAction = useRef<HTMLButtonElement>(null),
-    returnAfterInstall = useRef(false),
+    backButton = useRef<HTMLButtonElement>(null),
+    returnAfter = useRef<"install" | "uninstall" | null>(null),
     trigger = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (returnAfterInstall.current && p.installed && !busy) {
-      returnAfterInstall.current = false;
-      if (document.activeElement === document.body)
-        firstAction.current?.focus();
+    if (!returnAfter.current || busy) return;
+    if ((returnAfter.current === "install") !== Boolean(p.installed)) return;
+    returnAfter.current = null;
+    if (document.activeElement === document.body) {
+      const action = firstAction.current;
+      (action && !action.disabled ? action : backButton.current)?.focus();
     }
   }, [p.installed, busy]);
   const plugin = p.category === "plugin",
@@ -75,7 +78,6 @@ export function Product({
   }
   async function confirm() {
     if (!quote || busy || quote.elevation !== false) return;
-    returnAfterInstall.current = quote.action === "install";
     setBusy(true);
     close();
     setReport("");
@@ -85,7 +87,11 @@ export function Product({
         quoteId: quote.quoteId,
         requestId: crypto.randomUUID(),
       });
-      if (receipt) toggle(false);
+      if (receipt) {
+        if (quote.action === "install" || quote.action === "uninstall")
+          returnAfter.current = quote.action;
+        toggle(false);
+      }
     } finally {
       setBusy(false);
     }
@@ -113,7 +119,13 @@ export function Product({
   return (
     <>
       <div className="product-nav">
-        <Button autoFocus variant="ghost" className="pl-0" onClick={back}>
+        <Button
+          ref={backButton}
+          autoFocus
+          variant="ghost"
+          className="pl-0"
+          onClick={back}
+        >
           <ArrowLeft size={16} />
           Back
         </Button>
@@ -169,6 +181,7 @@ export function Product({
               !p.reason &&
               p.version && (
                 <Button
+                  ref={firstAction}
                   disabled={offline || blocked}
                   onClick={() => preview("install")}
                 >

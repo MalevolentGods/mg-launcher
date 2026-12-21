@@ -482,23 +482,43 @@ window.addEventListener("DOMContentLoaded", async () => {
       await shot("repaired");
       // Exercise actual contrast rules in the isolated WebView without
       // changing OS accessibility settings or the baseline captures.
-      const contrast = [...document.styleSheets]
+      // Drop the capture overrides first so they cannot mask broken motion rules.
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
+        (style) => style !== sheet,
+      );
+      const media = [...document.styleSheets]
         .flatMap((s) => [...s.cssRules])
-        .filter(
-          (r) =>
-            r instanceof CSSMediaRule &&
-            r.conditionText.includes("prefers-contrast"),
-        )
-        .flatMap((r) => [...r.cssRules].map((rule) => rule.cssText));
-      if (!contrast.length) throw Error("Contrast rules missing");
-      const high = new CSSStyleSheet();
-      high.replaceSync(contrast.join("\n"));
-      document.adoptedStyleSheets = [...document.adoptedStyleSheets, high];
+        .filter((r) => r instanceof CSSMediaRule);
+      const applyPreference = (condition) => {
+        const rules = media
+          .filter((r) =>
+            r.conditionText.replaceAll(" ", "").includes(condition),
+          )
+          .flatMap((r) => [...r.cssRules].map((rule) => rule.cssText));
+        if (!rules.length) throw Error("Missing " + condition);
+        const preference = new CSSStyleSheet();
+        preference.replaceSync(rules.join("\n"));
+        document.adoptedStyleSheets = [
+          ...document.adoptedStyleSheets,
+          preference,
+        ];
+      };
+      applyPreference("prefers-reduced-motion:reduce");
+      applyPreference("forced-colors:active");
+      const uninstall = button("Uninstall");
+      uninstall.focus();
       await click("Uninstall");
       const modal = await wait("accessible preview", () =>
         document.querySelector("dialog[open]"),
       );
       const cancel = button("Cancel", modal);
+      if (
+        getComputedStyle(modal).animationName !== "none" ||
+        getComputedStyle(cancel).transitionDuration !== "0s"
+      )
+        throw Error(
+          "Reduced motion left dialog animation or transition active",
+        );
       if (
         document.activeElement !== cancel ||
         getComputedStyle(cancel).outlineWidth !== "3px" ||
@@ -523,6 +543,8 @@ window.addEventListener("DOMContentLoaded", async () => {
         throw Error("Scaled preview clipped");
       await click("Cancel");
       await wait("modal closed", () => !document.querySelector("dialog[open]"));
+      if (document.activeElement !== uninstall)
+        throw Error("Uninstall did not regain focus");
       await click("Downloads");
       const details = await wait("history", () =>
         document.querySelector(".history"),

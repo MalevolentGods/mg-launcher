@@ -372,7 +372,7 @@ async fn lifecycle() {
                 } else {
                     json!({})
                 };
-                change(d, id, "install", selection).await;
+                change(d, id, "install", selection.clone()).await;
                 let executable = bin(&profile, name);
                 let digest = catalog::sha(&fs::read(&executable).unwrap());
                 let state = if id == GAIN {
@@ -413,7 +413,18 @@ async fn lifecycle() {
                         _ => b"1",
                     }
                 );
-                let _declined = preview(d, id, "uninstall", json!({})).await.unwrap();
+                pref(d, id, json!({"type":"favorite","value":true})).await;
+                pref(d, id, json!({"type":"pinCurrent"})).await;
+                let generation = || {
+                    db.query_row(
+                        "SELECT generation FROM installations WHERE product=?",
+                        [id],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .unwrap()
+                };
+                let original = generation();
+                let stale = preview(d, id, "uninstall", json!({})).await.unwrap();
                 assert_eq!(catalog::sha(&fs::read(&executable).unwrap()), digest);
                 change(d, id, "uninstall", json!({})).await;
                 assert!(!executable.exists());
@@ -426,29 +437,77 @@ async fn lifecycle() {
                     .await
                     .is_err()
                 );
-                for table in [
-                    "generations",
-                    "installations",
-                    "backups",
-                    "active_ownership",
-                    "saved_archives",
-                    "payloads",
-                    "transfers",
-                ] {
+                let assert_clean = || {
+                    for table in [
+                        "generations",
+                        "installations",
+                        "backups",
+                        "active_ownership",
+                        "saved_archives",
+                        "payloads",
+                        "transfers",
+                    ] {
+                        assert_eq!(
+                            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                                .get::<_, i64>(0))
+                                .unwrap(),
+                            0,
+                            "{table}"
+                        );
+                    }
                     assert_eq!(
-                        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
-                            .get::<_, i64>(0))
-                            .unwrap(),
-                        0,
-                        "{table}"
+                        fs::read_dir(profile.join("library.payloads"))
+                            .unwrap()
+                            .count(),
+                        0
                     );
+
+                    assert!(
+                        !db.prepare("SELECT 1 FROM components UNION ALL SELECT 1 FROM owned")
+                            .unwrap()
+                            .exists([])
+                            .unwrap()
+                    );
+                    assert!(
+                        !db.prepare("PRAGMA foreign_key_check")
+                            .unwrap()
+                            .exists([])
+                            .unwrap()
+                    );
+                };
+                assert_clean();
+                if id == GAIN {
+                    let occupied = presets.join("Unity.json");
+                    assert!(!occupied.exists());
+                    let pending = preview(d, id, "install", selection.clone()).await.unwrap();
+                    fs::write(&occupied, b"my own preset").unwrap();
+                    assert!(submit(d, &pending).await.is_err());
+                    assert!(preview(d, id, "install", selection.clone()).await.is_err());
+                    assert_eq!(fs::read(&occupied).unwrap(), b"my own preset");
+                    assert_eq!(fs::read(&state).unwrap(), saved);
+                    assert_clean();
+                    fs::rename(occupied, profile.join("user-copy.json")).unwrap();
                 }
-                assert_eq!(
-                    fs::read_dir(profile.join("library.payloads"))
-                        .unwrap()
-                        .count(),
-                    0
+                change(d, id, "install", selection).await;
+                let fresh = generation();
+                assert_ne!(fresh, original);
+                assert!(
+                    submit(d, &stale).await.is_err(),
+                    "Old uninstall accepted for {id}"
                 );
+                assert_eq!(generation(), fresh);
+                verify(d, id).await;
+                let current = item(d, id).await;
+                assert_eq!(current["health"], "ready");
+                assert_eq!(current["favorite"], true);
+                assert!(current["pin"].is_null() && current["backup"].is_null());
+                assert_eq!(catalog::sha(&fs::read(&executable).unwrap()), digest);
+                assert_eq!(fs::read(&state).unwrap(), saved);
+                change(d, id, "uninstall", json!({})).await;
+                assert_clean();
+                assert!(!executable.exists());
+                assert_eq!(fs::read(&state).unwrap(), saved);
+                println!("Verified clean reinstall and stale removal refusal for {id}");
                 println!(
                     "Verified repair, launch and removal of {id} · executable {digest} · preserved {}",
                     catalog::sha(&saved)

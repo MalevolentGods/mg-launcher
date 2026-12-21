@@ -12,7 +12,10 @@ use crate::{
 use catalog::{build::Build, component::Role};
 use platform::roots::Root;
 use rusqlite::params;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 use uuid::Uuid;
 pub fn destination(role: Role, b: &Build) -> String {
     let prefix = match role {
@@ -21,6 +24,38 @@ pub fn destination(role: Role, b: &Build) -> String {
         _ => "Content/",
     };
     format!("{prefix}{}", b.root_name)
+}
+/// Recover only file slots retired by this product's last completed uninstall.
+/// A retained preset directory and all its other contents remain user-owned.
+pub fn retired_presets(
+    db: &Store,
+    root: &Root,
+    product: &str,
+    dest: &str,
+) -> Result<(BTreeSet<String>, String)> {
+    let folder = path(root, dest)?;
+    let digest = observe(&folder)?.ok_or(Error::Conflict)?;
+    if !folder.is_dir() {
+        return Err(Error::Conflict);
+    }
+    let mut query = db.conn().prepare(
+        "SELECT old_path FROM steps
+        WHERE operation=(SELECT id FROM operations WHERE product=? AND action='uninstall'
+            AND phase='complete' ORDER BY rowid DESC LIMIT 1)
+        AND root=? AND intent='remove' AND verified=1 AND instr(old_path,? || '/')=1",
+    )?;
+    let slots = query
+        .query_map(params![product, root.id().to_string(), dest], |r| r.get(0))?
+        .collect::<rusqlite::Result<BTreeSet<String>>>()?;
+    if slots.is_empty() {
+        return Err(Error::Conflict);
+    }
+    for slot in &slots {
+        if observe(&path(root, slot)?)?.is_some() {
+            return Err(Error::Conflict);
+        }
+    }
+    Ok((slots, digest))
 }
 pub struct Part {
     pub id: String,
@@ -189,6 +224,29 @@ impl Plan {
         }
         for s in stages {
             if !previous.contains_key(&s.part.id) {
+                if let Some(Some(expected)) = self.before.get(&s.part.id) {
+                    if self.binding.action != "install" || s.part.role != Role::Presets {
+                        return Err(Error::Conflict);
+                    }
+                    let (slots, digest) =
+                        retired_presets(db, &self.root, &self.binding.product, &s.dest)?;
+                    if &digest != expected || slots.len() != s.inv.entries.len() {
+                        return Err(Error::Conflict);
+                    }
+                    for entry in &s.inv.entries {
+                        if !slots.contains(&entry.path) {
+                            return Err(Error::Conflict);
+                        }
+                        moves.push(Move {
+                            live: entry.path.clone(),
+                            stage: Some(format!("{}{}", s.staged, &entry.path[s.dest.len()..])),
+                            undo: format!(".undo-{op}-{}", moves.len()),
+                            before: None,
+                            after: entry.sha256.clone(),
+                        });
+                    }
+                    continue;
+                }
                 moves.push(Move {
                     live: s.dest.clone(),
                     stage: Some(s.staged.clone()),

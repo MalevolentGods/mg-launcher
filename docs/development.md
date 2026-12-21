@@ -281,6 +281,24 @@ human first-use and assistive technology checks separate. Native plugin
 installation, host loading, elevated actions, production signing and live
 publication remain outside this suite.
 
+### Storage and reinstall checks
+
+Run `cargo test --manifest-path src-tauri/Cargo.toml --locked -p manager --test storage --test streaming`
+for a temporary SQLite page limit, a rejected checkpoint after a write,
+a replaced payload directory and a simulated interruption between
+unlink and metadata cleanup. The Mac test makes only the temporary
+payload folder read-only and restores its original permissions.
+No real volume needs to be filled or disconnected.
+
+The maintenance phase of `npm run test:journey` installs each fixture,
+repairs a missing executable, uninstalls it twice with a reinstall in
+between, and checks personal files, preferences, ownership and cached
+archives. Gain can reuse a retained preset folder only when the last
+completed uninstall recorded the same factory paths in that root.
+An occupied factory path, an unexpected inventory or an old uninstall
+confirmation must stop the change. The test moves its own conflicting
+file aside in the disposable profile before retrying.
+
 ### Measuring startup
 
 The desktop regression report includes `startupMs` with p50 and p95 for
@@ -316,9 +334,11 @@ test. Do not interpret their difference as the cost of installation alone.
 The renderer tests exercise Tab, Shift+Tab, Space and Enter, accessible
 progress names, atomic status announcements and descriptions linked to
 recovery controls. After the regular gallery captures, both WebViews
-exercise the contrast stylesheet, enlarge preview text to 125 percent
-and check the dialog name, initial focus, outline, overflow and history
-status semantics. The test uses the actual CSS rules in the test window.
+remove the screenshot overrides, apply reduced-motion and high-contrast
+rules, and verify dialog animation and button transitions are disabled.
+They enlarge preview text to 125 percent and check the dialog name,
+initial focus, outline, overflow, focus after cancellation and history
+status semantics. The renderer also checks keyboard focus after removal. The test uses the actual CSS rules in the test window.
 It never changes OS settings. VoiceOver, Narrator, real forced-colors
 rendering and participant comprehension still need hands-on review.
 
@@ -487,7 +507,9 @@ the directory without starting Finder or Explorer. The
 Run `npm run readiness` to rebuild `artifacts/story/readiness.md` and
 `artifacts/story/readiness.json`. Use `npm run readiness -- --check` to exit
 with code 1 when blockers remain. The report reads the task list, pilot
-register and qualification decision. It inventories expected evidence,
+register and qualification decision. It checks that the qualification
+tables cover each scenario, functional requirement and success criterion
+in the specification once, with nonempty cells. It inventories expected evidence,
 rejects missing or duplicate task IDs and flags uncommitted changes. The
 current plan has 131 tasks. Reconcile the expected ID range when revising it.
 Approval rows require an explicit Approved status and separate supporting

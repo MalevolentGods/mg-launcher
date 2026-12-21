@@ -1,7 +1,8 @@
 # MG Launcher qualification review
 
-**Release blocked.** This is a development review of 0.1.0 based on
-`f713060` plus local changes. The fixture runs used Apple Silicon macOS
+**Release blocked.** This development review of 0.1.0 includes fixture
+evidence through `aece5a9` with local changes. Earlier observations and
+binary hashes below belong to their original runs. The fixture runs used Apple Silicon macOS
 27.2 and Windows 11 x64 build 22631 on Zeus. They used a disposable library,
 synthetic signing identities and a loopback catalog. The Mac app uses ad hoc
 signing. The Windows app is unsigned. No production action is authorized by
@@ -69,6 +70,51 @@ and Zeus, permission disclosure, update inputs and recovery. The local
 [readiness inventory](../../artifacts/story/readiness.md) lists missing
 evidence and open tasks. No approval status changed during this review.
 
+## Readiness review for the on-demand suite
+
+The specification contains 28 scenarios across six stories, 17 functional
+requirements and seven success criteria. The inventory checks each ID
+against the tables below, including missing, empty and duplicate rows.
+A complete map does not establish a passing result. The two constitutional
+reviews remain design evidence. No release gate was closed by a simulation.
+
+| Outstanding work | Tasks | Evidence needed |
+| --- | --- | --- |
+| Native pilots and protected changes | T063–T070, T074–T075, T088, T090, T104 | Authorized test identities and locations, real host and scanner behavior, protected helper operations, separate volumes and cross-user removal |
+| Distribution and trust | T116–T118, T120–T123 | Approved source and signer records, signed installer and updater pair, authorized publication and packaged audit |
+| First-time usability | T128 | Record the selected components, cause of deferral and retry action in the participant's own words on each system. The [smoke ratings](fixture-review.md#participant-smoke-results) alone cannot answer these questions. |
+| Final qualification | T127, T129–T131 | Rebuild one candidate, run the required platform checks and link its signed evidence before deciding whether to release |
+
+The paired development run on the working tree after `aece5a9` exercised
+the following cases on Mac and Zeus. See the [local dashboard](../../artifacts/dashboard/index.html)
+and the [reproduction instructions](../development.md#storage-and-reinstall-checks).
+
+- Keyboard tests checked cancellation and focus after confirmed uninstall.
+  Each WebView exercised the reduced-motion and contrast rules at both
+  sizes, enlarged dialog text to 125% and restored focus to Uninstall.
+  VoiceOver, Narrator and actual OS contrast modes still need manual review.
+- Both stores recovered from a SQLite page limit, a rejected checkpoint,
+  a detached or substituted cache folder and interrupted payload cleanup.
+  Only Mac exercised a read-only directory through filesystem permissions.
+- All three products reinstalled with new generations and refused old
+  removal confirmations. Gain restored missing factory presets individually
+  in a folder containing personal presets. The allowed paths must match
+  verified removals from its last completed uninstall in that root.
+
+[Paired run EBA1CCC8](../../artifacts/overnight/EBA1CCC8-032A-49C5-87B3-BFFA2CACBAB0/comparison.json)
+passed 14 stages per platform including 24 soak cycles each. All 104
+images matched the second checkbox stabilization pass. Eight Gain images
+differ from the older paired reference, which remains unchanged.
+
+| Startup p95 over 20 launches | Mac | Zeus |
+| --- | ---: | ---: |
+| Uninstalled catalog | 776 ms | 598 ms |
+| Populated library | 796 ms | 616 ms |
+
+The previous paired run measured 584 and 577 ms respectively on Mac.
+Both new measurements remain below the two-second target. The cause of
+the increase is unconfirmed.
+
 ## Scenarios
 
 | ID | Expected result | Observed development evidence and gaps |
@@ -77,24 +123,24 @@ evidence and open tasks. No approval status changed during this review.
 | 1.2 | Install to selected folder and offer launch | Score and Utility installed without login. Default and alternate roots stayed separate. |
 | 1.3 | Explain and block incompatible builds | Manager rejected mismatched targets. Renderer withheld Install. |
 | 1.4 | Offline use independent of the launcher | Both probes ran with the service unavailable and survived launcher exit. |
-| 2.1 | Preview exact parts, hosts, space and permissions | Simulated Gain preview covered required and optional parts. Native consent and first-user comprehension are missing. |
+| 2.1 | Preview exact parts, hosts, space and permissions | Gain preview and keyboard toggling distinguish required and optional parts. Native consent and uncoached first-time user answers remain open. |
 | 2.2 | Discover offline VST3 and presets without extras | Fixture files verified. OpenStudio and Live have not loaded the plugin. |
 | 2.3 | Add only docs at the same version | Added docs without adding standalone or changing the version. |
 | 2.4 | Remove docs and retain plugin and presets | File selection passed. Actual host usability remains untested. |
 | 2.5 | REAPER discovery, insert, playback and bypass | Missing on Mac. Inapplicable on Windows. |
 | 3.1 | Opted-in game updates while pinned plugin stays put | Score advanced and Gain stayed pinned. Release-note review remains a manual check. |
 | 3.2 | Default updates wait for a user decision | Utility waited. All three categories still need signed desktop acceptance. |
-| 3.3 | Defer while busy and retry after voluntary exit | Host, scanner and uncertain probe simulations deferred writes. Native sessions remain untested. |
+| 3.3 | Defer while busy and retry after voluntary exit | Host, scanner and uncertain probe simulations deferred writes. The latest Gain sessions recorded understanding of the delay. Run J and native sessions remain open. |
 | 3.4 | Restore offline, pin and keep outgoing version | Gain restored 2 from 3, then returned to 3. Personal preset survived. Host recall is missing. |
 | 3.5 | Persist per-product automatic choice | Score alone opted in. Policy tests covered disabling it. |
 | 3.6 | Retain one backup and allow eligible older downloads | Utility restored 1 from 3 over loopback. Version 3 became the backup. |
 | 3.7 | Require consent for changed scope | Simulated destination change transferred zero bytes before approval. Actual elevation is missing. |
 | 4.1 | Control two downloads independently | Desktop paused Score and cancelled Utility without installing either prematurely. |
 | 4.2 | Reuse valid progress after interruption | Three-part archives above 2 GiB resumed at checked offsets. Only the corrupt final part was fetched again. |
-| 4.3 | Reconcile partial replacement before launch | Process exits at 13 journal boundaries recovered the old or committed set. |
+| 4.3 | Reconcile partial replacement before launch | Two-component recovery covered 15 initial exit points plus six second interruptions during reversal or cleanup. The old or committed set survived. |
 | 4.4 | Pause obstructed recovery and leave other products usable | Utility ran during interrupted Score rescue. Missing root and busy probes were simulated. Physical multi-volume and protected helper recovery are outstanding. |
 | 5.1 | Repair the installed release | Missing executables recovered their original digests. All three probes launched. |
-| 5.2 | Confirm removal and preserve personal files | Uninstall retained saves, favorite and personal preset. Cross-user system removal is untested. |
+| 5.2 | Confirm removal and preserve personal files | Uninstall retained saves, favorites and personal presets. Reinstall rejected stale removal requests and a personal file occupying a factory path. Cross-user system removal is untested. |
 | 5.3 | Rescue a withdrawn damaged installation | Interrupted rescue preserved the damaged source and backup. Retry restored and pinned the eligible version. |
 | 6.1 | List eligible registered releases on refresh | Fixture reconciliation and anonymous HTTP passed. Live source ingestion and Pages delivery are missing. |
 | 6.2 | Stop offers after withdrawal | Withdrawal survived source replay. Public propagation is untested. |
