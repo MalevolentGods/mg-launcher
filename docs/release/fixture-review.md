@@ -146,6 +146,41 @@ controlled foreground state and separate first-window and subsequent
 launch samples. These traces do not cover installed libraries or signed
 builds.
 
+## Populated Library and reliability follow-up
+
+Both full runs from the working tree based on `e9264a1` passed all 14
+stages. The [paired dashboard](../../artifacts/dashboard/index.html)
+uses the previous full reports for performance history and the stabilized
+second captures from the repeat tests for pixel comparisons. The baseline
+has no populated or soak measurements. Each platform supplied 52 matching
+captures. Disabling entry animations in the capture driver resolved four
+intermediate dialog frames seen during development.
+
+| Measurement | Apple Silicon | Zeus x64 |
+| --- | ---: | ---: |
+| Uninstalled catalog details p95 | 658 ms | 599 ms |
+| Populated Library actions p95 | 609 ms | 599 ms |
+| Populated launcher memory | 152.9 MiB | 44.0 MiB |
+| Reliability cycles | 24 | 24 |
+| Worker memory after cycle 1 | 27.9 MiB | 18.5 MiB |
+| Worker memory after cycle 24 | 28.6 MiB | 19.1 MiB |
+| Profile disk high sample | 1.69 MiB | 5.08 MiB |
+| Profile disk after final removal | 564 KiB | 540 KiB |
+
+The populated case used 97 catalog entries plus three real fixture
+installations. Each of 20 measured launches reached the three local
+actions with the service stalled. The driver also checked the Score pin,
+three backups and six completed history entries. The uninstalled case
+times a different interaction. Both were within the advisory target.
+
+The command worker completed 120 operations per platform with no remaining
+managed payloads, ownership claims or changed personal files. Database
+history remained until the profile was deleted. Sampling boundaries and
+the accessibility simulation are documented in the
+[run guide](../development.md#repeatable-fixture-regression).
+The automated checks provide no VoiceOver or Narrator listening evidence
+and do not satisfy the first-time participant requirement.
+
 ## Security findings
 
 | Boundary | Review and evidence | Remaining risk |

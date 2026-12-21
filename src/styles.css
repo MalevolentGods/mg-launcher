@@ -939,3 +939,31 @@ header,
 .settings .folder-actions {
   flex-wrap: nowrap;
 }
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --line: CanvasText;
+    --muted: CanvasText;
+  }
+  body, header, .setting, .row, dialog, .product-nav, .filters label, .filters select {
+    color: CanvasText;
+    background: Canvas;
+  }
+  button, input, select {
+    background: ButtonFace !important;
+    color: ButtonText !important;
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
+  button[aria-pressed="true"], nav [aria-current="page"] {
+    text-decoration: underline double;
+  }
+  :focus-visible, dialog footer button:focus {
+    outline: 3px solid Highlight !important;
+    outline-offset: 2px;
+  }
+  button:disabled {
+    color: GrayText !important;
+    opacity: 1;
+  }
+}

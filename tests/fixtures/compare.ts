@@ -58,7 +58,10 @@ function snapshot(os: string): Snapshot {
     s.stages.push(...r.stages);
     Object.assign(s.metrics, r.metrics);
   }
-  assert.equal(new Set(s.stages.map((t) => t.name)).size, 12);
+  assert.equal(new Set(s.stages.map((t) => t.name)).size, 14);
+  assert.equal(s.stages.length, 14);
+  assert.equal(s.metrics.soakCycles, 24);
+  assert(s.metrics.populatedP95ms > 0 && s.metrics.populatedPeakBytes > 0);
   assert(s.stages.every((t) => t.passed && Number.isFinite(t.ms)));
   const peak = warmMemory(
     readFileSync(
@@ -105,21 +108,22 @@ if (action === "save") {
   const summary = runs.map((run, i) => {
     const old = previous[i];
     assert(old.os === run.os && old.arch === run.arch);
-    assert.deepEqual(
-      run.stages.map((t) => t.name),
-      old.stages.map((t) => t.name),
+    const names = run.stages.map((t) => t.name);
+    assert(
+      old.stages.every((t) => names.includes(t.name)),
+      "Baseline stage removed",
     );
     const changes = Object.entries(run.metrics).map(([metric, value]) => {
-      const before = old.metrics[metric];
-      assert(Number.isFinite(before));
-      const delta = value - before;
-      const percent = before ? +((100 * delta) / before).toFixed(2) : null;
+      const before = old.metrics[metric] ?? null;
+      const delta = before === null ? null : value - before;
+      const percent =
+        before && delta !== null ? +((100 * delta) / before).toFixed(2) : null;
       lines.push(
         [
           "",
           run.os,
           metric,
-          before,
+          before ?? "New",
           value,
           percent === null ? "—" : percent + "%",
           "",
@@ -129,9 +133,9 @@ if (action === "save") {
       );
       return { metric, before, value, delta, percent };
     });
-    const stages = run.stages.map((stage, index) => ({
+    const stages = run.stages.map((stage) => ({
       ...stage,
-      previousMs: old.stages[index].ms,
+      previousMs: old.stages.find((t) => t.name === stage.name)?.ms ?? null,
     }));
     return {
       os: run.os,

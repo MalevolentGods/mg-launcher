@@ -20,6 +20,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { unzipSync } from "fflate";
 import { envelope, sha, vectors } from "./catalog.ts";
+import { serve } from "./server.ts";
 import { scaleCatalog } from "./scale.ts";
 import { packages, target } from "./portable.ts";
 
@@ -126,8 +127,11 @@ async function exercise(id: string, phase: string) {
   let elapsed = 0;
   app.stdout.on("data", (b) => {
     output += b.toString();
-    const marker = phase === "warm" ? "Desktop READY warm" : "Desktop PASS ";
-    if (!elapsed && output.includes(marker)) elapsed = performance.now() - start;
+    const marker = ["warm", "populated"].includes(phase)
+      ? "Desktop READY " + phase
+      : "Desktop PASS ";
+    if (!elapsed && output.includes(marker))
+      elapsed = performance.now() - start;
   });
   let rss = 0;
   const timer = mac
@@ -375,12 +379,11 @@ export async function exerciseTransfers(large: boolean) {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 }
-async function warmStarts() {
+async function warmStarts(populated = false) {
   const id = randomUUID();
   const dir = join(tmpdir(), "mg-desktop-" + id);
   mkdirSync(dir, { mode: 0o700 });
-  const catalog = scaleCatalog();
-  writeFileSync(join(dir, "manifest.json"), "{}");
+  const catalog = scaleCatalog(populated ? files : undefined);
   let stalled = 0;
   let seed = true;
   const server = createServer((req, res) => {
@@ -392,17 +395,41 @@ async function warmStarts() {
     else stalled++;
   });
   try {
+    writeFileSync(
+      join(dir, "manifest.json"),
+      populated ? readFileSync("artifacts/fixtures/manifest.json") : "{}",
+    );
+    if (populated) {
+      const staging = await serve(1433, files);
+      try {
+        await exercise(id, "fill");
+        staging.state.version = 2;
+        await exercise(id, "upgrade");
+      } finally {
+        staging.server.closeAllConnections();
+        await new Promise<void>((resolve) =>
+          staging.server.close(() => resolve()),
+        );
+      }
+    }
     server.listen(1433, "127.0.0.1");
     await once(server, "listening");
-    await exercise(id, "seed");
+    await exercise(id, populated ? "index" : "seed");
     seed = false;
     const times = [];
     for (let i = 0; i < 20; i++) {
-      times.push(Math.round(await exercise(id, "warm")));
+      times.push(
+        Math.round(await exercise(id, populated ? "populated" : "warm")),
+      );
     }
     assert.equal(stalled, 20);
     times.sort((a, b) => a - b);
-    console.log("Warm launches in ms", JSON.stringify(times), "p95", times[18]);
+    console.log(
+      populated ? "Populated launches in ms" : "Warm launches in ms",
+      JSON.stringify(times),
+      "p95",
+      times[18],
+    );
   } finally {
     server.closeAllConnections();
     server.close();
@@ -451,5 +478,5 @@ export async function desktopTransfers() {
     await exerciseTransfers(false);
     await exerciseTransfers(true);
   }
-  await warmStarts();
+  await warmStarts(process.argv.includes("--populated"));
 }

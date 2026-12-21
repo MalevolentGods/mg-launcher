@@ -237,11 +237,18 @@ npm run test:regression -- desktop
   Check two overlapping downloads, verified versions, rollback copies and a
   personal file. The test temporarily renames its own library and simulates
   available space at the quoted peak and one byte below it in a test build.
+- **Soak** runs 24 cycles in one Rust test process and one private profile.
+  Run it alone with `npm run test:soak`. Each cycle installs Utility 2,
+  selects the published version 1, unpins and updates, restores the local
+  backup, verifies it and uninstalls. The runner checks the original
+  Library tree, favorite setting, personal file, payload directory,
+  retained generations, ownership and completed operation count. It reopens
+  the database before deleting the temporary profile. The test process
+  needs permission to read its own memory via ps or PowerShell.
 - **Desktop** runs the two-size review below, checks control names, current
   navigation, focus restoration, IDs and capture dimensions, then searches
-  a 100-product Library and times 20 warm launches with a stalled service.
-  Compare p95 with the two-second planning target. The timer ends at cached
-  product details. The separate multi-gigabyte transfer run is described above.
+  a 100-product Library and times two sets of 20 warm launches with a stalled
+  service. Compare each p95 with the two-second planning target. The separate multi-gigabyte transfer run is described above.
 
 Find `full.json` or both `core.json` and `desktop.json` under
 `artifacts/regression/darwin/` or `artifacts/regression/win32/`. Each run
@@ -276,6 +283,51 @@ use a stalled local catalog server and wait for usable cached details.
 Time to launch an installed executable and transfer throughput are separate
 measurements.
 
+Run `npm run test:populated` for the second sample. The test uses the desktop
+to install Score, Utility and Gain, updates all three, pins Score and
+adds 97 catalog-only products. There are 976 releases in total. Each
+launch is timed through the availability of Play, Launch and Manage in
+Library. The pin and 100 rows must be visible. After timing, all three
+backups and six completed history entries must be present. The runner
+checks that the stalled service received one refresh per measured launch.
+This sample uses a different interaction from the 1,000-release details
+test. Do not interpret their difference as the cost of installation alone.
+
+### Accessibility checks
+
+The renderer tests exercise Tab, Shift+Tab, Space and Enter, accessible
+progress names, atomic status announcements and descriptions linked to
+recovery controls. After the regular gallery captures, both WebViews
+exercise the contrast stylesheet, enlarge preview text to 125 percent
+and check the dialog name, initial focus, outline, overflow and history
+status semantics. The test uses the actual CSS rules in the test window.
+It never changes OS settings. VoiceOver, Narrator, real forced-colors
+rendering and participant comprehension still need hands-on review.
+
+### Paired dashboard
+
+Collect the full reports, their logs and the history folders from
+`artifacts/regression/<platform>/`, plus the matching captures from
+`artifacts/review/<platform>/`, on one machine. Keep local paths in logs
+private. Each full run saves a timestamped summary, including failed runs.
+The dashboard compares up to ten recent runs per platform. A failed or
+missing full report produces a nonzero status and a diagnostic page.
+Use the full mode on both machines for this page.
+
+```sh
+npm run regression:dashboard
+npm run regression:dashboard -- before-change
+```
+
+Open `artifacts/dashboard/index.html` locally. Pass a baseline name to
+generate pixel comparisons and expandable before/after pairs. See below
+for baseline creation. The dashboard distinguishes new measurements
+from zeros. On the reliability panel, memory is sampled after cycles
+1, 4, 8, 12, 16, 20 and 24 in the command test process. Disk totals are
+logical file lengths in the entire profile, sampled after update and
+uninstall. They include retained operation history. Neither series is
+a continuous peak measurement or a proof of leak freedom.
+
 ### Comparing two runs
 
 Collect `artifacts/regression/<platform>/full.json`, the matching
@@ -295,7 +347,7 @@ Append `--split` to the command reading a split run if using `core.json`,
 `ffb6a46` was saved this way. The baseline command refuses to overwrite an
 existing directory. Keep the baseline and comparison outputs under
 `artifacts/` local. The comparison reads successful stage results, checks
-the same stage order and records each duration. A failed run should be
+that prior stages remain present and matches durations by stage name. A failed run should be
 investigated through its stage log before comparing.
 
 Read `artifacts/comparisons/<name>/comparison.md` for metric changes

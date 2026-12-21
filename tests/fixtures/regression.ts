@@ -39,6 +39,14 @@ const report = {
   releaseQualified: false,
   passed: false,
   stages,
+  soak: [] as {
+    cycle: number;
+    residentBytes: number;
+    diskBytes: number;
+    peakDiskBytes: number;
+    ms: number;
+  }[],
+  populatedMs: undefined as ReturnType<typeof warmStages> | undefined,
   startupMs: undefined as ReturnType<typeof warmStages> | undefined,
   metrics: {} as Record<string, number>,
 };
@@ -112,6 +120,26 @@ try {
       );
       report.metrics.verifiedProductOperations = peaks.length * 3;
     });
+    script("test:soak", (log) => {
+      assert.match(log, /SOAK verified cleanup/);
+      report.soak = [
+        ...log.matchAll(/^SOAK (\d+) (\d+) (\d+) (\d+) (\d+)/gm),
+      ].map((m) => {
+        const [cycle, residentBytes, diskBytes, peakDiskBytes, ms] = m
+          .slice(1)
+          .map(Number);
+        return { cycle, residentBytes, diskBytes, peakDiskBytes, ms };
+      });
+      assert.deepEqual(
+        report.soak.map((s) => s.cycle),
+        [1, 4, 8, 12, 16, 20, 24],
+      );
+      report.metrics.soakCycles = 24;
+      report.metrics.soakPeakResidentBytes = Math.max(
+        ...report.soak.map((s) => s.residentBytes),
+      );
+      report.metrics.soakPeakDiskBytes = report.soak.at(-1)!.peakDiskBytes;
+    });
     script("test:journey", (log) => {
       assert.match(
         log,
@@ -163,10 +191,34 @@ try {
         report.metrics.desktopP95ms = Number(result[2]);
       },
     );
+    run(
+      "populated",
+      process.execPath,
+      ["tests/fixtures/large.ts", "--desktop", "--warm-only", "--populated"],
+      (log) => {
+        const result = log.match(/Populated launches in ms (\[.*\]) p95 (\d+)/);
+        assert.ok(result);
+        assert.equal(JSON.parse(result[1]).length, 20);
+        report.populatedMs = warmStages(log);
+        report.metrics.populatedP95ms = Number(result[2]);
+        report.metrics.populatedPeakBytes = warmMemory(log, "populated");
+      },
+    );
   }
   report.passed = true;
   console.log("Fixture regression passed", os, mode, report.metrics);
 } finally {
-  rmSync(lock, { recursive: true, force: true });
-  save();
+  try {
+    save();
+    if (mode === "full") {
+      const history = join(root, "history");
+      mkdirSync(history, { recursive: true });
+      writeFileSync(
+        join(history, report.started.replaceAll(":", "-") + ".json"),
+        JSON.stringify(report, null, 2) + "\n",
+      );
+    }
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
 }

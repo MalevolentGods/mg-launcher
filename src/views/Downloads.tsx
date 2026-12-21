@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { size, eta } from "./format";
 import type { Operation, Send } from "../bridge/models";
 import { Button } from "../components/ui/button";
@@ -10,11 +11,13 @@ export function Downloads({
   run: Send;
   showHistory?: boolean;
 }) {
+  const group = useId();
   const history = items.filter((op) =>
     ["complete", "cancelled"].includes(op.phase),
   );
   const current = items.filter((op) => !history.includes(op));
   function card(op: Operation) {
+    const statusId = group + "-" + op.id;
     const archived = history.includes(op);
     const restored = op.phase === "failed" && op.rolledBack;
     const recovery = ["recovering", "committed"].includes(op.phase);
@@ -32,7 +35,7 @@ export function Downloads({
             {op.attempt ? " · Attempt " + (op.attempt + 1) : ""}
           </small>
           <h2>{op.name}</h2>
-          <p role="status">
+          <p id={statusId} role="status" aria-atomic="true">
             {restored ? (
               <>
                 <strong>
@@ -92,6 +95,7 @@ export function Downloads({
           {op.actions.map((action) => (
             <Button
               key={action}
+              aria-describedby={statusId}
               variant="outline"
               onClick={() =>
                 run({ command: "control", operationId: op.id, action })

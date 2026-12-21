@@ -41,6 +41,67 @@ window.addEventListener("DOMContentLoaded", async () => {
     await wait("active", () => document.querySelector(".downloads progress"));
   };
   try {
+    if (["fill", "upgrade", "index", "populated"].includes(phase)) {
+      if (phase !== "populated")
+        await wait("verified", () => button("Catalog verified"));
+      await click("Library");
+      const product = (id) => () =>
+        document.querySelector('[data-product="fixture-' + id + '"]');
+      if (phase === "fill") {
+        for (const [id, action] of [
+          ["score", "Play"],
+          ["utility", "Launch"],
+          ["gain", "Manage"],
+        ]) {
+          if (id === "gain") {
+            await click("Choose parts", product(id));
+            await click("Install");
+          } else await click("Install", product(id));
+          await click("Confirm install");
+          await wait("installed " + id, () => button(action));
+          if (id === "gain") await click("Library");
+        }
+      } else if (phase === "upgrade") {
+        await click("Update all");
+        await click("Confirm updates");
+        await wait("three updated", () =>
+          document.querySelector(".batch[data-outcome=success]"),
+        );
+        product("score")().querySelector("button").click();
+        await click("Pin current version");
+        await wait("pin", () => button("Unpin"));
+      } else {
+        await wait(
+          "populated actions",
+          () =>
+            document.querySelectorAll(".row[data-product]").length === 100 &&
+            product("score")()?.textContent.includes("Pinned · 2.0.0") &&
+            button("Play", product("score")()) &&
+            button("Launch", product("utility")()) &&
+            button("Manage", product("gain")()),
+        );
+        if (phase === "populated") document.title = "MGTEST READY populated";
+        // These state assertions are outside the timed interval.
+        for (const id of ["score", "utility", "gain"]) {
+          product(id)().querySelector("button").click();
+          await wait("backup " + id, () =>
+            document.body.textContent.includes("Local backup · 1.0.0"),
+          );
+          await click("Back");
+          await wait("library", product(id));
+        }
+        await click("Downloads");
+        await wait(
+          "six completed operations",
+          () =>
+            document.querySelectorAll(".history [data-phase=complete]")
+              .length === 6,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 750));
+      }
+      document.title = "MGTEST PASS " + phase;
+      return;
+    }
     if (phase === "seed" || phase === "warm") {
       if (phase === "seed")
         await wait("seed", () => button("Catalog verified"));
@@ -83,7 +144,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       // scripted capture. Keep the dialog focus checks and outlines intact.
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(
-        "* { pointer-events: none !important; transition: none !important; }",
+        "* { pointer-events: none !important; transition: none !important; animation: none !important; }",
       );
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
       const shot = async (name) => {
@@ -412,6 +473,56 @@ window.addEventListener("DOMContentLoaded", async () => {
         () => verified.getBoundingClientRect().bottom <= innerHeight + 1,
       );
       await shot("repaired");
+      // Exercise actual contrast rules in the isolated WebView without
+      // changing OS accessibility settings or the baseline captures.
+      const contrast = [...document.styleSheets]
+        .flatMap((s) => [...s.cssRules])
+        .filter(
+          (r) =>
+            r instanceof CSSMediaRule &&
+            r.conditionText.includes("prefers-contrast"),
+        )
+        .flatMap((r) => [...r.cssRules].map((rule) => rule.cssText));
+      if (!contrast.length) throw Error("Contrast rules missing");
+      const high = new CSSStyleSheet();
+      high.replaceSync(contrast.join("\n"));
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, high];
+      await click("Uninstall");
+      const modal = await wait("accessible preview", () =>
+        document.querySelector("dialog[open]"),
+      );
+      const cancel = button("Cancel", modal);
+      if (
+        document.activeElement !== cancel ||
+        getComputedStyle(cancel).outlineWidth !== "3px" ||
+        !document
+          .getElementById(modal.getAttribute("aria-labelledby"))
+          ?.textContent.includes("Score")
+      )
+        throw Error("Contrast focus or name missing");
+      const sizes = [...modal.querySelectorAll("h2,p,dt,dd,button")].map(
+        (el) => [el, parseFloat(getComputedStyle(el).fontSize)],
+      );
+      for (const [el, px] of sizes) el.style.fontSize = px * 1.25 + "px";
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      if (
+        modal.scrollWidth > modal.clientWidth + 1 ||
+        sizes.some(
+          ([el, px]) =>
+            parseFloat(getComputedStyle(el).fontSize) < px * 1.24 ||
+            el.scrollWidth > el.clientWidth + 1,
+        )
+      )
+        throw Error("Scaled preview clipped");
+      await click("Cancel");
+      await wait("modal closed", () => !document.querySelector("dialog[open]"));
+      await click("Downloads");
+      const details = await wait("history", () =>
+        document.querySelector(".history"),
+      );
+      details.open = true;
+      if (!details.querySelector('[role="status"][aria-atomic=true]'))
+        throw Error("History lacks status semantics");
     } else if (phase === "pause" || phase === "small") {
       await click("Score");
       await install();

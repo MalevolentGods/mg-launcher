@@ -84,6 +84,33 @@ function fixture() {
   render(<App send={send} />);
   return { send, u: userEvent.setup() };
 }
+it("exposes recovery guidance and routes forward and backward keyboard navigation", async () => {
+  const { send, u } = fixture();
+  const tabTo = async (el: HTMLElement) => {
+    for (let i = 0; i < 15 && document.activeElement !== el; i++) await u.tab();
+    expect(el).toHaveFocus();
+  };
+  await tabTo(await screen.findByRole("button", { name: /Downloads/ }));
+  await u.keyboard("{Enter}");
+  expect(
+    screen.getByRole("progressbar", { name: "Score transfer" }),
+  ).toHaveAttribute("max", "100");
+  const retry = screen.getByRole("button", { name: "Retry" });
+  expect(retry).toHaveAccessibleDescription(
+    /Recovery paused.*Reconnect the drive/,
+  );
+  await tabTo(retry);
+  await u.tab({ shift: true });
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await u.tab();
+  expect(retry).toHaveFocus();
+  await u.keyboard(" ");
+  expect(send).toHaveBeenCalledWith({
+    command: "control",
+    operationId: "b",
+    action: "retry",
+  });
+});
 it("routes independent controls by operation id and explains recovery", async () => {
   const { send, u } = fixture();
   await u.click(await screen.findByRole("button", { name: /Downloads/ }));

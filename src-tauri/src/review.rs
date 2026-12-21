@@ -6,7 +6,10 @@ use tauri::WebviewWindow;
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 pub fn mark(stage: &str) {
     let start = START.get_or_init(std::time::Instant::now);
-    if std::env::var("MG_DESKTOP_PHASE").as_deref() == Ok("warm") {
+    if matches!(
+        std::env::var("MG_DESKTOP_PHASE").as_deref(),
+        Ok("warm" | "populated")
+    ) {
         println!("MGSTART {stage} {}", start.elapsed().as_micros());
     }
 }

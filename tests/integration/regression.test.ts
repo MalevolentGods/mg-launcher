@@ -69,3 +69,43 @@ test("startup durations use ordered milestones from each separate warm launch", 
   assert.throws(() => warmStages(log.replace("profile", "other")));
   assert.throws(() => warmStages(log.replace("catalog 5000", "catalog 2000")));
 });
+
+import { valid } from "../fixtures/dashboard.ts";
+import { scaleCatalog } from "../fixtures/scale.ts";
+test("dashboard rejects partial, mismatched and failed fixture reports", () => {
+  const r = {
+    started: "test",
+    mode: "full",
+    os: "darwin",
+    passed: true,
+    releaseQualified: false,
+    fixturesOnly: true,
+    metrics: { screenshots: 52, soakCycles: 24, populatedP95ms: 501 },
+    stages: Array.from({ length: 14 }, (_, i) => ({
+      name: String(i),
+      ms: 1,
+      passed: true,
+    })),
+  };
+  assert.equal(valid(r, "darwin"), true);
+  assert.equal(valid(r, "win32"), false);
+  assert.equal(valid({ ...r, mode: "core" }, "darwin"), false);
+  assert.equal(valid({ ...r, releaseQualified: true }, "darwin"), false);
+  assert.equal(valid({ ...r, stages: r.stages.slice(1) }, "darwin"), false);
+  r.stages[5].passed = false;
+  assert.equal(valid(r, "darwin"), false);
+});
+test("populated catalog keeps three fixture products and unique release IDs", () => {
+  const { payload } = JSON.parse(scaleCatalog({}));
+  const { products } = JSON.parse(
+    Buffer.from(payload, "base64").toString(),
+  ) as { products: { id: string; releases: { releaseId: number }[] }[] };
+  assert.equal(products.length, 100);
+  assert.deepEqual(
+    products.slice(0, 3).map((p) => p.id),
+    ["fixture-score", "fixture-utility", "fixture-gain"],
+  );
+  const ids = products.flatMap((p) => p.releases.map((r) => r.releaseId));
+  assert.equal(ids.length, 976);
+  assert.equal(new Set(ids).size, 976);
+});

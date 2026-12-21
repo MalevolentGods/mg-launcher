@@ -1039,3 +1039,148 @@ async fn regression_cycle() {
     assert_eq!(fs::read(&personal).unwrap(), b"keep me");
     println!("REGRESSION verified {phase}");
 }
+
+// Measure the long-lived fixture command process, excluding the webview and Cargo.
+fn resident_bytes() -> u64 {
+    use std::process::Command;
+    let pid = std::process::id();
+    #[cfg(windows)]
+    let sample = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("(Get-Process -Id {pid}).WorkingSet64"),
+        ])
+        .output()
+        .unwrap();
+    #[cfg(not(windows))]
+    let sample = Command::new("/bin/ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    assert!(sample.status.success());
+    let n = std::str::from_utf8(&sample.stdout)
+        .unwrap()
+        .trim()
+        .parse::<u64>()
+        .unwrap();
+    assert!(n > 0);
+    if cfg!(windows) { n } else { n * 1024 }
+}
+
+fn disk_bytes(dir: &Path) -> u64 {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let ty = entry.file_type().unwrap();
+            if ty.is_dir() {
+                disk_bytes(&entry.path())
+            } else {
+                assert!(ty.is_file());
+                entry.metadata().unwrap().len()
+            }
+        })
+        .sum()
+}
+
+#[tokio::test]
+#[ignore = "tests/fixtures/soak.ts supplies version two and a disposable profile"]
+async fn repeated_lifecycle() {
+    let rig = tempfile::Builder::new()
+        .prefix("mg-soak-")
+        .tempdir()
+        .unwrap();
+    let profile = rig.path().canonicalize().unwrap();
+    let d = Desktop::open(profile.clone()).unwrap();
+    call(&d, json!({"command":"refresh"})).await.unwrap();
+    let library = profile.join("Library");
+    let personal = library.join("notes.txt");
+    fs::write(&personal, b"preserve").unwrap();
+    let baseline = manager::transaction::observe(&library).unwrap();
+    pref(&d, UTILITY, json!({"type":"favorite","value":true})).await;
+    let db = rusqlite::Connection::open_with_flags(
+        profile.join("library.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let mut peak = disk_bytes(&profile);
+    let start = std::time::Instant::now();
+    for cycle in 1..=24 {
+        change(&d, UTILITY, "install", json!({})).await;
+        assert_eq!(item(&d, UTILITY).await["installed"], "2.0.0");
+        change(&d, UTILITY, "restore", json!({"releaseId":201})).await;
+        assert_eq!(item(&d, UTILITY).await["pin"], "1.0.0");
+        pref(&d, UTILITY, json!({"type":"unpin"})).await;
+        change(&d, UTILITY, "update", json!({})).await;
+        let updated = item(&d, UTILITY).await;
+        assert_eq!(updated["installed"], "2.0.0");
+        assert_eq!(updated["backup"], "1.0.0");
+        peak = peak.max(disk_bytes(&profile));
+        change(&d, UTILITY, "restore", json!({})).await;
+        verify(&d, UTILITY).await;
+        let restored = item(&d, UTILITY).await;
+        assert_eq!(restored["installed"], "1.0.0");
+        assert_eq!(restored["health"], "ready");
+        change(&d, UTILITY, "uninstall", json!({})).await;
+        let removed = item(&d, UTILITY).await;
+        assert!(
+            removed["installed"].is_null()
+                && removed["backup"].is_null()
+                && removed["pin"].is_null()
+        );
+        assert_eq!(removed["favorite"], true);
+        assert_eq!(fs::read(&personal).unwrap(), b"preserve");
+        assert_eq!(
+            manager::transaction::observe(&library).unwrap(),
+            baseline,
+            "Library changed after cycle {cycle}"
+        );
+        assert_eq!(
+            fs::read_dir(profile.join("library.payloads"))
+                .unwrap()
+                .count(),
+            0
+        );
+        for table in [
+            "installations",
+            "backups",
+            "active_ownership",
+            "generations",
+            "payloads",
+            "transfers",
+        ] {
+            let count: i64 = db
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 0, "{table} cycle {cycle}");
+        }
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM operations WHERE phase='complete'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, cycle * 5);
+        let disk = disk_bytes(&profile);
+        peak = peak.max(disk);
+        if cycle == 1 || cycle % 4 == 0 {
+            println!(
+                "SOAK {cycle} {} {disk} {peak} {}",
+                resident_bytes(),
+                start.elapsed().as_millis()
+            );
+        }
+    }
+    drop(db);
+    drop(d);
+    let reopened = Desktop::open(profile.clone()).unwrap();
+    assert!(item(&reopened, UTILITY).await["installed"].is_null());
+    assert_eq!(item(&reopened, UTILITY).await["favorite"], true);
+    drop(reopened);
+    rig.close().unwrap();
+    assert!(!profile.exists());
+    println!("SOAK verified cleanup");
+}

@@ -65,11 +65,11 @@ pub fn run() {
                                 review::snapshot(window, name);
                                 return;
                             }
-                            if result == "READY warm" {
+                            if matches!(result, "READY warm" | "READY populated") {
                                 review::mark("ready");
                             }
                             println!("Desktop {result}");
-                            if result == "READY warm" {
+                            if matches!(result, "READY warm" | "READY populated") {
                                 return;
                             }
                             #[cfg(windows)]

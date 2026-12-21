@@ -1,5 +1,5 @@
-import { vectors, envelope } from "./catalog.ts";
-export function scaleCatalog() {
+import { vectors, envelope, type Packages } from "./catalog.ts";
+export function scaleCatalog(installed?: Packages) {
   const { root } = vectors(10);
   const sample = root.products[0];
   root.products = Array.from({ length: 100 }, (_, i) => {
@@ -21,5 +21,13 @@ export function scaleCatalog() {
     }
     return p;
   });
+  if (installed) {
+    // Preserve the first three real fixture IDs, release IDs and digests.
+    root.products.splice(
+      0,
+      3,
+      ...vectors(2, undefined, false, installed).root.products,
+    );
+  }
   return JSON.stringify(envelope(root));
 }
