@@ -174,3 +174,88 @@ fn closing_store_releases_lock_even_with_a_duplicated_descriptor() {
     assert!(matches!(Store::open(&path), Err(Error::Conflict)));
     drop(reopened);
 }
+
+#[test]
+fn every_schema_upgrades_and_restores_from_its_original_backup() {
+    for version in 1..MIGRATIONS.len() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let legacy = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..version] {
+            legacy.execute_batch(sql).unwrap();
+        }
+        legacy
+            .pragma_update(None, "user_version", version as i64)
+            .unwrap();
+        legacy
+            .execute_batch("UPDATE library SET revision=73")
+            .unwrap();
+        if version >= 2 {
+            legacy
+                .execute_batch(
+                    "INSERT INTO preferences(product,favorite) VALUES('fixture-score',1)",
+                )
+                .unwrap();
+        }
+        if version == 9 {
+            legacy.execute_batch("INSERT INTO operations(id,request,quote,product,action,origin,selection,policy_revision,sequence,position,phase)
+                VALUES('o','r','q','fixture-score','install','manual','[]',0,1,0,'paused');
+                INSERT INTO queue_state(operation) VALUES('o');
+                INSERT INTO transfers(operation,digest,expected,data) VALUES('o','part',42,X'0102')").unwrap();
+        }
+        drop(legacy);
+        let backup = path.with_extension(format!("db.before-{version}"));
+        let check = || {
+            let db = Store::open(&path).unwrap();
+            assert_eq!(
+                db.conn()
+                    .query_row("PRAGMA user_version", [], |r| r
+                        .get::<_, u32>(0)
+                        .map(|v| v as usize))
+                    .unwrap(),
+                MIGRATIONS.len()
+            );
+            assert!(
+                db.conn()
+                    .prepare("SELECT 1 FROM library WHERE revision=73")
+                    .unwrap()
+                    .exists([])
+                    .unwrap()
+            );
+            assert_eq!(
+                db.preference("fixture-score").unwrap().favorite,
+                version >= 2
+            );
+            if version == 9 {
+                assert!(db.conn().prepare("SELECT 1 FROM operations o JOIN queue_state q ON o.id=q.operation JOIN transfers t ON o.id=t.operation WHERE phase='paused' AND guidance LIKE '%Resume%' AND total=42 AND expected=42 AND received=0 AND token IS NULL").unwrap().exists([]).unwrap());
+            }
+        };
+        check();
+        let bytes = std::fs::read(&backup).unwrap();
+        let saved = Connection::open(&backup).unwrap();
+        validate(&saved).unwrap();
+        assert_eq!(
+            saved
+                .query_row("PRAGMA user_version", [], |r| r
+                    .get::<_, u32>(0)
+                    .map(|v| v as usize))
+                .unwrap(),
+            version
+        );
+        if version == 9 {
+            assert!(
+                saved
+                    .prepare("SELECT 1 FROM transfers WHERE data=X'0102'")
+                    .unwrap()
+                    .exists([])
+                    .unwrap()
+            );
+        }
+        drop(saved);
+        std::fs::write(&path, b"damaged database").unwrap();
+        assert!(Store::open(&path).is_err());
+        std::fs::copy(&backup, &path).unwrap();
+        check();
+        assert_eq!(std::fs::read(&backup).unwrap(), bytes);
+    }
+}

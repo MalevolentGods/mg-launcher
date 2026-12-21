@@ -36,6 +36,7 @@ const report = {
   mode,
   started: new Date().toISOString(),
   fixturesOnly: true,
+  pairId: process.env.MG_FIXTURE_PAIR,
   releaseQualified: false,
   passed: false,
   stages,

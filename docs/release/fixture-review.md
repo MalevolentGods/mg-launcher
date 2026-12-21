@@ -259,3 +259,34 @@ stay in ignored local artifacts. See the [smoke test guide](usability-fixtures.m
 
 Run the [development checks](../development.md) to reproduce the observations.
 The [pilot register](pilots.md) records the outstanding decisions.
+
+## Paired overnight rehearsal after ec3ab60
+
+The Mac and Zeus passed 14/14 full fixture stages apiece in pair
+`A8CC7ACD-55C0-4A89-85F8-D3C5F36A71BE`. The local
+[comparison](../../artifacts/overnight/A8CC7ACD-55C0-4A89-85F8-D3C5F36A71BE/comparison.json)
+uses the unchanged `paired-reference` baseline.
+
+| Measurement | Apple Silicon | Zeus |
+| --- | ---: | ---: |
+| Matching captures | 50/52 | 52/52 |
+| Warm p95, 20 launches | 584 ms | 736 ms |
+| Populated p95, 20 launches | 577 ms | 670 ms |
+| Soak cycles with cleanup verified | 24 | 24 |
+
+At 1152 × 768 on Mac, the active and paused Score screenshots show a bar
+near 27% beside 66% text. Both display 256 KiB of 387.8 KiB. Check the
+WebKit progress value transition and capture timing with repeated runs
+before accepting any visual change. Whether the mismatch persists during
+interactive use remains unknown. Zeus warm and populated p95 increased
+from 599 ms each in the previous full run. Repeat under controlled load
+before interpreting the change.
+
+Both workspace logs confirmed upgrades from schema versions 1 through
+10, restoration by copying each pre-upgrade database back into its
+disposable directory, and revalidation after damage to the signed snapshot
+or a history page. The two-component process test covers 15 initial exits,
+including a write before SQLite commit, plus six repeat interruptions
+during rollback or cleanup. These use two temporary directories on one
+volume. Real cross-volume, privileged helper and native plugin checks
+remain deferred.

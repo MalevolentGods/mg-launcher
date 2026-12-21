@@ -346,6 +346,30 @@ logical file lengths in the entire profile, sampled after update and
 uninstall. They include retained operation history. Neither series is
 a continuous peak measurement or a proof of leak freedom.
 
+### Overnight Mac and Zeus checks
+
+Run `bash tests/fixtures/overnight.sh` in this provisioned Mac checkout.
+The local Codex schedule invokes the same command daily at 02:00 local
+time. Keep Codex available, both machines awake and signed in, the Mac
+developer tools selected, and the Zeus SSH alias available without a prompt.
+The runner needs the existing pinned toolchains, dependencies and offline
+caches on both systems and the local `paired-reference` baseline.
+
+The script checks for busy fixture sessions and overlays the selected
+tracked working files on the dedicated Zeus checkout under
+`%TEMP%\mg-shell-01a29146`. It does not provision dependencies or prune
+deleted source files. Refresh the disposable checkout after file removals
+or dependency changes. Windows runs the suite in a temporary, limited
+interactive task. Both platforms run all 14 stages. The runner accepts a
+pair only when both complete successfully with the same new ID.
+
+Check `artifacts/overnight/<pair-id>/` for logs, Windows evidence and the
+saved comparison. The dashboard above shows the latest comparison.
+After a failure, check the pair ID and logs before using any previous
+dashboard. A changed image needs review and never replaces the reference
+automatically. If a lock remains after an interruption, verify that the
+corresponding suite has stopped before clearing that lock.
+
 ### Comparing two runs
 
 Collect `artifacts/regression/<platform>/full.json`, the matching

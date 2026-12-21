@@ -209,6 +209,24 @@ fn second_component_recovery_is_guarded_and_repeatable() {
                 .unwrap()
                 .starts_with("mg-crash-")
         );
+        if let Ok(index) = std::env::var("MG_TEST_RECRASH") {
+            let index = index.parse::<usize>().unwrap();
+            let mut db = Store::open(&base.join("multi.db")).unwrap();
+            let op: String = db
+                .conn()
+                .query_row("SELECT id FROM operations", [], |r| r.get(0))
+                .unwrap();
+            let mut n = 0;
+            recovery::reconcile(&mut db, &op, "tester", || {
+                if n == index {
+                    std::process::exit(87);
+                }
+                n += 1;
+                Ok(())
+            })
+            .unwrap();
+            panic!("missed recovery guard");
+        }
         assert_eq!(base.read_dir().unwrap().count(), 0);
         let mut db = Store::open(&base.join("multi.db")).unwrap();
         let roots = ["first", "second"].map(|folder| {
@@ -249,27 +267,50 @@ fn second_component_recovery_is_guarded_and_repeatable() {
                 }
                 n += 1;
             },
-            |_| Ok(()),
+            |tx| {
+                tx.execute("UPDATE library SET revision=40", [])?;
+                if stop == 14 {
+                    std::process::exit(86);
+                }
+                Ok(())
+            },
         )
         .unwrap();
         panic!("missing crash boundary");
     }
-    for stop in 0..13 {
+    // 13 is after commit. 14 exits with an open SQLite write transaction.
+    // Repeat after either outcome, interrupting each reverse move or cleanup.
+    for (stop, recrash) in (0..=14)
+        .map(|s| (s, None))
+        .chain((0..4).map(|i| (14, Some(i))))
+        .chain((0..2).map(|i| (13, Some(i))))
+    {
+        let committed = stop == 13;
         let rig = tempfile::Builder::new()
             .prefix("mg-crash-")
             .tempdir()
             .unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
             .current_dir(rig.path())
             .env("MG_TEST_CRASH_AT", stop.to_string())
             .args([
                 "--exact",
                 "second_component_recovery_is_guarded_and_repeatable",
             ])
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
+            .stdout(std::process::Stdio::null());
+        let status = child.status().unwrap();
         assert_eq!(status.code(), Some(86), "boundary {stop}");
+        if let Some(index) = recrash {
+            assert_eq!(
+                child
+                    .env("MG_TEST_RECRASH", index.to_string())
+                    .status()
+                    .unwrap()
+                    .code(),
+                Some(87)
+            );
+        }
         let dbpath = rig.path().join("multi.db");
         let roots =
             ["first", "second"].map(|folder| Root::portable(&rig.path().join(folder)).unwrap());
@@ -293,7 +334,7 @@ fn second_component_recovery_is_guarded_and_repeatable() {
         }
         // Reverse in descending order. Lose the first root after the second
         // has been touched, including the post-commit cleanup boundary.
-        if stop >= 7 {
+        if stop >= 7 && recrash.is_none() {
             let base = rig.path().canonicalize().unwrap();
             let first = base.join("first");
             let detached = base.join("detached");
@@ -317,7 +358,7 @@ fn second_component_recovery_is_guarded_and_repeatable() {
                 }
                 assert_eq!(
                     fs::read_to_string(second.join("live")).unwrap(),
-                    if stop == 12 { "verified" } else { "damaged" }
+                    if committed { "verified" } else { "damaged" }
                 );
                 assert!(!second.join("undo").exists());
                 assert_eq!(fs::read(second.join("user")).unwrap(), b"mine");
@@ -345,12 +386,18 @@ fn second_component_recovery_is_guarded_and_repeatable() {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(phase, if stop == 12 { "complete" } else { "failed" });
+            assert_eq!(phase, if committed { "complete" } else { "failed" });
+            assert_eq!(
+                db.conn()
+                    .query_row("SELECT revision FROM library", [], |r| r.get::<_, i64>(0))
+                    .unwrap(),
+                if committed { 41 } else { 0 }
+            );
             for root in &roots {
                 let dir = root.check().unwrap();
                 assert_eq!(
                     fs::read_to_string(dir.join("live")).unwrap(),
-                    if stop == 12 { "verified" } else { "damaged" }
+                    if committed { "verified" } else { "damaged" }
                 );
                 assert_eq!(fs::read_to_string(dir.join("user")).unwrap(), "mine");
                 assert!(!dir.join("undo").exists());

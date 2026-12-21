@@ -240,6 +240,9 @@ pub fn apply(
             return Err(Error::Conflict);
         }
         db.observed(op, i as i64, true)?;
+        if i + 1 < changes.len() {
+            checkpoint(db, "component_verified");
+        }
     }
     checkpoint(db, "verified");
     guard()?;
