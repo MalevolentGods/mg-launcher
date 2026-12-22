@@ -1,12 +1,12 @@
 # MG Launcher developer preview
 
-[Download Preview 2](https://github.com/MalevolentGods/mg-catalog/releases/tag/v0.1.0-preview.2) and follow the [verification instructions](https://github.com/MalevolentGods/mg-catalog#verifying-preview-downloads). This preview supports Apple Silicon on macOS 14 or later and Windows 11 x64 with WebView2. The Mac bundle has an ad hoc signature. Neither platform has verified publisher signing. Follow device policies if launch is blocked.
+[Download the latest preview](https://github.com/MalevolentGods/mg-catalog/releases) and follow the [verification instructions](https://github.com/MalevolentGods/mg-catalog#verifying-preview-downloads). This preview supports Apple Silicon on macOS 14 or later and Windows 11 x64 with WebView2. The Mac bundle has an ad hoc signature. Neither platform has verified publisher signing. Follow device policies if launch is blocked.
 
 ## Update the launcher
 
 Preview 1 needs one manual upgrade. Quit the old app first. On macOS, extract the ZIP and replace MG Launcher Preview.app in Applications. Keep its original name. On Windows, use the per-user setup executable and launch the installed copy from Start. The old portable executable stays at Preview 1.
 
-Preview 2 checks at startup, every six hours, and on demand through **Check for launcher updates**. A new release shows notes and offers **Update and restart** or **Later**. An explicit check shows a dismissed offer again. The app rechecks the signed notice and requires the exact offer the user accepted. A changed offer, old version, active game operation or invalid signature prevents activation. Automatic discovery does not enable unattended installation.
+Starting with Preview 2, the launcher checks at startup, every six hours, and on demand through **Check for launcher updates**. A new release shows notes and offers **Update and restart** or **Later**. An explicit check shows a dismissed offer again. The app rechecks the signed notice and requires the exact offer the user accepted. A changed offer, old version, active game operation or invalid signature prevents activation. Automatic discovery does not enable unattended installation.
 
 ## Try the catalog
 
@@ -15,9 +15,25 @@ Preview 2 checks at startup, every six hours, and on demand through **Check for 
 3. Enable prereleases for Aegean Cities. The preference persists for that game alone. Approve each unsigned build separately. Star Smuggler initially has one version.
 4. Restart the launcher offline. Check that Library still offers Play. Uninstall removes the managed game folder. A changed or extra file blocks removal, so keep personal files outside this folder.
 
-## Build and test
+## Publish a preview
 
-Follow [development setup](../development.md). Install locked dependencies with `npm ci`. The private repository builds the launcher. Set the new version in `src-tauri/tauri.preview.conf.json` before building both targets. Retain the app identifier, bundle name and public keys.
+Use a clean, up-to-date main checkout on the release Mac. Follow [development setup](../development.md), run `npm ci`, and install Commitizen 4 (tested with 4.19.3), Python 3.12+, the GitHub CLI and OpenSSL 3+. Authenticate Git and the CLI with write access to both repositories and read access to launcher Actions. Keep the signing keys on the Mac.
+
+```sh
+export KEY_DIRECTORY=/absolute/path/to/preview-keys
+cz bump --increment PATCH --dry-run --yes
+python3 distribution/preview/release.py --notes "What changed in this preview"
+```
+
+Commitizen uses the patch field of its internal counter as the preview number. For example, counter 0.1.3 maps to v0.1.0-preview.3. The pre-bump hook stages the matching Tauri version and rejects an inconsistent counter. The base package and development versions stay unchanged.
+
+The command bumps with Commitizen and atomically pushes main and its new tag. A tag push alone runs **Build developer preview** on GitHub and stores the two native builds privately for seven days. The command waits for that exact tag and commit, then signs on the Mac, tests the update from the currently advertised version, publishes a public mg-catalog prerelease, compares all seven downloads byte for byte and updates the signed Pages notice last.
+
+Use `--stage-only` to pause after signing and testing. Run the same command with `--resume` and the same notes to publish from the tagged checkout without bumping again. The staging directory is `artifacts/v<VERSION>`. Preserve it for retries. If a build fails, inspect the workflow and retry transient failures before resuming. For code changes issue a new tag.
+
+## Manual build and verification
+
+Retain the app identifier, bundle name and public keys.
 
 1. Run `npm run build:preview` on the Mac. Run `npm run build:preview:windows` in a Windows x64 MSVC developer shell.
 2. Copy the new NSIS setup file from the Windows release bundle directory to a fresh release folder on the Mac. Name it `MG-Launcher-Windows-x64-Setup.exe` and compare its hash with the original.
@@ -42,6 +58,12 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --features preview --li
 The preview channel uses a separate database under the local app data directory for `com.malevolentgods.launcher.preview/developer-v1`. The default and fixture builds retain their existing boundaries. The updater replaces the application independently of the library.
 
 Publish the three binaries, their two updater signatures, SHA256SUMS and SHA256SUMS.sig on the public mg-catalog prerelease tagged `v<VERSION>`. Verify anonymous downloads before copying the staged launcher.json to `docs/launcher.json` in mg-catalog and pushing it. Confirm that [the deployed notice](https://malevolentgods.github.io/mg-catalog/launcher.json) matches the signed file. Do not replace a published version in place. To stop a rollout restore the last good signed notice and issue a higher version for affected installations.
+
+### Preview 3 verification
+
+[The tagged builds](https://github.com/MalevolentGods/mg-launcher/actions/runs/50949291109) passed on both platforms. The release-pair test used Preview 2 as the installed version on the Mac and Zeus. It verified the signed notice and payloads and exercised temporary app replacement on macOS. The seven [public files](https://github.com/MalevolentGods/mg-catalog/releases/tag/v0.1.0-preview.3) and live Pages notice matched the staged bytes.
+
+To test the complete upgrade, launch Preview 2 with a populated library, note the game prerelease settings, choose **Check for launcher updates**, then **Update and restart**. Verify that the version is 0.1.0-preview.3, the library and preferences remain intact and checking again offers no duplicate update.
 
 ### Preview 2 verification
 
