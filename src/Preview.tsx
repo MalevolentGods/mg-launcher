@@ -11,6 +11,7 @@ import {
 import mark from "./mark.svg";
 import { Button } from "./components/ui/button";
 import "./preview.css";
+import { LauncherUpdates } from "./LauncherUpdates";
 
 type Build = {
   tag: string;
@@ -235,6 +236,7 @@ export function Preview() {
             <span role="status">{busy || "Refresh catalog"}</span>
           </button>
         </div>
+        <LauncherUpdates busy={!!busy || !!prompt} working={working} />
         {error && (
           <p role="alert" className="mb-5 text-amber-200">
             {error}.{" "}

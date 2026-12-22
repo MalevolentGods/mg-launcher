@@ -47,7 +47,12 @@ it("keeps prerelease choice separate from install consent and version selection"
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByText(/Unsigned/)).toBeVisible();
   await user.click(dialog.getByText("Cancel"));
-  expect(call).toHaveBeenCalledTimes(3);
+  expect(
+    call.mock.calls.filter(
+      ([, args]) =>
+        (args as { request: { action: string } }).request.action === "install",
+    ),
+  ).toHaveLength(0);
   await user.click(screen.getByText("Install"));
   call.mockResolvedValueOnce({
     ...snapshot,

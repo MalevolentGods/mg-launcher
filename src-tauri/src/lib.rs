@@ -32,7 +32,9 @@ pub fn run() {
             commands::library::subscribe
         ]);
     #[cfg(feature = "preview")]
-    let builder = builder.invoke_handler(tauri::generate_handler![preview::dispatch]);
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![preview::dispatch]);
     builder
         .setup(|app| {
             #[cfg(feature = "desktop-test")]

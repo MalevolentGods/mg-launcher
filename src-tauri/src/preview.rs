@@ -355,16 +355,29 @@ async fn download(url: &str, limit: u64, out: &mut (dyn std::io::Write + Send)) 
         .map_err(|e| format!("Download failed ({e:?})"))?;
     Ok(())
 }
+mod updates;
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Message {
+    Launcher(updates::Action),
+    Games(Request),
+}
+
 #[tauri::command]
 pub async fn dispatch(
     window: tauri::WebviewWindow,
     library: tauri::State<'_, Library>,
-    request: Request,
+    request: Message,
 ) -> std::result::Result<Value, String> {
     if window.label() != "main" || !window.url().is_ok_and(|u| crate::local(&u)) {
         return Err("Access denied".into());
     }
-    library.handle(request).await.map_err(|e| e.to_string())
+    match request {
+        Message::Games(req) => library.handle(req).await,
+        Message::Launcher(action) => updates::handle(&window, &library, action).await,
+    }
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
