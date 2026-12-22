@@ -10,6 +10,11 @@ pub mod commands;
 pub mod fixtures;
 #[cfg(feature = "fixtures")]
 mod updater;
+#[cfg(all(feature = "preview", feature = "fixtures"))]
+compile_error!("Preview and test profiles must be separate");
+#[cfg(feature = "preview")]
+mod preview;
+
 pub fn run() {
     #[cfg(feature = "desktop-test")]
     review::mark("entry");
@@ -26,6 +31,8 @@ pub fn run() {
             commands::library::dispatch,
             commands::library::subscribe
         ]);
+    #[cfg(feature = "preview")]
+    let builder = builder.invoke_handler(tauri::generate_handler![preview::dispatch]);
     builder
         .setup(|app| {
             #[cfg(feature = "desktop-test")]
@@ -114,6 +121,17 @@ pub fn run() {
             };
             #[cfg(all(feature = "desktop-test", windows))]
             let builder = builder.visible(false).focused(false);
+            #[cfg(feature = "preview")]
+            let builder = {
+                use tauri::Manager;
+                app.manage(
+                    preview::Library::new(app.path().app_local_data_dir()?.join("developer-v1"))
+                        .map_err(std::io::Error::other)?,
+                );
+                builder
+                    .title("MG Launcher · Developer Preview")
+                    .initialization_script("window.mgPreview = true")
+            };
             builder.build()?;
             #[cfg(feature = "desktop-test")]
             review::mark("window");

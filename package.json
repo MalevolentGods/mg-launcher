@@ -44,7 +44,8 @@
     "test:review:repeat": "node tests/fixtures/repeat.ts",
     "test:review": "npm run build && node tests/fixtures/review.ts",
     "pretest:review": "node tests/fixtures/portable.ts --reuse",
-    "readiness": "node tests/fixtures/readiness.ts"
+    "readiness": "node tests/fixtures/readiness.ts",
+    "build:preview": "tauri build --features preview --config src-tauri/tauri.preview.conf.json"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.2",

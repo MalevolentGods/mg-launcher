@@ -2,8 +2,7 @@
 
 Use Node 24.23.0 from `.nvmrc` with bundled npm 11.21.3 and rustup with the
 stable Rust 1.100.1 toolchain pinned in `rust-toolchain.toml`. Use the native
-target and run commands from the workspace root. Only local test products are
-approved. See [pilots](release/pilots.md).
+target and run commands from the workspace root. For the live game catalog, follow the [developer preview guide](release/developer-preview.md). The fixture workflows below use [test pilots](release/pilots.md).
 
 | Machine | Prerequisites verified for setup |
 | --- | --- |

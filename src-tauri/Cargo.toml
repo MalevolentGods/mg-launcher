@@ -8,6 +8,10 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+semver = {version="1", features= ["serde"] }
+zip.workspace = true
+sha2.workspace = true
+hex.workspace = true
 tauri = { version = "2", features = [] }
 rfd = "0.17"
 time.workspace = true
@@ -27,12 +31,12 @@ tauri-plugin-updater = { version = "2", optional = true }
 reqwest = {version = "0.13", default-features = false, optional = true}
 
 [dev-dependencies]
-tauri = {version = "2", features = ["test"]}
+tauri = {version = "2", features = ["test"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = {version="0.3",default-features=false,features=["NSImage"],optional=true}
+objc2-app-kit = {version="0.3",default-features=false,features= ["NSImage"],optional=true}
 block2 = { version="0.6", optional=true }
-objc2-web-kit = {version="0.3", default-features=false, features=["WKWebView","WKSnapshotConfiguration","block2","objc2-app-kit"], optional=true}
+objc2-web-kit = {version="0.3", default-features=false, features= ["WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"], optional=true}
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = {version="0.39", optional=true}
@@ -41,7 +45,8 @@ windows-version = "0.1"
 windows-sys = { version = "0.61", optional = true, features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [features]
-desktop-test = ["dep:objc2-app-kit","dep:block2","dep:objc2-web-kit","dep:windows","dep:webview2-com","dep:windows-sys", "fixtures", "provider/desktop-test"]
+preview = ["dep:reqwest", "dep:tempfile", "reqwest/rustls", "reqwest/stream"]
+desktop-test = ["dep:objc2-app-kit", "dep:block2", "dep:objc2-web-kit", "dep:windows", "dep:webview2-com", "dep:windows-sys", "fixtures", "provider/desktop-test"]
 fixtures = ["dep:tauri-plugin-updater", "dep:reqwest", "dep:tempfile", "manager/fixtures", "provider/fixtures"]
 custom-protocol = ["tauri/custom-protocol"]
 

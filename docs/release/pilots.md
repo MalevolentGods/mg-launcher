@@ -1,5 +1,7 @@
 # MG Launcher pilot register
 
+> The [developer preview](developer-preview.md) has a separate live game catalog. The fixture and production qualification notes below apply to the original release path.
+
 Development uses the following synthetic identities. They are reserved for isolated
 testing and cannot be promoted to published product IDs. These entries describe
 planned fixtures. No existing project or binary has been authorized for distribution.

@@ -1,5 +1,7 @@
 # MG Launcher qualification review
 
+> The [developer preview](developer-preview.md) has a separate live game catalog. The fixture and production qualification notes below apply to the original release path.
+
 **Release blocked.** This development review of 0.1.0 includes fixture
 evidence through `aece5a9` with local changes. Earlier observations and
 binary hashes below belong to their original runs. The fixture runs used Apple Silicon macOS
