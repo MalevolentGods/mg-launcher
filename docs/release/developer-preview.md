@@ -1,6 +1,6 @@
 # MG Launcher developer preview
 
-[Download the latest preview](https://github.com/MalevolentGods/mg-catalog/releases) and follow the [verification instructions](https://github.com/MalevolentGods/mg-catalog#verifying-preview-downloads). This preview supports Apple Silicon on macOS 14 or later and Windows 11 x64 with WebView2. The Mac bundle has an ad hoc signature. Neither platform has verified publisher signing. Follow device policies if launch is blocked.
+[Download the latest preview](https://github.com/MalevolentGods/mg-launcher/releases) and follow the [verification instructions](https://github.com/MalevolentGods/mg-catalog#verifying-preview-downloads). This preview supports Apple Silicon on macOS 14 or later and Windows 11 x64 with WebView2. The Mac bundle has an ad hoc signature. Neither platform has verified publisher signing. Follow device policies if launch is blocked.
 
 ## Update the launcher
 
@@ -25,7 +25,7 @@ Use **Library → Plugins → Manage** to pin a version, opt into automatic upda
 
 The [signed plugin feed](https://malevolentgods.github.io/mg-catalog/plugins.json) has its own cache and sequence. Keep the game and launcher feeds independent. Each release workflow pins the [VST3 action](https://github.com/MalevolentGods/mg-catalog/tree/main/vst3) and uses a dedicated repository signing key. Record reviewed results in `host-results.json` in mg-catalog. Keep private host logs and projects out of the repository. Use `holds.json` to block a specific package without interrupting the other platform.
 
-Run the live plugin test with hosts closed. It downloads signed packages into a disposable profile, checks adoption, modified and duplicate copies, recovery, removal, version switching and pinned offline restore.
+Run the live plugin test with hosts closed or dispatch [Check live VST3 packages](../../.github/workflows/live-plugins.yml) on a clean Apple Silicon runner. It downloads signed packages into a disposable profile, checks adoption, modified and duplicate copies, recovery, removal, version switching and pinned offline restore.
 
 ```sh
 cargo test --locked --manifest-path src-tauri/Cargo.toml --features preview --lib live_plugins -- --ignored --nocapture
@@ -43,7 +43,7 @@ python3 distribution/preview/release.py --notes "What changed in this preview"
 
 Commitizen uses the patch field of its internal counter as the preview number. For example, counter 0.1.3 maps to v0.1.0-preview.3. The pre-bump hook stages the matching Tauri version and rejects an inconsistent counter. The base package and development versions stay unchanged.
 
-The command bumps with Commitizen and atomically pushes main and its new tag. A tag push alone runs **Build developer preview** on GitHub and stores the two native builds privately for seven days. The command waits for that exact tag and commit, then signs on the Mac, tests the update from the currently advertised version, publishes a public mg-catalog prerelease, compares all seven downloads byte for byte and updates the signed Pages notice last.
+The command bumps with Commitizen and atomically pushes main and its new tag. A tag push alone runs **Build developer preview** on GitHub and stores the two unsigned build artifacts for seven days. The command waits for that exact tag and commit, then signs on the Mac, tests the update from the currently advertised version, publishes a public mg-launcher prerelease, compares all seven downloads byte for byte and updates the signed Pages notice last.
 
 Use `--stage-only` to pause after signing and testing. Run the same command with `--resume` and the same notes to publish from the tagged checkout without bumping again. The staging directory is `artifacts/v<VERSION>`. Preserve it for retries. If a build fails, inspect the workflow and retry transient failures before resuming. For code changes issue a new tag.
 
@@ -54,14 +54,14 @@ Retain the app identifier, bundle name and public keys.
 1. Run `npm run build:preview` on the Mac. Run `npm run build:preview:windows` in a Windows x64 MSVC developer shell.
 2. Copy the new NSIS setup file from the Windows release bundle directory to a fresh release folder on the Mac. Name it `MG-Launcher-Windows-x64-Setup.exe` and compare its hash with the original.
 3. Use the release key directory containing `launcher.pem`, `preview-updater.key` and `preview-updater.key.pub`. The first key signs notices and checksum lists. The other pair signs and verifies version-bound Tauri update packages. Back them up securely outside the checkout. Keep private keys off GitHub.
-4. With OpenSSL 3 or later and the pinned Node tools on PATH, run the commands below. The script ad hoc signs and verifies the Mac app, creates a ZIP for manual installation and a tarball for updates, signs both platform updates and emits the notice and signed checksum list.
+4. With OpenSSL 3 or later and the pinned Node tools on PATH, run the commands below. The script ad hoc signs and verifies the Mac app, creates a ZIP for manual installation and a tarball for updates, signs both platform updates and emits the signed notices and checksum list.
 
 ```sh
 python3 distribution/preview/package.py "$MG_PREVIEW_RELEASE" "$KEY_DIRECTORY" "$RELEASE_NOTES"
 cargo test --locked --manifest-path src-tauri/Cargo.toml --features preview --lib release_pair -- --ignored --nocapture
 ```
 
-Export MG_PREVIEW_RELEASE as the absolute staging directory for the test. Run the release test on Zeus too with the same notice and Windows installer. It checks corrupt content, version mismatch, equivalent releases and downgrades. The Mac test also replaces a temporary app and verifies its bundle.
+Export MG_PREVIEW_RELEASE as the absolute staging directory for the test. Run the release test on Zeus too with launcher-v2.json and the Windows installer. It checks corrupt content, version mismatch, equivalent releases and downgrades. The Mac test also replaces a temporary app and verifies its bundle.
 
 Run `npm run check`, `npm test` and the workspace Rust tests. The following opt-in test downloads and runs the current pilot games. Use a native desktop account. It creates a temporary library, checks consent and prerelease selection, reopens the library, verifies installed files, runs each game's startup checks, and removes the packages. It uses a disposable save marker. It cannot prove cross-version game save compatibility.
 
@@ -73,7 +73,17 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --features preview --li
 
 The preview channel uses a separate database under the local app data directory for `com.malevolentgods.launcher.preview/developer-v1`. The default and fixture builds retain their existing boundaries. The updater replaces the application independently of the library.
 
-Publish the three binaries, their two updater signatures, SHA256SUMS and SHA256SUMS.sig on the public mg-catalog prerelease tagged `v<VERSION>`. Verify anonymous downloads before copying the staged launcher.json to `docs/launcher.json` in mg-catalog and pushing it. Confirm that [the deployed notice](https://malevolentgods.github.io/mg-catalog/launcher.json) matches the signed file. Do not replace a published version in place. To stop a rollout restore the last good signed notice and issue a higher version for affected installations.
+Publish the three binaries, their two updater signatures, SHA256SUMS and SHA256SUMS.sig on the mg-launcher prerelease for the exact source tag. Verify anonymous downloads before updating [the signed notice](https://malevolentgods.github.io/mg-catalog/launcher-v2.json) on mg-catalog Pages. Never replace a published binary. To stop a rollout restore the last good signed notice and issue a higher version for affected installations.
+
+### Moving downloads to mg-launcher
+
+Preview 2 through Preview 4 only accept update URLs under mg-catalog. The release script mirrors the Mac updater tarball and Windows installer for Previews 4 and 5. It signs the [legacy notice](https://malevolentgods.github.io/mg-catalog/launcher.json) separately with these URLs. Each version uses the same payload bytes and Tauri signatures on both repositories.
+
+Preview 5 is the transition release. Leave the legacy notice and its Preview 5 assets available indefinitely for older installations. Preview 5 and newer read launcher-v2.json and accept only mg-launcher release URLs. Preview 6 onward publishes the seven assets solely to mg-launcher. Users upgrading from an older release may need two checks and restarts.
+
+### Preview 4 verification
+
+[The tagged builds](https://github.com/MalevolentGods/mg-launcher/actions/runs/50962371839) passed. We verified all seven [release downloads](https://github.com/MalevolentGods/mg-launcher/releases/tag/v0.1.0-preview.4) and both compatibility payloads. The in-app upgrade from Preview 3 on Mac and Windows preserved all three game installations, file hashes, signed receipts and prerelease preferences. Both launchers loaded the plugin catalog and reported that they were current after restart.
 
 ### Preview 3 verification
 

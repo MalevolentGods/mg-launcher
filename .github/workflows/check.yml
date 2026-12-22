@@ -18,6 +18,7 @@ jobs:
       - run: npm test
       - run: npm run test:integration
       - run: npm run test:publisher
+      - run: PATH="$(brew --prefix openssl@3)/bin:$PATH" python3 -B -m unittest discover -s distribution/preview -v
       - run: npm run test:journey
       - run: npm run build
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all --check

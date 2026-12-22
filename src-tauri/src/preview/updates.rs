@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tauri::Manager;
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
-const FEED: &str = "https://malevolentgods.github.io/mg-catalog/launcher.json";
+const FEED: &str = "https://malevolentgods.github.io/mg-catalog/launcher-v2.json";
 const KEY: &str = "+trZh95S7dbRzr9oUb7vdl822IWhSJ6dGjkKCo5IN84=";
 const KIND: &str = "mg.launcher.preview.v1";
 const TARGET: &str = if cfg!(windows) {
@@ -36,7 +36,7 @@ fn read(bytes: &[u8], client: &Updater) -> Result<Option<tauri_plugin_updater::U
         return Ok(None);
     };
     let expected = format!(
-        "https://github.com/MalevolentGods/mg-catalog/releases/download/v{}/{FILE}",
+        "https://github.com/MalevolentGods/mg-launcher/releases/download/v{}/{FILE}",
         update.version
     );
     if update.download_url.as_str() != expected {
@@ -69,11 +69,11 @@ pub async fn handle(
             let update = next
                 .filter(|_| offer == digest)
                 .ok_or("Release changed. Check again before updating.")?;
-            // Serialize activation with all game operations, including installs and removals.
+            // Serialize activation with game and plugin operations.
             let _guard = library
                 .db
                 .try_lock()
-                .map_err(|_| "Finish the current game operation first.")?;
+                .map_err(|_| "Finish the current library operation first.")?;
             if cfg!(debug_assertions)
                 || app.config().identifier != "com.malevolentgods.launcher.preview"
             {
@@ -118,7 +118,7 @@ mod tests {
     #[ignore = "requires staged release artifacts in MG_PREVIEW_RELEASE"]
     fn release_pair() -> Result<()> {
         let dir = PathBuf::from(std::env::var_os("MG_PREVIEW_RELEASE").unwrap());
-        let raw = fs::read(dir.join("launcher.json"))?;
+        let raw = fs::read(dir.join("launcher-v2.json"))?;
         let config: Value = serde_json::from_str(include_str!("../../tauri.preview.conf.json"))?;
         let scratch = tempfile::tempdir()?;
         let appdir = scratch.path().join("MG Launcher Preview.app");

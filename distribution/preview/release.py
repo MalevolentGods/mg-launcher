@@ -13,13 +13,14 @@ import time
 sys.dont_write_bytecode = True
 import package
 
-SOURCE = "MalevolentGods/mg-launcher"
-CATALOG = "MalevolentGods/mg-catalog"
-NOTICE = f"repos/{CATALOG}/contents/docs/launcher.json"
-FEED = "https://malevolentgods.github.io/mg-catalog/launcher.json"
+SOURCE = package.SOURCE
+CATALOG = package.CATALOG
+DOCS = f"repos/{CATALOG}/contents/docs"
+PAGES = "https://malevolentgods.github.io/mg-catalog"
 ASSETS = ["MG-Launcher-macOS-arm64.zip", "MG-Launcher-Windows-x64-Setup.exe",
           "MG-Launcher-macOS-arm64.app.tar.gz", "SHA256SUMS", "SHA256SUMS.sig",
           "MG-Launcher-Windows-x64-Setup.exe.sig", "MG-Launcher-macOS-arm64.app.tar.gz.sig"]
+UPDATE_FILES = {"windows-x86_64": ASSETS[1], "darwin-aarch64": ASSETS[2]}
 
 
 def output(*args):
@@ -57,7 +58,37 @@ def prepare(out, tag, keys, notes):
         package.main(out, keys, notes, root / "app/MG Launcher Preview.app")
 
 
-def verify(out, prior):
+def notices(version):
+    files = {package.NOTICE: SOURCE}
+    if package.needs_mirror(version):
+        files[package.LEGACY] = CATALOG
+    return files
+
+
+def verify_notices(out, pub, version, notes):
+    # The new client tests its own endpoint. Also authenticate the offer
+    # for older clients and compare each URL and version-bound signature.
+    for name, repo in notices(version).items():
+        envelope = json.loads((out / name).read_bytes())
+        raw = base64.b64decode(envelope["payload"], validate=True)
+        if envelope["kind"] != "mg.launcher.preview.v1" or envelope["keyId"] != "launcher":
+            raise SystemExit("Unexpected launcher notice")
+        msg, sig = pub.parent / "message", pub.parent / "signature"
+        msg.write_bytes(b"mg.launcher.preview.v1\0" + raw)
+        sig.write_bytes(base64.b64decode(envelope["signature"], validate=True))
+        package.run("openssl", "pkeyutl", "-verify", "-pubin", "-inkey", pub, "-rawin",
+                    "-in", msg, "-sigfile", sig)
+        payload = json.loads(raw)
+        expected = {}
+        for target, asset in UPDATE_FILES.items():
+            expected[target] = dict(url=f"https://github.com/{repo}/releases/download/v{version}/{asset}",
+                                    signature=(out / (asset + ".sig")).read_text().strip())
+        if (payload["version"] != version or payload["notes"] != notes or
+                payload["platforms"] != expected):
+            raise SystemExit(f"Unexpected signed update metadata in {name}")
+
+
+def verify(out, prior, notes):
     env = dict(os.environ, MG_PREVIEW_RELEASE=str(out), MG_PREVIEW_PREVIOUS=prior)
     subprocess.run(["cargo", "test", "--locked", "--manifest-path", "src-tauri/Cargo.toml",
                     "--features", "preview", "--lib", "release_pair", "--", "--ignored"],
@@ -66,16 +97,33 @@ def verify(out, prior):
         pub = Path(d) / "launcher.pub"
         encoded = output("gh", "api", f"repos/{CATALOG}/contents/launcher.pub", "--jq", ".content")
         pub.write_bytes(base64.b64decode(encoded))
+        verify_notices(out, pub, package.VERSION, notes)
         package.run("openssl", "pkeyutl", "-verify", "-pubin", "-inkey", pub, "-rawin",
                     "-in", out / "SHA256SUMS", "-sigfile", out / "SHA256SUMS.sig")
     subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS"], cwd=out, check=True)
 
 
-def publish(out, tag, notice, notes):
+def publish_files(out, tag, repo, files, title, body):
+    releases = json.loads(output("gh", "release", "list", "-R", repo, "--json", "tagName",
+                                 "--limit", "100"))
+    if not any(item["tagName"] == tag for item in releases):
+        guard = ["--verify-tag"] if repo == SOURCE else []
+        package.run("gh", "release", "create", tag, "-R", repo, "--prerelease", *guard,
+                    "--title", title, "--notes", body, *(out / name for name in files))
+    for name in files:
+        url = f"https://github.com/{repo}/releases/download/{tag}/{name}"
+        data = subprocess.check_output(["curl", "-fsSL", "--retry", "4", "--retry-all-errors", url])
+        if data != (out / name).read_bytes():
+            raise SystemExit(f"Public file mismatch for {repo}/{tag}/{name}")
+    print(f"Verified {len(files)} anonymous downloads from {repo} at {tag}")
+
+
+def publish(out, tag, current, notes):
     version = tag[1:]
     body = f"""{notes}
 
 **From Preview 2 or later** choose **Check for launcher updates**, then **Update and restart**.
+Older installations may need to repeat this step after upgrading to Preview 5.
 After restart, confirm the launcher reports {version} and your library and preferences are intact.
 
 **Manual installation** — Quit the launcher first. On Apple Silicon Macs (macOS 14 or later),
@@ -85,28 +133,34 @@ with WebView2, run the Setup.exe and launch from Start. Preview 1 requires manua
 [Verify the downloads](https://github.com/{CATALOG}#verifying-preview-downloads).
 These builds lack Apple notarization and a Windows publisher certificate. Follow your device policies.
 """
-    tags = json.loads(output("gh", "release", "list", "-R", CATALOG, "--json", "tagName"))
-    if not any(item["tagName"] == tag for item in tags):
-        package.run("gh", "release", "create", tag, "-R", CATALOG, "--prerelease",
-                    "--title", f"MG Launcher {version.split('-')[0]} · Developer Preview {tag.split('.')[-1]}",
-                    "--notes", body, *(out / name for name in ASSETS))
-    for name in ASSETS:
-        data = subprocess.check_output(["curl", "-fsSL", "--retry", "4", "--retry-all-errors",
-                                        package.BASE + name])
-        if data != (out / name).read_bytes():
-            raise SystemExit(f"Public file mismatch for {name}")
-    raw = (out / "launcher.json").read_bytes()
-    if raw != base64.b64decode(notice["content"]):
-        package.run("gh", "api", "--method", "PUT", NOTICE, "--silent",
-                    "-f", f"message=Offer MG Launcher {tag}", "-f", "sha=" + notice["sha"],
-                    "-f", "content=" + base64.b64encode(raw).decode())
+    title = f"MG Launcher {version.split('-')[0]} · Developer Preview {tag.split('.')[-1]}"
+    publish_files(out, tag, SOURCE, ASSETS, title, body)
+    if package.needs_mirror(version):
+        link = f"https://github.com/{SOURCE}/releases/tag/{tag}"
+        mirror = (f"For manual installation, verification and release notes, use "
+                  f"[MG Launcher {version}]({link}). These two identical payloads keep "
+                  "in-app upgrades working for Preview 2 through Preview 4.")
+        publish_files(out, tag, CATALOG, UPDATE_FILES.values(), f"Compatibility update for {version}", mirror)
+    # Advertise the modern feed last so interrupted rollouts can resume.
+    for name in reversed(current):
+        raw = (out / name).read_bytes()
+        before = current[name]
+        if raw != base64.b64decode(before["content"]):
+            package.run("gh", "api", "--method", "PUT", f"{DOCS}/{name}", "--silent",
+                        "-f", f"message=Offer MG Launcher {tag} via {name}", "-f", "sha=" + before["sha"],
+                        "-f", "content=" + base64.b64encode(raw).decode())
+        wait_for_pages(name, raw)
+
+
+def wait_for_pages(name, raw):
+    url = f"{PAGES}/{name}"
     for _ in range(60):
-        live = subprocess.run(["curl", "-fsS", "--max-time", "20", FEED], capture_output=True)
+        live = subprocess.run(["curl", "-fsS", "--max-time", "20", url], capture_output=True)
         if live.returncode == 0 and live.stdout == raw:
-            print(f"Verified {tag} on {FEED}")
+            print(f"Verified {url}")
             return
         time.sleep(15)
-    raise SystemExit("Check mg-catalog Pages deployment before retrying")
+    raise SystemExit(f"Check mg-catalog Pages deployment of {name} before retrying")
 
 
 def main():
@@ -132,23 +186,20 @@ def main():
         os.execv(sys.executable, [sys.executable, __file__, "--resume", *sys.argv[1:]])
     tag = "v" + package.VERSION
     out = package.ROOT / "artifacts" / tag
-    notice = json.loads(output("gh", "api", NOTICE))
-    current = json.loads(base64.b64decode(notice["content"]))
-    prior = json.loads(base64.b64decode(current["payload"]))["version"]
+    current = {name: json.loads(output("gh", "api", f"{DOCS}/{name}"))
+               for name in notices(package.VERSION)}
+    envelope = json.loads(base64.b64decode(current[package.NOTICE]["content"]))
+    prior = json.loads(base64.b64decode(envelope["payload"]))["version"]
     if prior == package.VERSION:
-        live = subprocess.check_output(["curl", "-fsS", FEED])
-        if live != base64.b64decode(notice["content"]):
-            raise SystemExit("Check the pending catalog Pages deployment")
+        for name, notice in current.items():
+            wait_for_pages(name, base64.b64decode(notice["content"]))
         print(f"{tag} is already live")
         return
-    if not (out / "launcher.json").exists():
+    if not (out / package.NOTICE).exists():
         prepare(out, tag, keys, args.notes)
-    payload = json.loads(base64.b64decode(json.loads((out / "launcher.json").read_text())["payload"]))
-    if payload["notes"] != args.notes or payload["version"] != package.VERSION:
-        raise SystemExit("Staged release does not match the requested version or notes")
-    verify(out, prior)
+    verify(out, prior, args.notes)
     if not args.stage_only:
-        publish(out, tag, notice, args.notes)
+        publish(out, tag, current, args.notes)
 
 
 if __name__ == "__main__":
