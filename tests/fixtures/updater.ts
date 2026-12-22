@@ -5,9 +5,10 @@ import {
   createHash,
   sign,
 } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 export function updater(dir: string, seed = 43) {
+  mkdirSync(dir, { recursive: true });
   const key = createPrivateKey({
     format: "der",
     type: "pkcs8",
