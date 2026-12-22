@@ -1,0 +1,390 @@
+import { useRef, useState } from "react";
+import { Button } from "./components/ui/button";
+import { SlidersHorizontal } from "lucide-react";
+
+type Version = {
+  digest: string;
+  tag: string;
+  beta: boolean;
+  approved: boolean;
+  minimum: string;
+  hold?: string;
+  compatible: boolean;
+  size: number;
+  disk: number;
+  results: {
+    host: string;
+    hostVersion: string;
+    scope: string;
+    outcome: string;
+    os: string;
+  }[];
+};
+export type Plugin = {
+  id: string;
+  title: string;
+  genre: string;
+  description: string;
+  host: string;
+  path: string;
+  state: {
+    active: string;
+    beta: boolean;
+    pin: boolean;
+    auto: boolean;
+    backup: string;
+  };
+  versions: Version[];
+  adopt: string | null;
+  conflict: string;
+  note: string;
+};
+export type PluginCommand =
+  | { action: "pluginSnapshot" | "pluginRefresh" }
+  | { action: "pluginSetting"; id: string; setting: string; enabled: boolean }
+  | { action: "pluginChange"; id: string; operation: string; digest: string };
+
+function Signal({ id }: { id: string }) {
+  const colors: Record<string, string> = {
+    lattice: "#c3fb64",
+    marbls: "#ffac67",
+    polyhedra: "#a39aff",
+    cumulus: "#77e9df",
+  };
+  return (
+    <svg
+      aria-hidden="true"
+      className="w-full"
+      viewBox="0 0 320 120"
+      style={{ background: "#101417", color: colors[id] }}
+    >
+      {Array.from({ length: 23 }, (_, i) => {
+        const x = 17 + i * 13;
+        if (id === "lattice")
+          return (
+            <g key={i}>
+              {[0, 1, 2, 3, 4, 5, 6].map((j) => (
+                <rect
+                  key={j}
+                  x={x - 5}
+                  y={16 + j * 13}
+                  width="10"
+                  height="10"
+                  rx="2"
+                  fill="currentColor"
+                  opacity={(i * 3 + j * 7) % 11 < 3 ? 0.9 : 0.13}
+                />
+              ))}
+            </g>
+          );
+        if (id === "marbls")
+          return (
+            <circle
+              key={i}
+              cx={x}
+              cy={60 + 29 * Math.sin(i * 0.84)}
+              r={3 + (i % 6) * 1.8}
+              fill="currentColor"
+              opacity={0.35 + (i % 5) * 0.15}
+            />
+          );
+        if (id === "polyhedra")
+          return (
+            <path
+              key={i}
+              d="M160 8 232 82 114 102 99 40Z"
+              fill="none"
+              stroke="currentColor"
+              opacity=".65"
+              transform={`translate(${(i - 11) * 7} 0) rotate(${i * 3} 160 60)`}
+            />
+          );
+        return (
+          <path
+            key={i}
+            d={`M0 ${32 + i * 2.4} Q65 ${-36 + i * 8} 160 ${80 - i * 2} T320 ${42 + i * 2}`}
+            fill="none"
+            stroke="currentColor"
+            opacity=".65"
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
+export function PluginCard({
+  plugin: p,
+  busy,
+  send,
+}: {
+  plugin: Plugin;
+  busy: boolean;
+  send: (cmd: PluginCommand, label: string) => Promise<void>;
+}) {
+  const [expanded, expand] = useState(false);
+  const [choice, select] = useState("");
+  const [prompt, ask] = useState<{
+    operation: string;
+    label: string;
+    v: Version;
+  }>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const s = p.state;
+  const byDigest = (key: string | null) =>
+    p.versions.find((v) => v.digest === key);
+  const installed = byDigest(s.active),
+    backup = byDigest(s.backup),
+    adopt = byDigest(p.adopt);
+  const available = p.versions.filter(
+    (v) => !v.beta || s.beta || v === installed,
+  );
+  const target =
+    available.find((v) => v.digest === choice) ??
+    available.find((v) => v.compatible) ??
+    available[0];
+  const older =
+    installed && p.versions.indexOf(installed) < p.versions.indexOf(target);
+  const enabled = !p.conflict && !busy;
+  function toggle(setting: "beta" | "pin" | "auto", label: string) {
+    return (
+      <label className="flex gap-2 text-sm items-center">
+        <input
+          type="checkbox"
+          className="accent-primary"
+          disabled={busy}
+          checked={s[setting]}
+          onChange={(e) =>
+            void send(
+              {
+                action: "pluginSetting",
+                id: p.id,
+                setting,
+                enabled: e.currentTarget.checked,
+              },
+              "Saving plugin settings…",
+            )
+          }
+        />
+        {label}
+      </label>
+    );
+  }
+  function change(
+    operation: string,
+    label: string,
+    v: Version,
+    disabled = false,
+  ) {
+    return (
+      <Button
+        variant={
+          operation === "remove"
+            ? "ghost"
+            : operation === "restore"
+              ? "outline"
+              : "default"
+        }
+        disabled={!enabled || disabled}
+        onClick={() => {
+          ask({ operation, label, v });
+          dialog.current?.showModal();
+        }}
+      >
+        {label}
+      </Button>
+    );
+  }
+  const windows = p.host === "Ableton Live";
+  return (
+    <article className="preview-game">
+      <Signal id={p.id} />
+      <div className="p-5 flex flex-col grow gap-3">
+        <div className="eyebrow text-primary">VST3 · {p.genre}</div>
+        <h2 className="text-2xl font-bold">{p.title}</h2>
+        <p className="text-sm text-zinc-300 grow">{p.description}</p>
+        {installed && (
+          <p className="text-sm">
+            Installed · {installed.tag}
+            {s.pin ? " · Pinned" : ""}
+          </p>
+        )}
+        {p.conflict && (
+          <p role="alert" className="text-sm text-amber-200 break-words">
+            {p.conflict}
+          </p>
+        )}
+        {p.note && <p role="status">{p.note}</p>}
+        {target && (
+          <>
+            <select
+              aria-label={p.title + " version"}
+              disabled={busy}
+              className="rounded-md border border-zinc-600 p-2 w-full text-sm bg-zinc-900"
+              value={target.digest}
+              onChange={(e) => select(e.target.value)}
+            >
+              {available.map((v) => (
+                <option value={v.digest} key={v.tag}>
+                  {v.tag}
+                  {v.beta ? " · Prerelease" : ""}
+                  {installed === v ? " · Installed" : ""}
+                </option>
+              ))}
+            </select>
+            <p className="text-sm text-zinc-300">
+              {windows ? "Windows" : "macOS"} {target.minimum}+ ·{" "}
+              {Math.ceil(target.size / 1048576)} MB
+            </p>
+            {!target.compatible && (
+              <p className="text-amber-200 text-sm">
+                {target.hold || "Requires a newer operating system."}
+              </p>
+            )}
+            <p className="text-sm text-zinc-300">
+              {target.results
+                .map(
+                  (r) =>
+                    r.host +
+                    " " +
+                    r.hostVersion +
+                    " · " +
+                    r.scope +
+                    " · " +
+                    r.outcome +
+                    " (" +
+                    r.os +
+                    ")",
+                )
+                .join(" / ") ||
+                (target.hold ? "Build on hold" : "DAW testing pending")}
+            </p>
+            {!p.adopt &&
+              target !== installed &&
+              (!older || choice === target.digest) &&
+              change(
+                "install",
+                older ? "Roll back" : installed ? "Update" : "Install",
+                target,
+                !target.compatible || s.pin,
+              )}
+          </>
+        )}
+        {adopt && (
+          <>
+            <p className="text-sm">Verified local copy · {adopt.tag}</p>
+            {change(
+              "adopt",
+              "Adopt " + adopt.tag,
+              adopt,
+              !adopt.compatible || (adopt.beta && !s.beta),
+            )}
+          </>
+        )}
+        {!available.length && (
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void send(
+                {
+                  action: "pluginSetting",
+                  id: p.id,
+                  setting: "beta",
+                  enabled: true,
+                },
+                "Enabling prereleases…",
+              )
+            }
+          >
+            Enable prereleases
+          </Button>
+        )}
+        {available.length > 0 && toggle("beta", "Include prereleases")}
+        <Button
+          variant="outline"
+          aria-expanded={expanded}
+          onClick={() => expand(!expanded)}
+        >
+          <SlidersHorizontal size={16} />
+          {expanded
+            ? "Hide details"
+            : installed
+              ? "Manage"
+              : "Installation details"}
+        </Button>
+        {expanded && (
+          <>
+            <p className="break-all text-xs text-zinc-300">{p.path}</p>
+            <p className="text-sm">
+              {windows
+                ? "In Live, open Settings → Plug-Ins. If needed, select the containing VST3 folder as the VST3 custom folder and rescan."
+                : "Restart or rescan VST3 plugins in OpenStudio or REAPER after changes."}
+            </p>
+            {installed && (
+              <>
+                {toggle("pin", "Pin " + installed.tag)}
+                {toggle("auto", "Automatic updates")}
+                <p className="text-xs text-zinc-400">
+                  Automatic updates require a stable build verified in {p.host}.
+                  Pins pause updates.
+                </p>
+                {backup &&
+                  change(
+                    "restore",
+                    "Restore " + backup.tag + " offline",
+                    backup,
+                    !backup.compatible,
+                  )}
+                {change("remove", "Uninstall", installed)}
+              </>
+            )}
+          </>
+        )}
+      </div>
+      <dialog ref={dialog} aria-label={p.title + " confirmation"}>
+        {prompt && (
+          <>
+            <h2 className="text-xl font-bold">
+              {prompt.label} · {p.title} {prompt.v.tag}
+            </h2>
+            <p className="mt-3 break-all text-sm">{p.path}</p>
+            <p className="mt-3">
+              {prompt.operation === "adopt"
+                ? "Let MG Launcher manage this existing copy, including updates and removal. The files will stay in place."
+                : prompt.operation === "remove"
+                  ? "Remove the verified plugin and its local backup. User presets stay in place."
+                  : "Unsigned developer build. Close your DAW and scanners before continuing. Back up projects and presets before switching versions."}
+            </p>
+            {(prompt.operation === "restore" ||
+              prompt.label === "Roll back") && (
+              <p>The restored version will be pinned.</p>
+            )}
+            <div className="mt-5 flex justify-end gap-3">
+              <Button variant="outline" onClick={() => dialog.current?.close()}>
+                Cancel
+              </Button>
+              <Button
+                disabled={!enabled}
+                onClick={() => {
+                  dialog.current?.close();
+                  select("");
+                  void send(
+                    {
+                      action: "pluginChange",
+                      id: p.id,
+                      operation: prompt.operation,
+                      digest: prompt.v.digest,
+                    },
+                    "Verifying " + p.title + "…",
+                  );
+                }}
+              >
+                Confirm {prompt.label.toLowerCase()}
+              </Button>
+            </div>
+          </>
+        )}
+      </dialog>
+    </article>
+  );
+}

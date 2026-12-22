@@ -63,3 +63,80 @@ pub fn isolated_pair(profile: &Path, selected: &Root, owned: bool) -> io::Result
     }
     isolated(&peer, false)
 }
+
+/// Known hosts and scanners can load a module between file checks. Refuse
+/// changes during a session, even if the module is not mapped yet.
+pub fn idle(module: Option<&Path>) -> io::Result<()> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut sys = System::new();
+    if sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing())
+        == 0
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    for p in sys.processes().values() {
+        let name = p.name().to_string_lossy().to_ascii_lowercase();
+        if [
+            "openstudio",
+            "ableton live",
+            "ableton plugin",
+            "abletonplugin",
+            "reaper",
+            "plugin scanner",
+            "plugin-scanner",
+            "vstscanner",
+            "audiopluginhost",
+            "bitwig",
+            "cubase",
+            "studio one",
+            "pluginval",
+            "fl64",
+            "vst3scanner",
+        ]
+        .iter()
+        .any(|h| name.starts_with(h))
+        {
+            return Err(io::ErrorKind::ResourceBusy.into());
+        }
+    }
+    if let Some(path) = module {
+        #[cfg(target_os = "macos")]
+        {
+            let result = std::process::Command::new("/usr/sbin/lsof")
+                .args(["-t", "-n", "-P", "--"])
+                .arg(path)
+                .output()?;
+            if result.status.code() != Some(1)
+                || !result.stderr.is_empty()
+                || !result.stdout.is_empty()
+            {
+                return Err(io::ErrorKind::ResourceBusy.into());
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(path)?;
+        }
+    }
+    Ok(())
+}
+
+/// VST3 modules use MH_BUNDLE rather than MH_EXECUTE on macOS.
+pub fn architecture(bytes: &[u8]) -> bool {
+    use object::{Architecture, BinaryFormat, Object};
+    let Ok(file) = object::File::parse(bytes) else {
+        return false;
+    };
+    #[cfg(target_os = "macos")]
+    return file.architecture() == Architecture::Aarch64
+        && file.format() == BinaryFormat::MachO
+        && bytes.get(12..16) == Some(&object::macho::MH_BUNDLE.to_le_bytes()[..]);
+    #[cfg(windows)]
+    return file.architecture() == Architecture::X86_64
+        && file.format() == BinaryFormat::Pe
+        && file.kind() == object::ObjectKind::Dynamic;
+}

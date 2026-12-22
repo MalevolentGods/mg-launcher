@@ -355,11 +355,13 @@ async fn download(url: &str, limit: u64, out: &mut (dyn std::io::Write + Send)) 
         .map_err(|e| format!("Download failed ({e:?})"))?;
     Ok(())
 }
+mod plugins;
 mod updates;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Message {
+    Plugins(plugins::Action),
     Launcher(updates::Action),
     Games(Request),
 }
@@ -374,6 +376,7 @@ pub async fn dispatch(
         return Err("Access denied".into());
     }
     match request {
+        Message::Plugins(action) => plugins::dispatch(&library, action).await,
         Message::Games(req) => library.handle(req).await,
         Message::Launcher(action) => updates::handle(&window, &library, action).await,
     }

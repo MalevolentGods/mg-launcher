@@ -11,6 +11,7 @@ import {
 import mark from "./mark.svg";
 import { Button } from "./components/ui/button";
 import "./preview.css";
+import { PluginCard, type Plugin, type PluginCommand } from "./PluginCard";
 import { LauncherUpdates } from "./LauncherUpdates";
 
 type Build = {
@@ -132,6 +133,28 @@ function Artwork({ id }: { id: string }) {
 
 export function Preview() {
   const [snapshot, set] = useState<Snapshot>({ games: [], sequence: 0 });
+  const [filter, filterBy] = useState("All");
+  const [plugins, updatePlugins] = useState<Plugin[]>([]);
+  const [warning, warn] = useState("");
+  async function pluginRequest(request: PluginCommand, label: string) {
+    working(label);
+    try {
+      const result = await invoke<{ plugins: Plugin[]; warning: string }>(
+        "dispatch",
+        { request },
+      );
+      updatePlugins(result.plugins ?? []);
+      warn(result.warning ?? "");
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      working("");
+    }
+  }
+  async function refresh() {
+    await send({ action: "refresh" }, "Checking games…");
+    await pluginRequest({ action: "pluginRefresh" }, "Checking plugins…");
+  }
   const [library, showLibrary] = useState(false);
   const [busy, working] = useState("Opening library…");
   const [error, fail] = useState("");
@@ -159,7 +182,11 @@ export function Preview() {
         });
         if (active) {
           set(cached);
-          await send({ action: "refresh" }, "Checking releases…");
+          await pluginRequest(
+            { action: "pluginSnapshot" },
+            "Reading installed plugins…",
+          );
+          await refresh();
         }
       } catch (e) {
         working("");
@@ -174,7 +201,22 @@ export function Preview() {
   useEffect(() => {
     if (prompt) dialog.current?.showModal();
   }, [prompt]);
-  const games = snapshot.games.filter((g) => !library || g.installed);
+  useEffect(() => {
+    if (busy || prompt) return;
+    const timer = window.setInterval(
+      () =>
+        void pluginRequest({ action: "pluginRefresh" }, "Checking plugins…"),
+      86400000,
+    );
+    return () => window.clearInterval(timer);
+  }, [busy, prompt]);
+  const shown = plugins.filter(
+    (p) => filter !== "Games" && (!library || p.state.active),
+  );
+  const games =
+    filter === "Plugins"
+      ? []
+      : snapshot.games.filter((g) => !library || g.installed);
   function confirm() {
     if (!prompt) return;
     const { game, target } = prompt;
@@ -226,12 +268,8 @@ export function Preview() {
       </header>
       <main className="frame">
         <div className="title">
-          <h1>{library ? "My library" : "Discover games"}</h1>
-          <button
-            disabled={!!busy}
-            className="status"
-            onClick={() => send({ action: "refresh" }, "Checking releases…")}
-          >
+          <h1>{library ? "My library" : "Discover"}</h1>
+          <button disabled={!!busy} className="status" onClick={refresh}>
             <RefreshCw className={busy ? "animate-spin" : ""} size={15} />
             <span role="status">{busy || "Refresh catalog"}</span>
           </button>
@@ -243,11 +281,37 @@ export function Preview() {
             {snapshot.sequence > 0 ? "Showing your last verified library." : ""}
           </p>
         )}
-        {!busy && !games.length && (
+        <div role="group" aria-label="Product type" className="mb-5 flex gap-2">
+          {["All", "Games", "Plugins"].map((f) => (
+            <Button
+              key={f}
+              aria-pressed={filter === f}
+              variant={filter === f ? "default" : "outline"}
+              onClick={() => filterBy(f)}
+            >
+              {f}
+            </Button>
+          ))}
+        </div>
+        {warning && (
+          <p role="alert" className="mb-4 text-amber-200">
+            {warning}{" "}
+            <button
+              className="underline"
+              disabled={!!busy}
+              onClick={() =>
+                pluginRequest({ action: "pluginRefresh" }, "Checking plugins…")
+              }
+            >
+              Retry
+            </button>
+          </p>
+        )}
+        {!busy && !games.length && !shown.length && (
           <p>
             {library
-              ? "Install a game from Discover to see it here."
-              : "No games available. Refresh to try again."}
+              ? "Install a product from Discover to see it here."
+              : "No products available. Refresh to try again."}
           </p>
         )}
         <div className="preview-grid">
@@ -351,6 +415,14 @@ export function Preview() {
               </article>
             );
           })}
+          {shown.map((p) => (
+            <PluginCard
+              key={p.id}
+              plugin={p}
+              busy={!!busy}
+              send={pluginRequest}
+            />
+          ))}
         </div>
         {snapshot.sequence > 0 && (
           <p className="mt-5 text-xs text-zinc-400">

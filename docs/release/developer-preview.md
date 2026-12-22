@@ -15,6 +15,22 @@ Starting with Preview 2, the launcher checks at startup, every six hours, and on
 3. Enable prereleases for Aegean Cities. The preference persists for that game alone. Approve each unsigned build separately. Star Smuggler initially has one version.
 4. Restart the launcher offline. Check that Library still offers Play. Uninstall removes the managed game folder. A changed or extra file blocks removal, so keep personal files outside this folder.
 
+## Manage VST3 plugins in Preview 4
+
+In **Discover → Plugins**, choose a compatible version and review **Installation details**. Close hosts and scanners before changing a plugin. Installations use `~/Library/Audio/Plug-Ins/VST3` or `%LOCALAPPDATA%\Programs\Common\VST3`. Restart or rescan the host after a change. In Ableton Live, enable the VST3 custom folder in Settings → Plug-Ins if needed and select that per-user folder.
+
+**Adopt** gives the launcher permission to manage a matching copy in place, including future removal. Review the path and version. If a local build differs or a second copy conflicts, preserve your files and resolve the conflict before retrying. System copies stay unmanaged.
+
+Use **Library → Plugins → Manage** to pin a version, opt into automatic updates, restore the previous version offline or uninstall. Rollback pins the restored version. Back up your projects and presets before switching versions. Prerelease visibility is a separate choice per plugin. Automatic updates require a stable, compatible package with a maintainer-reviewed full pass in OpenStudio on Mac or Ableton Live on Windows for that exact platform and archive hash. Smoke tests and pending results never qualify.
+
+The [signed plugin feed](https://malevolentgods.github.io/mg-catalog/plugins.json) has its own cache and sequence. Keep the game and launcher feeds independent. Each release workflow pins the [VST3 action](https://github.com/MalevolentGods/mg-catalog/tree/main/vst3) and uses a dedicated repository signing key. Record reviewed results in `host-results.json` in mg-catalog. Keep private host logs and projects out of the repository. Use `holds.json` to block a specific package without interrupting the other platform.
+
+Run the live plugin test with hosts closed. It downloads signed packages into a disposable profile, checks adoption, modified and duplicate copies, recovery, removal, version switching and pinned offline restore.
+
+```sh
+cargo test --locked --manifest-path src-tauri/Cargo.toml --features preview --lib live_plugins -- --ignored --nocapture
+```
+
 ## Publish a preview
 
 Use a clean, up-to-date main checkout on the release Mac. Follow [development setup](../development.md), run `npm ci`, and install Commitizen 4 (tested with 4.19.3), Python 3.12+, the GitHub CLI and OpenSSL 3+. Authenticate Git and the CLI with write access to both repositories and read access to launcher Actions. Keep the signing keys on the Mac.
