@@ -90,7 +90,7 @@ it("completes a keyboard-only install with a named result and usable focus", asy
         peak: 2 ** 32 + 1,
       };
     if (r.command === "confirm") {
-      installed = true;
+      installed = !installed;
       return "receipt";
     }
   });
@@ -114,4 +114,27 @@ it("completes a keyboard-only install with a named result and usable focus", asy
   expect(
     screen.getByRole("status", { name: "Installation status" }),
   ).toHaveTextContent("Installed 1.0.0");
+
+  const remove = screen.getByRole("button", { name: "Uninstall" });
+  for (let i = 0; i < 15 && document.activeElement !== remove; i++)
+    await user.tab();
+  expect(remove).toHaveFocus();
+  await user.keyboard("{Enter}");
+  const removal = await screen.findByRole("dialog");
+  expect(removal).toHaveAccessibleName("Uninstall Score 1.0.0");
+  expect(within(removal).getByText("Cancel")).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(remove).toHaveFocus();
+  expect(installed).toBe(true);
+  await user.keyboard("{Enter}");
+  await screen.findByRole("dialog");
+  await user.tab();
+  expect(
+    screen.getByRole("button", { name: "Confirm uninstall" }),
+  ).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("button", { name: "Install" })).toHaveFocus();
+  expect(
+    screen.getByRole("status", { name: "Installation status" }),
+  ).toHaveTextContent("Available version 1.0.0");
 });

@@ -20,6 +20,7 @@ const controls = [
   "MG_DESKTOP_PHASE",
   "MGTEST PASS",
   "MGSHOT ",
+  "MGSTART ",
   "window.mgCaptured=true",
   "MG_PHASE",
 ];

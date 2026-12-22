@@ -80,6 +80,11 @@ impl Session {
             value["approval"] = json!({"id":token,"reason":reason,"version":version})
         }
         let active = backup::get(&self.db, id, false)?;
+        // Only installed products and plugin component previews display paths.
+        // Confirmation still resolves and validates the actual destination.
+        if active.is_none() && item.category != "plugin" {
+            return Ok(value);
+        }
         let backup = backup::get(&self.db, id, true)?;
         let base = self
             .location(active.as_ref().map(|g| g.root))
@@ -324,7 +329,17 @@ impl Session {
                 let dest = base.join(destination(c.role, b));
                 let installed = active.as_ref().is_some_and(|g| g.selected.contains(&c.id));
                 if !installed && dest.try_exists()? {
-                    return Err(Error::Conflict);
+                    if action != "install" || c.role != Role::Presets {
+                        return Err(Error::Conflict);
+                    }
+                    let (_, digest) = manager::components::retired_presets(
+                        &self.db,
+                        &root,
+                        id,
+                        &destination(c.role, b),
+                    )?;
+                    digests.push(digest.clone());
+                    before.insert(c.id.clone(), Some(digest));
                 }
                 let cached = if local {
                     Some(backup::archive(
@@ -456,6 +471,24 @@ impl Session {
         )
     }
 }
+const HOST_BUSY: &str = "Close the test host, then retry.";
+const GAIN_IN_USE: &str = "A simulated music app is using Gain. The update can’t start until that app closes. Wait for the facilitator to close it, then choose Retry.";
+
+impl Desktop {
+    pub(crate) async fn gain_host_released(&self) -> Result<()> {
+        let mut s = self.session.lock().await;
+        if obstruction(&s.profile, "fixture-gain").is_none()
+            && s.db.conn().execute(
+                "UPDATE operations SET guidance=? WHERE product='fixture-gain' AND action='update' AND phase='waiting' AND error='busy' AND guidance=?",
+                params!["The music app has closed. Choose Retry to update Gain.", GAIN_IN_USE],
+            )? > 0
+        {
+            s.emit();
+        }
+        Ok(())
+    }
+}
+
 // Only simulated host state lives here. Unknown or inaccessible observations
 // defer writes and never supply text, commands or paths to the renderer.
 fn obstruction(profile: &Path, id: &str) -> Option<&'static str> {
@@ -475,7 +508,7 @@ fn obstruction(profile: &Path, id: &str) -> Option<&'static str> {
         return unknown;
     }
     match state.as_slice() {
-        b"host" => Some("Close the test host, then retry."),
+        b"host" => Some(HOST_BUSY),
         b"scanner" => Some("Wait for the test scanner to finish, then retry."),
         _ => unknown,
     }
@@ -647,8 +680,13 @@ impl Desktop {
             let guidance = if matches!(e.code, Code::IntegrityFailure) {
                 "Verification failed. Nothing from this download was installed. Retry to download a fresh copy. If it fails again, cancel and refresh the catalog."
             } else if busy {
-                obstruction(&s.profile, &i.id)
-                    .unwrap_or("Close the running test application and retry.")
+                match obstruction(&s.profile, &i.id) {
+                    Some(HOST_BUSY) if i.id == "fixture-gain" && i.action == "update" => {
+                        GAIN_IN_USE
+                    }
+                    Some(message) => message,
+                    None => "Close the running test application and retry.",
+                }
             } else {
                 e.message
             };

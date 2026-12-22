@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assess } from "../fixtures/readiness.ts";
+import { assess, coverage } from "../fixtures/readiness.ts";
 import { readFileSync } from "node:fs";
 const tasks = readFileSync("specs/001-mg-launcher/tasks.md", "utf8");
 const pilots = readFileSync("docs/release/pilots.md", "utf8");
@@ -49,4 +49,16 @@ test("ambiguous approval and a missing platform cannot clear the inventory", () 
       "BLOCKED",
     );
   }
+});
+
+test("qualification maps every scenario, requirement and outcome exactly once", () => {
+  const spec = readFileSync("specs/001-mg-launcher/spec.md", "utf8");
+  const review = readFileSync("docs/release/qualification.md", "utf8");
+  assert.deepEqual(coverage(spec, review).blockers, []);
+  for (const broken of [
+    review.replace("| 4.3 |", "| 4.2 |"),
+    review.replace("FR-014 |", "FR-018 |"),
+    review.replace("| SC-006 |", "| SC-006 | |"),
+  ])
+    assert.ok(coverage(spec, broken).blockers.length);
 });

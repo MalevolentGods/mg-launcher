@@ -66,7 +66,19 @@ impl Feed<'_> {
     ) -> Result<Snapshot> {
         let mut root = self.root(bytes)?;
         let seq = root.data.sequence as i64;
-        let prior = self.cached(db)?;
+        // Rebuild damaged bytes only from the exact signed root already accepted.
+        // Keep release history, withdrawals and the replay floor authoritative.
+        let prior = match self.cached(db) {
+            Err(Error::Conflict)
+                if db
+                    .conn()
+                    .prepare("SELECT 1 FROM library WHERE highest_sequence=? AND root_digest=?")?
+                    .exists(params![seq, root.digest])? =>
+            {
+                None
+            }
+            result => result?,
+        };
         // The replay floor and withdrawals take effect even if referenced pages fail.
         let tx = db.db.transaction()?;
         tx.execute("UPDATE library SET highest_sequence=?,root_digest=?,latest_root=?,status='refreshing',revision=revision+1",params![seq,root.digest,bytes])?;

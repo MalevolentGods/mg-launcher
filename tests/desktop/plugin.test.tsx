@@ -38,6 +38,15 @@ it("shows fixture scope, required parts, preview totals and returns focus", asyn
     />,
   );
   expect(screen.getByLabelText("VST3")).toBeDisabled();
+  const presets = screen.getByRole("checkbox", { name: "Factory presets" });
+  expect(presets).toBeChecked();
+  await u.tab();
+  expect(presets).toHaveFocus();
+  await u.keyboard(" ");
+  expect(presets).not.toBeChecked();
+  expect(screen.getByLabelText("VST3")).toBeChecked();
+  await u.keyboard(" ");
+  expect(presets).toBeChecked();
   await u.click(screen.getByLabelText("Documentation"));
   expect(screen.getByText(/1.12 KiB/)).toBeVisible();
   expect(screen.getByText(/Managed presets/)).toBeVisible();

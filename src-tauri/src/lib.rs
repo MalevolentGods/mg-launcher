@@ -10,7 +10,14 @@ pub mod commands;
 pub mod fixtures;
 #[cfg(feature = "fixtures")]
 mod updater;
+#[cfg(all(feature = "preview", feature = "fixtures"))]
+compile_error!("Preview and test profiles must be separate");
+#[cfg(feature = "preview")]
+mod preview;
+
 pub fn run() {
+    #[cfg(feature = "desktop-test")]
+    review::mark("entry");
     #[cfg(target_os = "windows")]
     assert!(
         windows_version::OsVersion::current().build >= 22000,
@@ -24,8 +31,14 @@ pub fn run() {
             commands::library::dispatch,
             commands::library::subscribe
         ]);
+    #[cfg(feature = "preview")]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![preview::dispatch]);
     builder
         .setup(|app| {
+            #[cfg(feature = "desktop-test")]
+            review::mark("setup");
             let config = &app.config().app.windows[0];
             let builder = tauri::WebviewWindowBuilder::from_config(app, config)?
                 .on_navigation(local)
@@ -36,14 +49,45 @@ pub fn run() {
                 let profile = fixtures::Profile::new(&app.config().identifier)?;
                 let desktop = commands::library::Desktop::open(profile.root().to_owned())?;
                 app.manage(desktop.with_updater(updater::client(app.handle())?));
+                // Only supervised fixtures receive a mid-session catalog change.
+                if let Ok(scenario @ ("gain" | "score" | "utility" | "recovery")) =
+                    std::env::var("MG_SMOKE_SESSION").as_deref()
+                {
+                    let gain = scenario == "gain";
+                    let handle = app.handle().clone();
+                    let marker = profile.root().join(if gain {
+                        "fixture-gain.busy"
+                    } else {
+                        "smoke-update"
+                    });
+                    tauri::async_runtime::spawn(async move {
+                        let tick = std::time::Duration::from_millis(200);
+                        while !marker.is_file() {
+                            tokio::time::sleep(tick).await;
+                        }
+                        let desktop = handle.state::<commands::library::Desktop>();
+                        let _ = desktop.handle(protocol::Request::Refresh {}).await;
+                        if !gain {
+                            return;
+                        }
+                        while marker.is_file() {
+                            tokio::time::sleep(tick).await;
+                        }
+                        let _ = desktop.gain_host_released().await;
+                    });
+                }
                 builder.title(fixtures::TITLE)
             };
             // Only the separate debug exercise binary drives the rendered UI.
             #[cfg(feature = "desktop-test")]
             let builder = {
                 use tauri::Manager;
+                review::mark("profile");
                 let phase = std::env::var("MG_DESKTOP_PHASE")?;
-                let builder = if phase == "review-small" {
+                let builder = if matches!(phase.as_str(), "walk" | "score" | "utility" | "recovery")
+                {
+                    builder.visible(false).focused(false)
+                } else if phase == "review-small" {
                     builder.inner_size(800., 560.)
                 } else {
                     builder
@@ -60,8 +104,11 @@ pub fn run() {
                                 review::snapshot(window, name);
                                 return;
                             }
+                            if matches!(result, "READY warm" | "READY populated") {
+                                review::mark("ready");
+                            }
                             println!("Desktop {result}");
-                            if result == "READY warm" {
+                            if result.starts_with("READY ") {
                                 return;
                             }
                             #[cfg(windows)]
@@ -76,7 +123,20 @@ pub fn run() {
             };
             #[cfg(all(feature = "desktop-test", windows))]
             let builder = builder.visible(false).focused(false);
+            #[cfg(feature = "preview")]
+            let builder = {
+                use tauri::Manager;
+                app.manage(
+                    preview::Library::new(app.path().app_local_data_dir()?.join("developer-v1"))
+                        .map_err(std::io::Error::other)?,
+                );
+                builder
+                    .title("MG Launcher · Developer Preview")
+                    .initialization_script("window.mgPreview = true")
+            };
             builder.build()?;
+            #[cfg(feature = "desktop-test")]
+            review::mark("window");
             Ok(())
         })
         .run(tauri::generate_context!())

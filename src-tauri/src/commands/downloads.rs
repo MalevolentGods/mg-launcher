@@ -182,6 +182,12 @@ impl Desktop {
                     .ok_or_else(|| fail(Code::IntegrityFailure))?;
                 buffered.extend_from_slice(&chunk);
                 let due = last.is_none_or(|t| t.elapsed().as_millis() >= 250);
+                // The screenshot service holds the first transfer at 256 KiB.
+                // Publish the exact checkpoint even on a split HTTP read.
+                #[cfg(feature = "desktop-test")]
+                let due = due
+                    || (crate::review::capturing()
+                        && data.received + buffered.len() as u64 == 256 * 1024);
                 if !due && remaining != 0 && buffered.len() < 4 << 20 {
                     continue;
                 }
@@ -199,6 +205,12 @@ impl Desktop {
                     let speed = ((data.received - initial) as f64
                         / start.elapsed().as_secs_f64().max(0.001))
                         as i64;
+                    #[cfg(feature = "desktop-test")]
+                    let speed = if crate::review::capturing() {
+                        64 * 1024
+                    } else {
+                        speed
+                    };
                     s.db.conn()
                         .execute(
                             "UPDATE queue_state SET speed=? WHERE operation=?",

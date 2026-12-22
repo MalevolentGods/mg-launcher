@@ -36,6 +36,8 @@ async function run(phase: string) {
       stdio: "inherit",
       env: {
         ...process.env,
+        // The debug lifecycle test holds many async command futures.
+        RUST_MIN_STACK: "8388608",
         TMPDIR: scratch,
         TMP: scratch,
         TEMP: scratch,
@@ -76,7 +78,9 @@ try {
   name = "mg-journey-" + randomUUID();
   await run("remove-start");
   await run("remove-interrupt");
+  await run("remove-blocked");
   await run("remove-retry");
+  await run("remove-reopen");
   name = "mg-journey-" + randomUUID();
   await run("parts");
   service.state.version = 2;

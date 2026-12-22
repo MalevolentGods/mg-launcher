@@ -162,3 +162,39 @@ fn uninstall_requires_manual_authority_and_the_active_generation() {
         );
     }
 }
+
+#[test]
+fn full_database_rolls_back_and_writes_resume_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let db = Store::open(&path).unwrap();
+    let conn = db.conn();
+    conn.execute_batch("UPDATE library SET revision=7").unwrap();
+    let pages: i64 = conn
+        .query_row("PRAGMA page_count", [], |r| r.get(0))
+        .unwrap();
+    conn.pragma_update(None, "max_page_count", pages).unwrap();
+    // Fill only SQLite's logical page budget, never the host volume.
+    let err = conn
+        .execute_batch(
+            "BEGIN; UPDATE library SET revision=8;
+        INSERT INTO history_pages VALUES(0,zeroblob(1048576)); COMMIT;",
+        )
+        .unwrap_err();
+    assert_eq!(err.sqlite_error_code(), Some(rusqlite::ErrorCode::DiskFull));
+    assert!(conn.is_autocommit());
+    drop(db);
+    let db = Store::open(&path).unwrap();
+    assert!(
+        db.conn()
+            .prepare(
+                "SELECT 1 FROM library WHERE revision=7 AND NOT EXISTS(SELECT 1 FROM history_pages)"
+            )
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    db.conn()
+        .execute("INSERT INTO history_pages VALUES(0,zeroblob(1048576))", [])
+        .unwrap();
+}

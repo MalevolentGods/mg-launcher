@@ -168,6 +168,8 @@ async fn lifecycle() {
             | "recover-gain"
             | "remove-interrupt"
             | "remove-retry"
+            | "remove-blocked"
+            | "remove-reopen"
             | "maintenance"
             | "parts"
             | "pause"
@@ -243,6 +245,9 @@ async fn lifecycle() {
             }
             pref(d, UTILITY, json!({"type":"favorite","value":true})).await;
             pref(d, UTILITY, json!({"type":"pinCurrent"})).await;
+            pref(d, UTILITY, json!({"type":"automatic","value":true})).await;
+            pref(d, SCORE, json!({"type":"favorite","value":true})).await;
+            fs::write(profile.join("Library/notes.txt"), b"private").unwrap();
             let path = bin(&profile, "Utility");
             let original = fs::read(&path).unwrap();
             let _cancelled = preview(d, UTILITY, "uninstall", json!({})).await.unwrap();
@@ -295,7 +300,31 @@ async fn lifecycle() {
             assert!(!bin(&profile, "Utility").exists());
             return;
         }
-        "remove-retry" => {
+        "remove-reopen" => {
+            let p = item(d, UTILITY).await;
+            assert!(p["installed"].is_null() && p["backup"].is_null() && p["pin"].is_null());
+            assert_eq!(p["favorite"], true);
+            assert_eq!(p["automatic"], true);
+            assert!(!bin(&profile, "Utility").exists());
+            assert!(preview(d, UTILITY, "uninstall", json!({})).await.is_err());
+            change(d, UTILITY, "install", json!({})).await;
+            let op = fs::read_to_string(profile.join("old-removal")).unwrap();
+            let retry = json!({"command":"control","operationId":op,"action":"retry"});
+            let _ = call(d, retry).await;
+            verify(d, UTILITY).await;
+            let p = item(d, UTILITY).await;
+            assert_eq!(p["installed"], "1.0.0");
+            assert_eq!(p["health"], "ready");
+            assert!(p["pin"].is_null());
+            assert_eq!(item(d, SCORE).await["favorite"], true);
+            assert_eq!(
+                fs::read(profile.join("Library/notes.txt")).unwrap(),
+                b"private"
+            );
+            println!("Verified restart and stale uninstall retry after reinstall");
+            return;
+        }
+        "remove-blocked" | "remove-retry" => {
             let snap = call(d, json!({"command":"snapshot"})).await.unwrap();
             let op = snap["operations"]
                 .as_array()
@@ -305,6 +334,20 @@ async fn lifecycle() {
                 .unwrap();
             let retry = json!({"command":"control","operationId":op["id"],"action":"retry"});
             assert!(call(d, retry.clone()).await.is_err());
+            let saved = profile.join("old-removal");
+            verify(d, SCORE).await;
+            assert_eq!(item(d, SCORE).await["health"], "ready");
+            assert_eq!(item(d, UTILITY).await["pin"], "1.0.0");
+            assert_eq!(
+                fs::read(profile.join("Library/notes.txt")).unwrap(),
+                b"private"
+            );
+            if phase == "remove-blocked" {
+                fs::write(saved, op["id"].as_str().unwrap()).unwrap();
+                assert!(!bin(&profile, "Utility").exists());
+                return;
+            }
+            assert_eq!(op["id"], fs::read_to_string(saved).unwrap());
             fs::remove_file(profile.join("fixture-utility.busy")).unwrap();
             call(d, retry.clone()).await.unwrap();
             let path = bin(&profile, "Utility");
@@ -329,7 +372,7 @@ async fn lifecycle() {
                 } else {
                     json!({})
                 };
-                change(d, id, "install", selection).await;
+                change(d, id, "install", selection.clone()).await;
                 let executable = bin(&profile, name);
                 let digest = catalog::sha(&fs::read(&executable).unwrap());
                 let state = if id == GAIN {
@@ -370,7 +413,18 @@ async fn lifecycle() {
                         _ => b"1",
                     }
                 );
-                let _declined = preview(d, id, "uninstall", json!({})).await.unwrap();
+                pref(d, id, json!({"type":"favorite","value":true})).await;
+                pref(d, id, json!({"type":"pinCurrent"})).await;
+                let generation = || {
+                    db.query_row(
+                        "SELECT generation FROM installations WHERE product=?",
+                        [id],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .unwrap()
+                };
+                let original = generation();
+                let stale = preview(d, id, "uninstall", json!({})).await.unwrap();
                 assert_eq!(catalog::sha(&fs::read(&executable).unwrap()), digest);
                 change(d, id, "uninstall", json!({})).await;
                 assert!(!executable.exists());
@@ -383,29 +437,77 @@ async fn lifecycle() {
                     .await
                     .is_err()
                 );
-                for table in [
-                    "generations",
-                    "installations",
-                    "backups",
-                    "active_ownership",
-                    "saved_archives",
-                    "payloads",
-                    "transfers",
-                ] {
+                let assert_clean = || {
+                    for table in [
+                        "generations",
+                        "installations",
+                        "backups",
+                        "active_ownership",
+                        "saved_archives",
+                        "payloads",
+                        "transfers",
+                    ] {
+                        assert_eq!(
+                            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                                .get::<_, i64>(0))
+                                .unwrap(),
+                            0,
+                            "{table}"
+                        );
+                    }
                     assert_eq!(
-                        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
-                            .get::<_, i64>(0))
-                            .unwrap(),
-                        0,
-                        "{table}"
+                        fs::read_dir(profile.join("library.payloads"))
+                            .unwrap()
+                            .count(),
+                        0
                     );
+
+                    assert!(
+                        !db.prepare("SELECT 1 FROM components UNION ALL SELECT 1 FROM owned")
+                            .unwrap()
+                            .exists([])
+                            .unwrap()
+                    );
+                    assert!(
+                        !db.prepare("PRAGMA foreign_key_check")
+                            .unwrap()
+                            .exists([])
+                            .unwrap()
+                    );
+                };
+                assert_clean();
+                if id == GAIN {
+                    let occupied = presets.join("Unity.json");
+                    assert!(!occupied.exists());
+                    let pending = preview(d, id, "install", selection.clone()).await.unwrap();
+                    fs::write(&occupied, b"my own preset").unwrap();
+                    assert!(submit(d, &pending).await.is_err());
+                    assert!(preview(d, id, "install", selection.clone()).await.is_err());
+                    assert_eq!(fs::read(&occupied).unwrap(), b"my own preset");
+                    assert_eq!(fs::read(&state).unwrap(), saved);
+                    assert_clean();
+                    fs::rename(occupied, profile.join("user-copy.json")).unwrap();
                 }
-                assert_eq!(
-                    fs::read_dir(profile.join("library.payloads"))
-                        .unwrap()
-                        .count(),
-                    0
+                change(d, id, "install", selection).await;
+                let fresh = generation();
+                assert_ne!(fresh, original);
+                assert!(
+                    submit(d, &stale).await.is_err(),
+                    "Old uninstall accepted for {id}"
                 );
+                assert_eq!(generation(), fresh);
+                verify(d, id).await;
+                let current = item(d, id).await;
+                assert_eq!(current["health"], "ready");
+                assert_eq!(current["favorite"], true);
+                assert!(current["pin"].is_null() && current["backup"].is_null());
+                assert_eq!(catalog::sha(&fs::read(&executable).unwrap()), digest);
+                assert_eq!(fs::read(&state).unwrap(), saved);
+                change(d, id, "uninstall", json!({})).await;
+                assert_clean();
+                assert!(!executable.exists());
+                assert_eq!(fs::read(&state).unwrap(), saved);
+                println!("Verified clean reinstall and stale removal refusal for {id}");
                 println!(
                     "Verified repair, launch and removal of {id} · executable {digest} · preserved {}",
                     catalog::sha(&saved)
@@ -643,7 +745,7 @@ async fn lifecycle() {
             let q = preview(d, GAIN, "update", json!({})).await.unwrap();
             let op = submit(d, &q).await.unwrap();
             for (state, reason) in [
-                ("host", "host"),
+                ("host", "simulated music app is using Gain"),
                 ("scanner", "scanner"),
                 ("unknown", "verify"),
             ] {
@@ -707,7 +809,17 @@ async fn lifecycle() {
                 .join("library.payloads")
                 .join(format!("{token}.part"));
             let original = fs::read(&path).unwrap();
+            let live = profile.join("Library/Plugins/Gain.vst3");
+            let before = manager::transaction::observe(&live).unwrap().unwrap();
+            let stale = preview(d, GAIN, "restore", json!({})).await.unwrap();
             fs::write(&path, vec![0u8; original.len()]).unwrap();
+            assert!(submit(d, &stale).await.is_err());
+            assert_eq!(
+                manager::transaction::observe(&live).unwrap().unwrap(),
+                before
+            );
+            assert_eq!(item(d, GAIN).await["installed"], "3.0.0");
+            assert_eq!(fs::read(&personal).unwrap(), b"personal");
             assert!(preview(d, GAIN, "restore", json!({})).await.is_err());
             assert!(item(d, GAIN).await["backup"].is_null());
             fs::write(&path, original).unwrap();
@@ -719,6 +831,9 @@ async fn lifecycle() {
                 assert_eq!(p["installed"], version);
                 assert_eq!(p["pin"], version);
                 assert_eq!(p["backup"], other);
+                verify(d, GAIN).await;
+                assert_eq!(item(d, GAIN).await["health"], "ready");
+                assert_eq!(fs::read(&personal).unwrap(), b"personal");
             }
             assert!(
                 preview(d, GAIN, "restore", json!({"releaseId":301}))
@@ -982,4 +1097,161 @@ async fn regression_cycle() {
     }
     assert_eq!(fs::read(&personal).unwrap(), b"keep me");
     println!("REGRESSION verified {phase}");
+}
+
+// Measure the long-lived fixture command process, excluding the webview and Cargo.
+fn resident_bytes() -> u64 {
+    use std::process::Command;
+    let pid = std::process::id();
+    #[cfg(windows)]
+    let sample = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("(Get-Process -Id {pid}).WorkingSet64"),
+        ])
+        .output()
+        .unwrap();
+    #[cfg(not(windows))]
+    let sample = Command::new("/bin/ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    assert!(sample.status.success());
+    let n = std::str::from_utf8(&sample.stdout)
+        .unwrap()
+        .trim()
+        .parse::<u64>()
+        .unwrap();
+    assert!(n > 0);
+    if cfg!(windows) { n } else { n * 1024 }
+}
+
+fn disk_bytes(dir: &Path) -> u64 {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let ty = entry.file_type().unwrap();
+            if ty.is_dir() {
+                disk_bytes(&entry.path())
+            } else {
+                assert!(ty.is_file());
+                entry.metadata().unwrap().len()
+            }
+        })
+        .sum()
+}
+
+#[tokio::test]
+#[ignore = "tests/fixtures/soak.ts supplies version two and a disposable profile"]
+async fn repeated_lifecycle() {
+    let rig = tempfile::Builder::new()
+        .prefix("mg-soak-")
+        .tempdir()
+        .unwrap();
+    let profile = rig.path().canonicalize().unwrap();
+    let d = Desktop::open(profile.clone()).unwrap();
+    call(&d, json!({"command":"refresh"})).await.unwrap();
+    let library = profile.join("Library");
+    let personal = library.join("notes.txt");
+    fs::write(&personal, b"preserve").unwrap();
+    let baseline = manager::transaction::observe(&library).unwrap();
+    pref(&d, UTILITY, json!({"type":"favorite","value":true})).await;
+    let db = rusqlite::Connection::open_with_flags(
+        profile.join("library.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let mut peak = disk_bytes(&profile);
+    let start = std::time::Instant::now();
+    let cycles = match std::env::var("MG_SOAK_CYCLES").as_deref() {
+        Ok("120") => 120,
+        _ => 24,
+    };
+    for cycle in 1..=cycles {
+        change(&d, UTILITY, "install", json!({})).await;
+        assert_eq!(item(&d, UTILITY).await["installed"], "2.0.0");
+        change(&d, UTILITY, "restore", json!({"releaseId":201})).await;
+        assert_eq!(item(&d, UTILITY).await["pin"], "1.0.0");
+        pref(&d, UTILITY, json!({"type":"unpin"})).await;
+        change(&d, UTILITY, "update", json!({})).await;
+        let updated = item(&d, UTILITY).await;
+        assert_eq!(updated["installed"], "2.0.0");
+        assert_eq!(updated["backup"], "1.0.0");
+        peak = peak.max(disk_bytes(&profile));
+        change(&d, UTILITY, "restore", json!({})).await;
+        verify(&d, UTILITY).await;
+        let restored = item(&d, UTILITY).await;
+        assert_eq!(restored["installed"], "1.0.0");
+        assert_eq!(restored["health"], "ready");
+        change(&d, UTILITY, "uninstall", json!({})).await;
+        let removed = item(&d, UTILITY).await;
+        assert!(
+            removed["installed"].is_null()
+                && removed["backup"].is_null()
+                && removed["pin"].is_null()
+        );
+        assert_eq!(removed["favorite"], true);
+        assert_eq!(fs::read(&personal).unwrap(), b"preserve");
+        assert_eq!(
+            manager::transaction::observe(&library).unwrap(),
+            baseline,
+            "Library changed after cycle {cycle}"
+        );
+        assert_eq!(
+            fs::read_dir(profile.join("library.payloads"))
+                .unwrap()
+                .count(),
+            0
+        );
+        for table in [
+            "installations",
+            "backups",
+            "active_ownership",
+            "generations",
+            "payloads",
+            "transfers",
+        ] {
+            let count: i64 = db
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 0, "{table} cycle {cycle}");
+        }
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM operations WHERE phase='complete'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, cycle * 5);
+        let disk = disk_bytes(&profile);
+        peak = peak.max(disk);
+        if cycle == 1 || cycle % 4 == 0 {
+            let database = fs::metadata(profile.join("library.db")).unwrap().len();
+            let mut sidecars = 0;
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let file = profile.join(format!("library.db{suffix}"));
+                if file.try_exists().unwrap() {
+                    sidecars += file.metadata().unwrap().len();
+                }
+            }
+            println!(
+                "SOAK {cycle} {} {disk} {peak} {} {database} {sidecars}",
+                resident_bytes(),
+                start.elapsed().as_millis()
+            );
+        }
+    }
+    drop(db);
+    drop(d);
+    let reopened = Desktop::open(profile.clone()).unwrap();
+    assert!(item(&reopened, UTILITY).await["installed"].is_null());
+    assert_eq!(item(&reopened, UTILITY).await["favorite"], true);
+    drop(reopened);
+    rig.close().unwrap();
+    assert!(!profile.exists());
+    println!("SOAK verified cleanup");
 }

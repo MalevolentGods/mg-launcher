@@ -2,8 +2,7 @@
 
 Use Node 24.23.0 from `.nvmrc` with bundled npm 11.21.3 and rustup with the
 stable Rust 1.100.1 toolchain pinned in `rust-toolchain.toml`. Use the native
-target and run commands from the workspace root. Only local test products are
-approved. See [pilots](release/pilots.md).
+target and run commands from the workspace root. For the live game catalog, follow the [developer preview guide](release/developer-preview.md). The fixture workflows below use [test pilots](release/pilots.md).
 
 | Machine | Prerequisites verified for setup |
 | --- | --- |
@@ -142,6 +141,17 @@ navigation with a stalled catalog. Use
 `npm run test:large` separately exercises file-based streaming and
 inventory checks with 6 GiB of temporary space.
 
+Run `npm run test:network` with the same desktop prerequisites for the
+extended loopback case. During part two of the three-part Score download,
+the server sends 12 MiB in uneven bursts and drops the connection.
+It returns 503 on two attempts at least a minute apart, then 429 with a
+five-second Retry-After. The runner checks that an early Retry makes no
+request, the saved prefix and operation survive restarts, and no partial
+installation appears. It checks the exact HTTP ranges and attempt history,
+rejects a corrupt final part, and verifies the full archive and reopened
+installation. Look for `Verified live inventory after restart` and exit
+status zero. This standalone test omits the warm startup benchmark.
+
 The launcher rehearsal verifies two signed text payloads, then changes a
 profile-local version record. No system installer runs.
 
@@ -237,11 +247,25 @@ npm run test:regression -- desktop
   Check two overlapping downloads, verified versions, rollback copies and a
   personal file. The test temporarily renames its own library and simulates
   available space at the quoted peak and one byte below it in a test build.
+- **Soak** runs 24 cycles in one Rust test process and one private profile.
+  Run it alone with `npm run test:soak`. Each cycle installs Utility 2,
+  selects the published version 1, unpins and updates, restores the local
+  backup, verifies it and uninstalls. The runner checks the original
+  Library tree, favorite setting, personal file, payload directory,
+  retained generations, ownership and completed operation count. It reopens
+  the database before deleting the temporary profile. The test process
+  needs permission to read its own memory via ps or PowerShell.
+  Use `npm run test:soak:long` separately for 120 cycles (600 operations).
+  Both lengths save samples after cycle one and every fourth cycle to
+  `artifacts/regression/<platform>/soak-<cycles>.json` on success. Check
+  the completion timestamp. Resident bytes cover the Rust test process.
+  Logical profile bytes include the database, journal sidecars and retained
+  operation history. Peak disk bytes are sampled after update and uninstall.
+  These observations do not establish a memory or disk ceiling.
 - **Desktop** runs the two-size review below, checks control names, current
   navigation, focus restoration, IDs and capture dimensions, then searches
-  a 100-product Library and times 20 warm launches with a stalled service.
-  Compare p95 with the two-second planning target. The timer ends at cached
-  product details. The separate multi-gigabyte transfer run is described above.
+  a 100-product Library and times two sets of 20 warm launches with a stalled
+  service. Compare each p95 with the two-second planning target. The separate multi-gigabyte transfer run is described above.
 
 Find `full.json` or both `core.json` and `desktop.json` under
 `artifacts/regression/darwin/` or `artifacts/regression/win32/`. Each run
@@ -255,6 +279,194 @@ The automation drives synthetic controls and disposable libraries. Keep
 human first-use and assistive technology checks separate. Native plugin
 installation, host loading, elevated actions, production signing and live
 publication remain outside this suite.
+
+### Storage and reinstall checks
+
+Run `cargo test --manifest-path src-tauri/Cargo.toml --locked -p manager --test storage --test streaming`
+for a temporary SQLite page limit, a rejected checkpoint after a write,
+a replaced payload directory and a simulated interruption between
+unlink and metadata cleanup. The Mac test makes only the temporary
+payload folder read-only and restores its original permissions.
+No real volume needs to be filled or disconnected.
+
+The maintenance phase of `npm run test:journey` installs each fixture,
+repairs a missing executable, uninstalls it twice with a reinstall in
+between, and checks personal files, preferences, ownership and cached
+archives. Gain can reuse a retained preset folder only when the last
+completed uninstall recorded the same factory paths in that root.
+An occupied factory path, an unexpected inventory or an old uninstall
+confirmation must stop the change. The test moves its own conflicting
+file aside in the disposable profile before retrying.
+
+### Measuring startup
+
+The desktop regression report includes `startupMs` with p50 and p95 for
+each of 20 cached launches. The timing starts inside the desktop test
+binary. The phases cover framework setup, fixture profile opening, window
+creation, time until the first snapshot request acquires its lock, catalog
+read, item listing, product description and the remaining time to the
+product-details signal. This last interval includes serialization, IPC,
+rendering and driver polling at 40 ms. The separate `desktopP95ms` still
+starts in the parent before spawn. Compare distributions directly. Adding
+stage percentiles does not give the end-to-end percentile.
+
+Use `npm run test:desktop-large -- --warm-only` for a standalone sample.
+The debug-only `MGSTART` lines contain elapsed microseconds from the
+launcher's monotonic clock. Keep the raw log for diagnosing slow launches.
+The seed launch searches the 100-product Library. The measured launches
+use a stalled local catalog server and wait for usable cached details.
+Time to launch an installed executable and transfer throughput are separate
+measurements.
+
+Run `npm run test:populated` for the second sample. The test uses the desktop
+to install Score, Utility and Gain, updates all three, pins Score and
+adds 97 catalog-only products. There are 976 releases in total. Each
+launch is timed through the availability of Play, Launch and Manage in
+Library. The pin and 100 rows must be visible. After timing, all three
+backups and six completed history entries must be present. The runner
+checks that the stalled service received one refresh per measured launch.
+This sample uses a different interaction from the 1,000-release details
+test. Do not interpret their difference as the cost of installation alone.
+
+### Accessibility checks
+
+The renderer tests exercise Tab, Shift+Tab, Space and Enter, accessible
+progress names, atomic status announcements and descriptions linked to
+recovery controls. After the regular gallery captures, both WebViews
+remove the screenshot overrides, apply reduced-motion and high-contrast
+rules, and verify dialog animation and button transitions are disabled.
+They enlarge preview text to 125 percent and check the dialog name,
+initial focus, outline, overflow, focus after cancellation and history
+status semantics. The renderer also checks keyboard focus after removal. The test uses the actual CSS rules in the test window.
+It never changes OS settings. VoiceOver, Narrator, real forced-colors
+rendering and participant comprehension still need hands-on review.
+
+### Paired dashboard
+
+Collect the full reports, their logs and the history folders from
+`artifacts/regression/<platform>/`, plus the matching captures from
+`artifacts/review/<platform>/`, on one machine. Keep local paths in logs
+private. Each full run saves a timestamped summary, including failed runs.
+The dashboard compares up to ten recent runs per platform. A failed or
+missing full report produces a nonzero status and a diagnostic page.
+Use the full mode on both machines for this page.
+
+```sh
+npm run regression:dashboard
+npm run regression:dashboard -- before-change
+```
+
+Open `artifacts/dashboard/index.html` locally. Pass a baseline name to
+generate pixel comparisons and expandable before/after pairs. See below
+for baseline creation. The dashboard distinguishes new measurements
+from zeros. On the reliability panel, memory is sampled after cycles
+1, 4, 8, 12, 16, 20 and 24 in the command test process. Disk totals are
+logical file lengths in the entire profile, sampled after update and
+uninstall. They include retained operation history. Neither series is
+a continuous peak measurement or a proof of leak freedom.
+
+### On-demand Mac and Zeus checks
+
+Run targeted checks as features and fixes land. For a full paired run,
+invoke `bash tests/fixtures/overnight.sh` on demand in this provisioned
+Mac checkout. Keep both machines awake and signed in, the Mac
+developer tools selected, and the Zeus SSH alias available without a prompt.
+The runner needs the existing pinned toolchains, dependencies and offline
+caches on both systems and the local `paired-reference` baseline.
+
+The script checks for busy fixture sessions and overlays the selected
+tracked working files on the dedicated Zeus checkout under
+`%TEMP%\mg-shell-01a29146`. It does not provision dependencies or prune
+deleted source files. Refresh the disposable checkout after file removals
+or dependency changes. Windows runs the suite in a temporary, limited
+interactive task. Both platforms run all 14 stages. The runner accepts a
+pair only when both complete successfully with the same new ID.
+
+Check `artifacts/overnight/<pair-id>/` for logs, Windows evidence and the
+saved comparison. The dashboard above shows the latest comparison.
+After a failure, check the pair ID and logs before using any previous
+dashboard. A changed image needs review and never replaces the reference
+automatically. If a lock remains after an interruption, verify that the
+corresponding suite has stopped before clearing that lock.
+
+### Comparing two runs
+
+Collect `artifacts/regression/<platform>/full.json`, the matching
+`full-warm.log` and `artifacts/review/<platform>/` on one machine for each
+of `darwin` and `win32`. Keep the same display settings and compare the same
+machines. Use a unique baseline name before rerunning tests, since the
+gallery and logs are replaced in place.
+
+```sh
+npm run regression:baseline -- before-change
+# Run npm run test:regression on both machines and collect both sets again.
+npm run regression:compare -- before-change
+```
+
+Append `--split` to the command reading a split run if using `core.json`,
+`desktop.json` and `desktop-warm.log` instead. The local baseline named
+`ffb6a46` was saved this way. The baseline command refuses to overwrite an
+existing directory. Keep the baseline and comparison outputs under
+`artifacts/` local. The comparison reads successful stage results, checks
+that prior stages remain present and matches durations by stage name. A failed run should be
+investigated through its stage log before comparing.
+
+Read `artifacts/comparisons/<name>/comparison.md` for metric changes
+and before/after image links. The JSON alongside includes per-stage
+timings and counts for every capture. The after links point to the latest
+gallery. Save a new baseline before replacing captures you want to keep.
+The decoder compares all RGBA pixels and separately counts pixels with
+any channel difference greater than 12. This helps distinguish subtle
+rasterization changes from larger differences. Animated progress, elapsed
+time and transfer rates may vary. Review differences before promoting a
+new baseline. Timing and pixel deltas are observations without pass limits.
+
+Warm peak bytes are the largest observed launcher process memory reading
+over 20 warm launches, excluding the seed. The Mac samples RSS every
+200 ms. Windows records peak working set. These readings exclude separate
+WebView processes and do not measure the multi-gigabyte transfer run.
+
+### Recovery and facilitator checks
+
+The manager foundation test exits child processes at 13 boundaries.
+At six later boundaries it reopens the journal with a detached first
+root, a foreign replacement, and a permission refusal before finishing
+recovery twice. This uses directory renames on one filesystem. Physical
+volume removal and privileged helper checks remain separate. The lifecycle
+journey tests a second blocked restart, stale uninstall retry after reinstall
+and a backup altered between rollback preview and confirmation. It sets
+an 8 MiB Rust worker stack for the debug test processes.
+
+For supervised Gain smoke tests follow the [facilitator guide](release/usability-fixtures.md).
+The interactive command `npm run test:usability` needs a signed-in desktop
+and a participant. Automated runs test the facilitator controls separately
+and never create a human acceptance record.
+
+### Verifying screenshot stability
+
+Run `npm run test:review:repeat` on each signed-in reference desktop
+with ports 1432 and 1433 free. This runs the actual two-size WebView
+journey twice. It compares decoded RGBA pixels at the same size on the
+same machine, without masks or tolerance. Inspect `first/`, `second/` and
+`results.json` in `artifacts/repeat/<platform>/`. A single changed pixel
+fails the repeat test. Check the start time and the top-level passed flag.
+An interrupted run leaves the flag false.
+
+Only the scripted review suppresses pointer hover and CSS transitions,
+uses a fixed last-check timestamp and displays a fixture rate of 64 KiB/s.
+The local server stops sending at 256 KiB until the review pauses the
+transfer. The screen still uses the actual byte count and renders the
+remaining time from the fixture rate. The review checks the rendered
+fill against 256 KiB divided by the platform-specific Score archive size.
+If the bar colors or shape change, review the pixel detector in
+`src-tauri/crates/catalog/examples/review_progress.rs`. The damaged-file capture waits for both
+Repair and the missing-file result, then focuses Repair and checks that
+the page reached the bottom. On Mac the driver temporarily blurs
+a focused page button during the snapshot, then restores focus without
+scrolling. Dialog focus and outline checks remain active. These captures do not test live speed,
+pointer interactions or transitions. Use the interactive fixture for
+those checks. Compare across runs with the same locale, time zone,
+window scaling, fonts and WebView version.
 
 ## Desktop review and readiness
 
@@ -294,7 +506,9 @@ the directory without starting Finder or Explorer. The
 Run `npm run readiness` to rebuild `artifacts/story/readiness.md` and
 `artifacts/story/readiness.json`. Use `npm run readiness -- --check` to exit
 with code 1 when blockers remain. The report reads the task list, pilot
-register and qualification decision. It inventories expected evidence,
+register and qualification decision. It checks that the qualification
+tables cover each scenario, functional requirement and success criterion
+in the specification once, with nonempty cells. It inventories expected evidence,
 rejects missing or duplicate task IDs and flags uncommitted changes. The
 current plan has 131 tasks. Reconcile the expected ID range when revising it.
 Approval rows require an explicit Approved status and separate supporting

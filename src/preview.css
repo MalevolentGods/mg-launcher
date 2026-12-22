@@ -1,0 +1,21 @@
+.preview-grid {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.preview-game {
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid #33383c;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+}
+.preview-game fieldset:disabled {
+  opacity: 0.65;
+}
+@media (max-width: 975px) {
+  .preview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

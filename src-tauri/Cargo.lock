@@ -2094,6 +2094,7 @@ dependencies = [
  "base64 0.22.1",
  "block2",
  "catalog",
+ "hex",
  "manager",
  "minisign-verify",
  "objc2-app-kit",
@@ -2103,8 +2104,10 @@ dependencies = [
  "reqwest",
  "rfd",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",
@@ -2116,6 +2119,7 @@ dependencies = [
  "windows",
  "windows-sys 0.61.2",
  "windows-version",
+ "zip 8.6.0",
 ]
 
 [[package]]

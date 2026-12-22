@@ -41,6 +41,67 @@ window.addEventListener("DOMContentLoaded", async () => {
     await wait("active", () => document.querySelector(".downloads progress"));
   };
   try {
+    if (["fill", "upgrade", "index", "populated"].includes(phase)) {
+      if (phase !== "populated")
+        await wait("verified", () => button("Catalog verified"));
+      await click("Library");
+      const product = (id) => () =>
+        document.querySelector('[data-product="fixture-' + id + '"]');
+      if (phase === "fill") {
+        for (const [id, action] of [
+          ["score", "Play"],
+          ["utility", "Launch"],
+          ["gain", "Manage"],
+        ]) {
+          if (id === "gain") {
+            await click("Choose parts", product(id));
+            await click("Install");
+          } else await click("Install", product(id));
+          await click("Confirm install");
+          await wait("installed " + id, () => button(action));
+          if (id === "gain") await click("Library");
+        }
+      } else if (phase === "upgrade") {
+        await click("Update all");
+        await click("Confirm updates");
+        await wait("three updated", () =>
+          document.querySelector(".batch[data-outcome=success]"),
+        );
+        product("score")().querySelector("button").click();
+        await click("Pin current version");
+        await wait("pin", () => button("Unpin"));
+      } else {
+        await wait(
+          "populated actions",
+          () =>
+            document.querySelectorAll(".row[data-product]").length === 100 &&
+            product("score")()?.textContent.includes("Pinned · 2.0.0") &&
+            button("Play", product("score")()) &&
+            button("Launch", product("utility")()) &&
+            button("Manage", product("gain")()),
+        );
+        if (phase === "populated") document.title = "MGTEST READY populated";
+        // These state assertions are outside the timed interval.
+        for (const id of ["score", "utility", "gain"]) {
+          product(id)().querySelector("button").click();
+          await wait("backup " + id, () =>
+            document.body.textContent.includes("Local backup · 1.0.0"),
+          );
+          await click("Back");
+          await wait("library", product(id));
+        }
+        await click("Downloads");
+        await wait(
+          "six completed operations",
+          () =>
+            document.querySelectorAll(".history [data-phase=complete]")
+              .length === 6,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 750));
+      }
+      document.title = "MGTEST PASS " + phase;
+      return;
+    }
     if (phase === "seed" || phase === "warm") {
       if (phase === "seed")
         await wait("seed", () => button("Catalog verified"));
@@ -79,11 +140,34 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
     await wait("catalog", () => button("Catalog verified"));
     if (phase === "review" || phase === "review-small") {
+      // Prevent the workstation pointer and transitions from affecting a
+      // scripted capture. Keep the dialog focus checks and outlines intact.
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(
+        "* { pointer-events: none !important; transition: none !important; animation: none !important; }",
+      );
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
       const shot = async (name) => {
+        // WKWebView varies :focus-visible with the last input device. Take
+        // neutral page shots after checking focus and restore it afterwards.
+        const prior =
+          location.protocol === "tauri:" &&
+          !document.querySelector("dialog[open]") &&
+          document.activeElement instanceof HTMLButtonElement
+            ? document.activeElement
+            : null;
+        prior?.blur();
         await document.fonts.ready;
         await new Promise((resolve) => setTimeout(resolve, 300));
         if (document.querySelectorAll('nav [aria-current="page"]').length !== 1)
           throw Error(name + " missing current page");
+        if (name === "components" || name === "install") {
+          const presets = [...document.querySelectorAll(".parts label")]
+            .find((label) => label.textContent.trim() === "Factory presets")
+            ?.querySelector('input[type="checkbox"]');
+          if (!presets?.checked || presets.disabled)
+            throw Error(name + " missing selected optional Factory presets");
+        }
         const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
         if (new Set(ids).size !== ids.length)
           throw Error(name + " duplicate id");
@@ -118,6 +202,7 @@ window.addEventListener("DOMContentLoaded", async () => {
         window.mgCaptured = false;
         document.title = "MGTEST SHOT " + name;
         await wait("capture " + name, () => window.mgCaptured);
+        if (prior?.isConnected) prior.focus({ preventScroll: true });
         await new Promise((resolve) => setTimeout(resolve, 350));
       };
       await shot("discover");
@@ -187,7 +272,9 @@ window.addEventListener("DOMContentLoaded", async () => {
       scrollTo(0, 0);
       await wait(
         "progress",
-        () => row()?.querySelector("progress")?.position > 0.12,
+        () =>
+          row()?.querySelector("progress")?.value === 256 * 1024 &&
+          row().textContent.includes("64 KiB/s"),
       );
       await shot("active");
       await click("Pause", () => row());
@@ -352,8 +439,24 @@ window.addEventListener("DOMContentLoaded", async () => {
       await previewShot("Restore local backup · 2.0.0", "rollback", "restore");
       await previewShot("Uninstall", "uninstall", "uninstall");
       await click("Verify");
-      (await wait("damaged", () => button("Repair"))).scrollIntoView({
-        block: "center",
+      // The health snapshot can enable Repair one render before Verify
+      // supplies the missing-file message. Wait for both before scrolling.
+      const repair = await wait(
+        "damaged inventory",
+        () =>
+          document
+            .querySelector('[aria-label="Verification result"]')
+            ?.textContent.includes("Missing · ") && button("Repair"),
+      );
+      repair.focus({ preventScroll: true });
+      await document.fonts.ready;
+      await wait("repair at bottom", () => {
+        const height = document.documentElement.scrollHeight;
+        scrollTo(0, height);
+        return (
+          Math.abs(scrollY + innerHeight - height) <= 1 &&
+          repair.getBoundingClientRect().bottom <= innerHeight + 1
+        );
       });
       await shot("damaged");
       await click("Repair");
@@ -377,6 +480,217 @@ window.addEventListener("DOMContentLoaded", async () => {
         () => verified.getBoundingClientRect().bottom <= innerHeight + 1,
       );
       await shot("repaired");
+      // Exercise actual contrast rules in the isolated WebView without
+      // changing OS accessibility settings or the baseline captures.
+      // Drop the capture overrides first so they cannot mask broken motion rules.
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
+        (style) => style !== sheet,
+      );
+      const media = [...document.styleSheets]
+        .flatMap((s) => [...s.cssRules])
+        .filter((r) => r instanceof CSSMediaRule);
+      const applyPreference = (condition) => {
+        const rules = media
+          .filter((r) =>
+            r.conditionText.replaceAll(" ", "").includes(condition),
+          )
+          .flatMap((r) => [...r.cssRules].map((rule) => rule.cssText));
+        if (!rules.length) throw Error("Missing " + condition);
+        const preference = new CSSStyleSheet();
+        preference.replaceSync(rules.join("\n"));
+        document.adoptedStyleSheets = [
+          ...document.adoptedStyleSheets,
+          preference,
+        ];
+      };
+      applyPreference("prefers-reduced-motion:reduce");
+      applyPreference("forced-colors:active");
+      const uninstall = button("Uninstall");
+      uninstall.focus();
+      await click("Uninstall");
+      const modal = await wait("accessible preview", () =>
+        document.querySelector("dialog[open]"),
+      );
+      const cancel = button("Cancel", modal);
+      if (
+        getComputedStyle(modal).animationName !== "none" ||
+        getComputedStyle(cancel).transitionDuration !== "0s"
+      )
+        throw Error(
+          "Reduced motion left dialog animation or transition active",
+        );
+      if (
+        document.activeElement !== cancel ||
+        getComputedStyle(cancel).outlineWidth !== "3px" ||
+        !document
+          .getElementById(modal.getAttribute("aria-labelledby"))
+          ?.textContent.includes("Score")
+      )
+        throw Error("Contrast focus or name missing");
+      const sizes = [...modal.querySelectorAll("h2,p,dt,dd,button")].map(
+        (el) => [el, parseFloat(getComputedStyle(el).fontSize)],
+      );
+      for (const [el, px] of sizes) el.style.fontSize = px * 1.25 + "px";
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      if (
+        modal.scrollWidth > modal.clientWidth + 1 ||
+        sizes.some(
+          ([el, px]) =>
+            parseFloat(getComputedStyle(el).fontSize) < px * 1.24 ||
+            el.scrollWidth > el.clientWidth + 1,
+        )
+      )
+        throw Error("Scaled preview clipped");
+      await click("Cancel");
+      await wait("modal closed", () => !document.querySelector("dialog[open]"));
+      if (document.activeElement !== uninstall)
+        throw Error("Uninstall did not regain focus");
+      await click("Downloads");
+      const details = await wait("history", () =>
+        document.querySelector(".history"),
+      );
+      details.open = true;
+      if (!details.querySelector('[role="status"][aria-atomic=true]'))
+        throw Error("History lacks status semantics");
+    } else if (["score", "utility", "recovery"].includes(phase)) {
+      if (
+        document.querySelector(".profile")?.textContent !==
+        "Isolated test profile"
+      )
+        throw Error("Missing isolation indicator");
+      const recovery = phase === "recovery";
+      const name = phase === "utility" ? "Utility" : "Score";
+      const card = () =>
+        document.querySelector(
+          '[data-product="fixture-' + name.toLowerCase() + '"]',
+        );
+      const version = (n) =>
+        wait("installed " + n, () =>
+          card()?.textContent.includes("Installed · " + n + ".0.0"),
+        );
+      const recover = async (message) => {
+        await click("Downloads");
+        const failed = () =>
+          document.querySelector(
+            '.downloads section[aria-label="Score"][data-phase="failed"]',
+          );
+        await wait(message, () => failed()?.textContent.includes(message));
+        if (message === "Verification failed") {
+          await click("Library");
+          await wait(
+            "version one retained",
+            () =>
+              card()?.textContent.includes("1.0.0 → 2.0.0") &&
+              button("Play", card()),
+          );
+          await click("Downloads");
+        }
+        await click("Retry", failed);
+        await click("Library");
+      };
+      await click("Library");
+      await click("Install", card);
+      await click("Confirm install");
+      if (recovery) await recover("Transfer interrupted");
+      await version(1);
+      if (!recovery) await click(name === "Score" ? "Play" : "Launch", card);
+      document.title = "MGTEST READY installed";
+      await click("Update", card);
+      await click("Confirm update");
+      if (recovery) await recover("Verification failed");
+      await version(2);
+      card().querySelector("[data-details]").click();
+      if (recovery) {
+        await click("Restore local backup · 1.0.0");
+        await click("Confirm restore");
+        await wait(
+          "pinned rollback",
+          () =>
+            button("Unpin") &&
+            document
+              .querySelector(".product-nav")
+              ?.textContent.includes("Installed · 1.0.0"),
+        );
+      } else {
+        await click("Uninstall");
+        await click("Confirm uninstall");
+        await wait("removed", () => button("Install") && !button("Uninstall"));
+      }
+    } else if (phase === "walk") {
+      await wait("verified", () => button("Catalog verified"));
+      if (
+        document.querySelector(".profile")?.textContent !==
+        "Isolated test profile"
+      )
+        throw Error("Missing isolation indicator");
+      const gain = () =>
+        document.querySelector('[data-product="fixture-gain"]');
+      const pending = () =>
+        document.querySelector(
+          '.downloads section[aria-label="Gain"][data-phase="waiting"]',
+        );
+      {
+        (
+          await wait("Gain", () =>
+            [...document.querySelectorAll("button.tile")].find(
+              (b) => b.querySelector("strong")?.textContent === "Gain",
+            ),
+          )
+        ).click();
+        await wait("Gain parts", () => document.querySelector(".parts"));
+        await click("Install");
+        const dialog = await wait("confirmation", () =>
+          document.querySelector("dialog[open]"),
+        );
+        const parts = dialog.querySelector("dd").textContent.split(", ").sort();
+        if (
+          parts.join(",") !== "Factory presets,VST3" ||
+          !dialog.textContent.includes("No administrator access") ||
+          document.activeElement !== button("Cancel", dialog)
+        )
+          throw Error("Unexpected confirmation " + parts);
+        await click("Confirm install");
+        await wait("Gain installed", () => button("Manage"));
+        await wait("version one", () =>
+          document.body.textContent.includes("Installed · 1.0.0"),
+        );
+        if (button("Update")) throw Error("Premature update");
+        document.title = "MGTEST READY installed";
+        await click("Update");
+        await click("Confirm update");
+        await click("Downloads");
+        await wait(
+          "host delay",
+          () =>
+            pending()?.textContent.includes(
+              "A simulated music app is using Gain. The update can’t start until that app closes.",
+            ) &&
+            pending().textContent.includes("then choose Retry") &&
+            !pending().querySelector("progress") &&
+            button("Retry", pending()),
+        );
+        document.title = "MGTEST READY waiting";
+        await wait("host release", () =>
+          pending()?.textContent.includes(
+            "The music app has closed. Choose Retry to update Gain.",
+          ),
+        );
+        await click("Retry", pending);
+        await wait("completed update", () =>
+          [
+            ...document.querySelectorAll(
+              '.history section[aria-label="Gain"][data-phase="complete"]',
+            ),
+          ].some((r) => r.textContent.includes("update")),
+        );
+        await click("Library");
+        await wait(
+          "version two",
+          () =>
+            gain()?.textContent.includes("Installed · 2.0.0") &&
+            button("Manage", gain()),
+        );
+      }
     } else if (phase === "pause" || phase === "small") {
       await click("Score");
       await install();
@@ -409,9 +723,34 @@ window.addEventListener("DOMContentLoaded", async () => {
         await click("Pause", () => row());
         await wait("paused", () => row()?.textContent.includes("paused"));
       }
-    } else if (phase === "interrupt" || phase === "retry") {
+    } else if (["drop", "outage", "throttle"].includes(phase)) {
+      await wait("verified", () => button("Catalog verified"));
       await click("Downloads");
-      await click("Resume", () => row());
+      await wait("saved download", () => row());
+      const attempt = row().querySelector("small").textContent;
+      await click(phase === "drop" ? "Resume" : "Retry", () => row());
+      const message = {
+        drop: "Transfer interrupted. Choose Retry",
+        outage: "service is offline",
+        throttle: "Retry after",
+      }[phase];
+      await wait(
+        message,
+        () =>
+          row()?.dataset.phase === "failed" &&
+          row().querySelector("small").textContent !== attempt &&
+          row().textContent.includes(message) &&
+          button("Retry", row()),
+      );
+      if (phase === "throttle") {
+        await click("Retry", () => row());
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        if (!row()?.textContent.includes("Retry after"))
+          throw Error("early retry bypassed delay");
+      }
+    } else if (["interrupt", "retry", "recover"].includes(phase)) {
+      await click("Downloads");
+      await click(phase === "recover" ? "Retry" : "Resume", () => row());
       if (phase === "interrupt") {
         await wait(
           "second part",

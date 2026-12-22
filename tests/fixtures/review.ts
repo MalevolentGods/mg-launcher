@@ -35,7 +35,11 @@ execFileSync(
     },
   },
 );
-const { server, state } = await serve(1433, packages());
+const files = packages();
+const heldBytes = 256 * 1024;
+const target = mac ? "darwin-aarch64" : "windows-x86_64";
+const score = files[`fixture-score-1-portable-${target}.zip`];
+const { server, state } = await serve(1433, files);
 const updater = await serve(1432).catch((error) => {
   server.close();
   throw error;
@@ -45,7 +49,8 @@ try {
   for (const phase of ["review-small", "review"]) {
     Object.assign(state, {
       slow: true,
-      chunkDelay: 150,
+      chunkDelay: 50,
+      holdAtBytes: heldBytes,
       version: 1,
       corrupt: false,
       corruptUtility: false,
@@ -90,6 +95,7 @@ try {
           const [, name, data] = line.split(" ");
           assert.match(name, /^[a-z]+$/);
           if (name === "downloads") {
+            state.holdAtBytes = 0;
             state.slow = false;
             state.corrupt = true;
           }
@@ -151,4 +157,28 @@ try {
   server.closeAllConnections();
   server.close();
 }
+// The native progress control can paint stale pixels despite a correct DOM value.
+execFileSync(
+  "cargo",
+  [
+    "run",
+    "--offline",
+    "--locked",
+    "--release",
+    "--manifest-path",
+    "src-tauri/Cargo.toml",
+    "-p",
+    "catalog",
+    "--example",
+    "review_progress",
+    "--",
+    String(heldBytes / score.data!.length),
+    ...["review-small", "review"].flatMap((size) =>
+      ["active.png", "downloads.png"].map((name) =>
+        join("artifacts", "review", process.platform, size, name),
+      ),
+    ),
+  ],
+  { stdio: "inherit" },
+);
 gallery();

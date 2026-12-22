@@ -10,6 +10,7 @@ test("journal recovery, conflicting claims and lost fixture helper replies", () 
       [
         "altered_stage_or_foreign_live_never_replaced",
         "unsafe_archives",
+        "reverse_after_every_crash",
         "second_component_recovery_is_guarded_and_repeatable",
         "late_ownership_conflicts_stop_moves_and_reversal",
         "declined_authority_blocks_moves_until_reauthorized",

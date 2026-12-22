@@ -1,5 +1,7 @@
 # Release and recovery runbook
 
+> The [developer preview](developer-preview.md) has a separate live game catalog. The fixture and production qualification notes below apply to the original release path.
+
 Only isolated rehearsal is enabled. See the [pilot register](pilots.md) for
 the missing identities and approvals. The local publisher supports `rehearse` and
 `export-fixture`. Both use synthetic inputs and have no deployment credentials.
