@@ -4,6 +4,7 @@ import datetime
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import subprocess
 import sys
@@ -21,19 +22,23 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
-def main(out, keys, notes):
+def main(out, keys, notes, app=APP):
     windows = out / 'MG-Launcher-Windows-x64-Setup.exe'
     mac = out / 'MG-Launcher-macOS-arm64.app.tar.gz'
     archive = out / 'MG-Launcher-macOS-arm64.zip'
-    if not windows.is_file() or not APP.is_dir():
+    if not windows.is_file() or not app.is_dir():
         raise SystemExit("Build both targets first")
+    info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+    if (info['CFBundleShortVersionString'] != VERSION or
+            info['CFBundleIdentifier'] != CONFIG['identifier']):
+        raise SystemExit("Unexpected Mac app version or identifier")
     pub = (keys / 'preview-updater.key.pub').read_text().strip()
     if pub != CONFIG['plugins']['updater']['pubkey']:
         raise SystemExit("Wrong updater key")
-    run('codesign', '--force', '--sign', '-', APP)
-    run('codesign', '--verify', '--deep', '--strict', APP)
-    run('ditto', '-c', '-k', '--keepParent', '--norsrc', APP, archive)
-    subprocess.run(['tar', '-czf', mac, '-C', APP.parent, APP.name],
+    run('codesign', '--force', '--sign', '-', app)
+    run('codesign', '--verify', '--deep', '--strict', app)
+    run('ditto', '-c', '-k', '--keepParent', '--norsrc', app, archive)
+    subprocess.run(['tar', '-czf', mac, '-C', app.parent, app.name],
                    env=dict(os.environ, COPYFILE_DISABLE='1'), check=True)
     platforms = {}
     for target, file in [('darwin-aarch64', mac), ('windows-x86_64', windows)]:

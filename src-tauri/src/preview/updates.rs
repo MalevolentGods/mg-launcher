@@ -127,8 +127,10 @@ mod tests {
         fs::write(&bin, b"previous")?;
         let library = scratch.path().join("library.sqlite");
         fs::write(&library, b"personal state")?;
+        let previous =
+            std::env::var("MG_PREVIEW_PREVIOUS").unwrap_or_else(|_| "0.1.0-preview.1".to_owned());
         for prior in [
-            "0.1.0-preview.1",
+            previous.as_str(),
             config["version"].as_str().unwrap(),
             "9.0.0",
         ] {
@@ -151,7 +153,7 @@ mod tests {
             let mut forged: Envelope = serde_json::from_slice(&raw)?;
             forged.payload.replace_range(0..1, "A");
             assert!(read(&serde_json::to_vec(&forged)?, &client).is_err());
-            if prior != "0.1.0-preview.1" {
+            if prior != previous {
                 assert!(read(&raw, &client)?.is_none());
                 continue;
             }
