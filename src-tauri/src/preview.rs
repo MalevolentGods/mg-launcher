@@ -33,6 +33,8 @@ struct Game {
     description: String,
     genre: String,
     versions: Vec<Release>,
+    #[serde(default, rename = "platformVersions")]
+    platform_versions: Vec<Release>,
 }
 #[derive(Deserialize)]
 struct Release {
@@ -52,14 +54,38 @@ impl Release {
         Ok(self.tag.strip_prefix('v').ok_or("Bad tag")?.parse()?)
     }
 }
+const OS_NAME: &str = if cfg!(windows) { "Windows" } else { "macOS" };
+
+fn meets_minimum(build: &Build) -> bool {
+    let mut min = [0; 3];
+    for (n, part) in min.iter_mut().zip(build.min_os.split('.')) {
+        *n = part.parse().unwrap_or(u32::MAX);
+    }
+    platform::preflight::os_version() >= min
+}
+
+fn check_targets(targets: impl Iterator<Item = catalog::Target>) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for target in targets {
+        if !seen.insert(target) {
+            return Err("Duplicate platform build".into());
+        }
+    }
+    if seen.is_empty() {
+        return Err("Release has no builds".into());
+    }
+    Ok(())
+}
+
 fn verify(bytes: &[u8]) -> Result<Catalog> {
     let env: Envelope = serde_json::from_slice(bytes)?;
     let key = public_key(include_str!("preview.pub").trim())?;
-    let mut c: Catalog = serde_json::from_slice(&env.authenticate(
-        "mg.preview.catalog.v1",
-        &key,
-        catalog::envelope::ROOT,
-    )?)?;
+    let payload = env.authenticate("mg.preview.catalog.v1", &key, catalog::envelope::ROOT)?;
+    parse_catalog(&payload)
+}
+
+fn parse_catalog(payload: &[u8]) -> Result<Catalog> {
+    let mut c: Catalog = serde_json::from_slice(payload)?;
     let mut ids = std::collections::HashSet::new();
     for g in &mut c.games {
         if !catalog::valid_id(&g.id)
@@ -69,16 +95,23 @@ fn verify(bytes: &[u8]) -> Result<Catalog> {
         {
             return Err("Invalid game".into());
         }
+        g.versions.append(&mut g.platform_versions);
+        let mut versions = std::collections::HashSet::new();
         for r in &mut g.versions {
-            if !r.version()?.pre.is_empty() {
-                r.beta = true
+            let v = r.version()?;
+            r.beta |= !v.pre.is_empty();
+            if !versions.insert(v) {
+                return Err("Duplicate game version".into());
             }
-            let b = r.build()?;
-            b.validate(Role::Portable)?;
-            if b.parts.len() != 1 || b.unpacked_bytes > 4 << 30 {
-                return Err("Unsupported preview size".into());
+            check_targets(r.builds.iter().map(|b| b.target))?;
+            for b in &r.builds {
+                b.validate(Role::Portable)?;
+                if b.parts.len() != 1 || b.unpacked_bytes > 4 << 30 {
+                    return Err("Unsupported preview size".into());
+                }
             }
         }
+        g.versions.retain(|r| r.build().is_ok());
         g.versions
             .sort_by_cached_key(|r| std::cmp::Reverse(r.version().unwrap()));
     }
@@ -195,7 +228,11 @@ impl Library {
                 let game = data.game(&id)?;
                 let r = game.release(&tag)?;
                 let b = r.build()?;
-                if !consent || digest != b.archive_sha256 || (r.beta && !enabled(db, &id)?) {
+                if !meets_minimum(b)
+                    || !consent
+                    || digest != b.archive_sha256
+                    || (r.beta && !enabled(db, &id)?)
+                {
                     return Err("Review this build before installing".into());
                 }
                 let prior = installed(db, &id)?;
@@ -260,11 +297,14 @@ impl Library {
             let mut versions = vec![];
             for r in &g.versions {
                 let b = r.build()?;
+                if !meets_minimum(b) {
+                    continue;
+                }
                 versions.push(json!({"tag":r.tag,"beta":r.beta,"digest":b.archive_sha256,"size":b.archive_bytes,"disk":b.unpacked_bytes}));
             }
             games.push(
                 json!({"id":g.id,"title":g.name,"description":g.description,"genre":g.genre,
-       "installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
+       "os":OS_NAME,"installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
             );
         }
         Ok(json!({"games":games,"sequence":data.sequence}))
@@ -386,6 +426,62 @@ pub async fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn portable(target: catalog::Target) -> Value {
+        let mac = target == catalog::Target::Mac;
+        let digest = "a".repeat(64);
+        json!({"target":target,"minOS":"1.0","rootName":if mac {"Pilot.app"} else {"Pilot"},
+            "entry":if mac {"Contents/MacOS/Pilot"} else {"Pilot.exe"},
+            "archiveBytes":1,"unpackedBytes":1,"fileCount":1,"archiveSha256":digest,
+            "inventorySha256":digest,"parts":[{"index":0,"assetName":"build.zip","bytes":1,"sha256":digest}]})
+    }
+
+    #[test]
+    fn games_select_versions_independently_and_keep_empty_cards() -> Result<()> {
+        let mac = portable(catalog::Target::Mac);
+        let windows = portable(catalog::Target::Windows);
+        let mut game = json!({"id":"pilot","repo":"team/pilot","name":"Pilot","description":"","genre":"",
+            "versions":[{"tag":"v1.1.0","beta":false,"builds":[mac,windows]}],
+            "platformVersions":[{"tag":"v1.2.0","beta":false,"builds":[windows]},
+                                {"tag":"v1.3.0-beta","beta":false,"builds":[mac]}]});
+        let mut empty = game.clone();
+        empty["id"] = json!("empty");
+        empty["versions"] = json!([]);
+        empty["platformVersions"] = json!([]);
+        let catalog = parse_catalog(&serde_json::to_vec(
+            &json!({"sequence":1,"games":[game,empty]}),
+        )?)?;
+        let g = catalog.game("pilot")?;
+        assert_eq!(g.versions.len(), 2);
+        assert_eq!(
+            g.versions[0].tag,
+            if cfg!(windows) {
+                "v1.2.0"
+            } else {
+                "v1.3.0-beta"
+            }
+        );
+        assert_eq!(g.versions[0].beta, cfg!(target_os = "macos"));
+        assert_eq!(g.versions[1].tag, "v1.1.0");
+        assert!(
+            g.release(if cfg!(windows) {
+                "v1.3.0-beta"
+            } else {
+                "v1.2.0"
+            })
+            .is_err()
+        );
+        assert!(catalog.game("empty")?.versions.is_empty());
+        let mut b = g.versions[0].build()?.clone();
+        b.min_os = "999.0".into();
+        assert!(!meets_minimum(&b));
+        for builds in [json!([]), json!([mac, mac])] {
+            game["platformVersions"][0]["builds"] = builds;
+            assert!(
+                parse_catalog(&serde_json::to_vec(&json!({"sequence":1,"games":[game]}))?).is_err()
+            );
+        }
+        Ok(())
+    }
     #[tokio::test]
     #[ignore = "downloads signed public game releases and runs their native smoke tests"]
     async fn live_lifecycle() -> Result<()> {
@@ -411,11 +507,16 @@ mod tests {
         );
         assert!(verify(&serde_json::to_vec(&forged)?).is_err());
         let games = snap["games"].as_array().unwrap();
-        assert_eq!(games.len(), 3);
+        let pilots = ["heavy-ordnance", "star-smuggler", "aegean-cities"];
+        for id in pilots {
+            assert!(games.iter().any(|game| game["id"] == id));
+        }
         for game in games {
             let id = game["id"].as_str().unwrap().to_string();
             let versions = game["versions"].as_array().unwrap();
-            assert!(!versions.is_empty());
+            if !pilots.contains(&id.as_str()) || versions.is_empty() {
+                continue;
+            }
             for v in versions.iter().take(2).rev().chain(versions.get(1)) {
                 let tag = v["tag"].as_str().unwrap().to_owned();
                 let digest = v["digest"].as_str().unwrap().to_owned();
@@ -530,7 +631,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            3
+            games.len()
         );
         Ok(())
     }

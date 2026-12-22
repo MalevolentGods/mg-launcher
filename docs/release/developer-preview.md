@@ -8,6 +8,12 @@ Preview 1 needs one manual upgrade. Quit the old app first. On macOS, extract th
 
 Starting with Preview 2, the launcher checks at startup, every six hours, and on demand through **Check for launcher updates**. A new release shows notes and offers **Update and restart** or **Later**. An explicit check shows a dismissed offer again. The app rechecks the signed notice and requires the exact offer the user accepted. A changed offer, old version, active game operation or invalid signature prevents activation. Automatic discovery does not enable unattended installation.
 
+## Product availability by OS
+
+Discover shows every registered game and VST3 plugin. The launcher selects the newest eligible version for this machine. For example, if 1.2.0 ships only for Windows, macOS can still offer 1.1.0. A compatible prerelease remains available through the existing opt-in control.
+
+When no compatible build exists, the card turns gray and names the operating system. If the last compatible release disappears, you can still play and uninstall a verified game or remove a managed plugin through **Manage**. If the launcher cannot verify the installed files, it leaves them in place. A failed refresh keeps the last verified catalog and shows a warning.
+
 ## Try the catalog
 
 1. In Discover, select the earlier Heavy Ordnance version. Choose Install and review the unsigned build prompt. Open Library and choose Play. Quit the game before switching versions.

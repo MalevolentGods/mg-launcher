@@ -30,6 +30,8 @@ pub enum Action {
 struct Feed {
     sequence: u64,
     plugins: Vec<Plugin>,
+    #[serde(default, rename = "additionalPlugins")]
+    additional_plugins: Vec<Plugin>,
 }
 #[derive(Deserialize)]
 struct Plugin {
@@ -39,6 +41,11 @@ struct Plugin {
     description: String,
     genre: String,
     versions: Vec<ReleaseInfo>,
+    #[serde(default, rename = "platformVersions")]
+    platform_versions: Vec<ReleaseInfo>,
+    // Signed historical records may verify local files, never authorize a download.
+    #[serde(skip)]
+    receipts: Vec<ReleaseInfo>,
 }
 #[derive(Deserialize)]
 struct ReleaseInfo {
@@ -68,11 +75,7 @@ impl ReleaseInfo {
         &self.native().package.archive_sha256
     }
     fn compatible(&self) -> bool {
-        let mut min = [0; 3];
-        for (n, s) in min.iter_mut().zip(self.native().package.min_os.split('.')) {
-            *n = s.parse().unwrap_or(u32::MAX);
-        }
-        self.native().hold.is_empty() && platform::preflight::os_version() >= min
+        self.native().hold.is_empty() && meets_minimum(&self.native().package)
     }
     fn approved(&self) -> bool {
         !self.beta
@@ -127,6 +130,13 @@ impl Plugin {
             .find(|r| r.digest() == digest)
             .ok_or_else(|| "Plugin release unavailable or withdrawn".into())
     }
+    fn local(&self, digest: &str) -> Result<&ReleaseInfo> {
+        self.versions
+            .iter()
+            .chain(&self.receipts)
+            .find(|r| r.digest() == digest)
+            .ok_or_else(|| "Cannot verify this installation. Your files are untouched.".into())
+    }
     fn name_on_disk(&self) -> String {
         format!("{}.vst3", self.name)
     }
@@ -134,11 +144,13 @@ impl Plugin {
 fn verify_feed(raw: &[u8]) -> Result<Feed> {
     let env: Envelope = serde_json::from_slice(raw)?;
     let key = public_key(include_str!("../preview.pub").trim())?;
-    let mut data: Feed = serde_json::from_slice(&env.authenticate(
-        "mg.preview.plugins.v1",
-        &key,
-        catalog::envelope::ROOT,
-    )?)?;
+    let payload = env.authenticate("mg.preview.plugins.v1", &key, catalog::envelope::ROOT)?;
+    parse_feed(&payload)
+}
+
+fn parse_feed(payload: &[u8]) -> Result<Feed> {
+    let mut data: Feed = serde_json::from_slice(payload)?;
+    data.plugins.append(&mut data.additional_plugins);
     let mut ids = HashSet::new();
     let mut roots = HashSet::new();
     for p in &mut data.plugins {
@@ -147,37 +159,37 @@ fn verify_feed(raw: &[u8]) -> Result<Feed> {
             || p.repo != format!("MalevolentGods/{}-vst", p.id)
             || !catalog::build::safe_name(&p.name)
             || !roots.insert(p.name.to_lowercase())
-            || p.versions.is_empty()
         {
             return Err("Invalid plugin registration".into());
         }
+        p.versions.append(&mut p.platform_versions);
         let mut versions = HashSet::new();
         for r in &mut p.versions {
             let v = Version::parse(r.tag.strip_prefix('v').unwrap_or(&r.tag))?;
             r.beta |= !v.pre.is_empty();
-            if !versions.insert(v)
-                || r.builds
-                    .iter()
-                    .filter(|a| a.package.target == NATIVE)
-                    .count()
-                    != 1
-            {
+            if !versions.insert(v) {
                 return Err("Ambiguous plugin version".into());
             }
-            let a = r.native();
-            let b = &a.package;
-            b.validate(Role::Vst3)?;
-            if b.root_name != format!("{}.vst3", p.name)
-                || b.parts.len() != 1
-                || b.archive_bytes > 128 << 20
-                || b.unpacked_bytes > 512 << 20
-                || catalog::sha(a.inventory.as_bytes()) != b.inventory_sha256
-                || a.results.iter().any(|x| x["id"] != p.id)
-            {
-                return Err("Invalid plugin package".into());
+            check_targets(r.builds.iter().map(|a| a.package.target))?;
+            for a in &r.builds {
+                let b = &a.package;
+                b.validate(Role::Vst3)?;
+                if b.root_name != format!("{}.vst3", p.name)
+                    || b.parts.len() != 1
+                    || b.archive_bytes > 128 << 20
+                    || b.unpacked_bytes > 512 << 20
+                    || catalog::sha(a.inventory.as_bytes()) != b.inventory_sha256
+                    || a.results.iter().any(|x| x["id"] != p.id)
+                {
+                    return Err("Invalid plugin package".into());
+                }
             }
-            r.modules()?;
+            if r.builds.iter().any(|a| a.package.target == NATIVE) {
+                r.modules()?;
+            }
         }
+        p.versions
+            .retain(|r| r.builds.iter().any(|a| a.package.target == NATIVE));
         p.versions
             .sort_by_cached_key(|r| std::cmp::Reverse(r.version()));
     }
@@ -208,6 +220,50 @@ fn save(db: &Connection, id: &str, s: &State) -> Result<()> {
     )?;
     Ok(())
 }
+// Like game receipts, retain the signed snapshot rather than trusting a
+// serialized local path or inventory. Only active and backup builds need it.
+fn remember(db: &Connection, p: &Plugin, s: &State) -> Result<()> {
+    db.execute(
+        "DELETE FROM vst_receipts WHERE id=? AND digest NOT IN (?,?)",
+        params![p.id, s.active, s.backup],
+    )?;
+    for digest in [&s.active, &s.backup] {
+        if !digest.is_empty() && p.lookup(digest).is_ok() {
+            db.execute(
+                "INSERT OR IGNORE INTO vst_receipts SELECT ?,?,snapshot FROM feed WHERE id=2",
+                params![p.id, digest],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn load_receipts(db: &Connection, p: &mut Plugin, s: &State) -> Result<()> {
+    for digest in [&s.active, &s.backup] {
+        if digest.is_empty() || p.lookup(digest).is_ok() {
+            continue;
+        }
+        let raw: Option<Vec<u8>> = db
+            .query_row(
+                "SELECT snapshot FROM vst_receipts WHERE id=? AND digest=?",
+                params![p.id, digest],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = raw
+            && let Ok(feed) = verify_feed(&raw)
+            && let Some(old) = feed
+                .plugins
+                .into_iter()
+                .find(|old| old.id == p.id && old.name == p.name)
+            && let Some(release) = old.versions.into_iter().find(|r| r.digest() == digest)
+        {
+            p.receipts.push(release);
+        }
+    }
+    Ok(())
+}
+
 fn exists(p: &Path) -> Result<bool> {
     match p.symlink_metadata() {
         Ok(m) if m.is_symlink() => Err("Linked plugin path".into()),
@@ -332,8 +388,10 @@ impl Paths {
     }
     fn conflicts(&self, p: &Plugin) -> Result<()> {
         let target = self.dest(p);
-        let class =
-            p.versions[0].native().package.class_ids.as_ref().unwrap()[0].to_ascii_uppercase();
+        let Some(release) = p.versions.first().or_else(|| p.receipts.first()) else {
+            return Ok(());
+        };
+        let class = release.native().package.class_ids.as_ref().unwrap()[0].to_ascii_uppercase();
         for dir in [&self.user, &self.system] {
             if !exists(dir)? {
                 continue;
@@ -390,7 +448,7 @@ fn recover(db: &Connection, paths: &Paths, p: &Plugin, s: &State) -> Result<()> 
     let old = if s.active.is_empty() {
         None
     } else {
-        Some(p.lookup(&s.active)?)
+        Some(p.local(&s.active)?)
     };
     if exists(&dest)? {
         if let Some(r) = old
@@ -399,7 +457,7 @@ fn recover(db: &Connection, paths: &Paths, p: &Plugin, s: &State) -> Result<()> 
             db.execute("DELETE FROM vst_pending WHERE id=?", [&p.id])?;
             return Ok(());
         }
-        let r = p.lookup(&next)?;
+        let r = p.local(&next)?;
         check(&dest, r)?;
         idle(Some(&r.binary(&dest)))?;
         user.check()?;
@@ -444,7 +502,7 @@ async fn change(
     let old = if s.active.is_empty() {
         None
     } else {
-        Some(p.lookup(&s.active)?)
+        Some(p.local(&s.active)?)
     };
     let previous = s.backup.clone();
     let mut updated = s.clone();
@@ -471,7 +529,10 @@ async fn change(
                 return Err("Already managed".into());
             }
             check(&dest, r)?;
-            save(db, &p.id, &updated)?;
+            let tx = db.unchecked_transaction()?;
+            remember(&tx, p, &updated)?;
+            save(&tx, &p.id, &updated)?;
+            tx.commit()?;
             *s = updated;
             return Ok(());
         }
@@ -541,6 +602,7 @@ async fn change(
             check(&dest, r)?;
         }
         let tx = db.unchecked_transaction()?;
+        remember(&tx, p, &updated)?;
         save(&tx, &p.id, &updated)?;
         tx.execute("DELETE FROM vst_pending WHERE id=?", [&p.id])?;
         tx.commit()?;
@@ -557,7 +619,7 @@ async fn change(
         discard(paths, r)?
     }
     if previous != s.active
-        && let Ok(r) = p.lookup(&previous)
+        && let Ok(r) = p.local(&previous)
     {
         discard(paths, r)?
     }
@@ -568,7 +630,7 @@ fn status(paths: &Paths, p: &Plugin, s: &State) -> Result<Option<String>> {
     paths.conflicts(p)?;
     let dest = paths.dest(p);
     if !s.active.is_empty() {
-        check(&dest, p.lookup(&s.active)?)?;
+        check(&dest, p.local(&s.active)?)?;
         return Ok(None);
     }
     if !exists(&dest)? {
@@ -596,18 +658,25 @@ async fn refresh(db: &mut Connection, old: &[u8]) -> Result<Feed> {
     let mut bytes = vec![];
     download(FEED, 24 << 20, &mut bytes).await?;
     let new = verify_feed(&bytes)?;
+    let tx = db.unchecked_transaction()?;
     if !old.is_empty() {
         let previous = verify_feed(old)?;
         if new.sequence < previous.sequence || (new.sequence == previous.sequence && old != bytes) {
             return Err("Rejected older plugin feed".into());
         }
+        // Migrate existing installs before the last matching catalog is replaced.
+        for p in &previous.plugins {
+            remember(&tx, p, &state(&tx, &p.id)?)?;
+        }
     }
-    db.execute("REPLACE INTO feed VALUES (2,?)", [bytes])?;
+    tx.execute("REPLACE INTO feed VALUES (2,?)", [bytes])?;
+    tx.commit()?;
     Ok(new)
 }
 async fn handle(db: &mut Connection, paths: &Paths, action: Action) -> Result<Value> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS vst_state(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS vst_receipts(id TEXT, digest TEXT, snapshot BLOB NOT NULL, PRIMARY KEY(id,digest));
  CREATE TABLE IF NOT EXISTS vst_pending(id TEXT PRIMARY KEY,target TEXT NOT NULL);",
     )?;
     let raw: Vec<u8> = db
@@ -635,7 +704,7 @@ async fn handle(db: &mut Connection, paths: &Paths, action: Action) -> Result<Va
     } else {
         None
     };
-    let data = match data {
+    let mut data = match data {
         Some(d) => d,
         None if raw.is_empty() => Feed::default(),
         None => verify_feed(&raw)?,
@@ -646,8 +715,9 @@ async fn handle(db: &mut Connection, paths: &Paths, action: Action) -> Result<Va
         return Err("Plugin unavailable. Refresh the catalog.".into());
     }
     let mut rows = vec![];
-    for p in &data.plugins {
+    for p in &mut data.plugins {
         let mut s = state(db, &p.id)?;
+        load_receipts(db, p, &s)?;
         let recovery = recover(db, paths, p, &s);
         let mut note = String::new();
         if recovery.is_ok() {
@@ -688,7 +758,13 @@ async fn handle(db: &mut Connection, paths: &Paths, action: Action) -> Result<Va
                 _ => {}
             }
         }
-        let (adopt, conflict) = match recovery.and_then(|_| status(paths, p, &s)) {
+        let (adopt, conflict) = match recovery.and_then(|_| {
+            if s.active.is_empty() && p.versions.is_empty() {
+                Ok(None)
+            } else {
+                status(paths, p, &s)
+            }
+        }) {
             Ok(a) => (a, String::new()),
             Err(e) => (None, e.to_string()),
         };
@@ -702,7 +778,8 @@ async fn handle(db: &mut Connection, paths: &Paths, action: Action) -> Result<Va
         "hold":a.hold,"approved":r.approved(),"results":a.results})
             })
             .collect();
-        rows.push(json!({"id":p.id,"title":p.name,"genre":p.genre,"description":p.description,"repo":p.repo,"path":paths.dest(p),
+        let installed = p.local(&s.active).ok().map(|r| &r.tag);
+        rows.push(json!({"os":OS_NAME,"installed":installed,"id":p.id,"title":p.name,"genre":p.genre,"description":p.description,"repo":p.repo,"path":paths.dest(p),
         "state":s,"versions":versions,"adopt":adopt,"conflict":conflict,"note":note,"host":HOST_NAME}));
     }
     Ok(json!({"plugins":rows,"warning":warning,"sequence":data.sequence}))
@@ -715,6 +792,78 @@ pub async fn dispatch(library: &Library, action: Action) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const SIGNED: &[u8] = include_bytes!("../../../tests/fixtures/plugins-signed.json");
+
+    #[test]
+    fn missing_plugin_targets_are_not_missing_catalogs() -> Result<()> {
+        let env: Envelope = serde_json::from_slice(SIGNED)?;
+        let mut feed: Value = serde_json::from_slice(&env.authenticate(
+            "mg.preview.plugins.v1",
+            &public_key(include_str!("../preview.pub").trim())?,
+            catalog::envelope::ROOT,
+        )?)?;
+        let mut only = feed["plugins"].as_array_mut().unwrap().remove(0);
+        let mut rows = only["versions"].take();
+        let first = &mut rows[0];
+        first["builds"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|b| b["package"]["target"] != json!(NATIVE));
+        only["platformVersions"] = json!([first]);
+        only["versions"] = json!([]);
+        feed["additionalPlugins"] = json!([only]);
+        let data = parse_feed(&serde_json::to_vec(&feed)?)?;
+        assert_eq!(data.plugins.len(), 4);
+        assert!(data.plugins.last().unwrap().versions.is_empty());
+        assert!(!data.plugins[0].versions.is_empty());
+        feed["additionalPlugins"][0]["versions"] = json!([rows[1]]);
+        let mixed = parse_feed(&serde_json::to_vec(&feed)?)?;
+        let p = mixed.plugins.last().unwrap();
+        assert_eq!(p.versions.len(), 1);
+        assert_eq!(p.versions[0].tag, rows[1]["tag"]);
+        feed["additionalPlugins"][0]["platformVersions"] = json!([rows[1]]);
+        assert!(parse_feed(&serde_json::to_vec(&feed)?).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn withdrawn_receipts_are_local_only_and_must_authenticate() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let lib = Library::new(tmp.path().join("profile"))?;
+        let paths = Paths {
+            user: tmp.path().join("user"),
+            system: tmp.path().join("system"),
+            store: tmp.path().join("backup"),
+        };
+        let db = &mut *lib.db.lock().await;
+        handle(db, &paths, Action::PluginSnapshot).await?;
+        db.execute("INSERT INTO feed VALUES(2,?)", [SIGNED])?;
+        let mut p = verify_feed(SIGNED)?.plugins.remove(0);
+        let s = State {
+            active: p.versions[0].digest().into(),
+            auto: true,
+            ..Default::default()
+        };
+        remember(db, &p, &s)?;
+        db.execute("DELETE FROM feed", [])?;
+        p.versions.clear();
+        assert!(p.local(&s.active).is_err());
+        load_receipts(db, &mut p, &s)?;
+        assert_eq!(p.local(&s.active)?.digest(), s.active);
+        assert!(p.lookup(&s.active).is_err());
+        assert!(automatic(&p, &s).is_none());
+        db.execute("UPDATE vst_receipts SET snapshot=x'00'", [])?;
+        p.receipts.clear();
+        load_receipts(db, &mut p, &s)?;
+        assert!(p.local(&s.active).is_err());
+        remember(db, &p, &State::default())?;
+        assert_eq!(
+            db.query_row("SELECT COUNT(*) FROM vst_receipts", [], |r| r
+                .get::<_, u32>(0))?,
+            0
+        );
+        Ok(())
+    }
     #[test]
     fn host_approval_is_build_specific() -> Result<()> {
         let raw = include_bytes!("../../../tests/fixtures/plugins-signed.json");
@@ -781,7 +930,9 @@ mod tests {
         let data = verify_feed(&raw)?;
         raw[50] ^= 1;
         assert!(verify_feed(&raw).is_err());
-        assert_eq!(data.plugins.len(), 4);
+        for id in ["lattice", "cumulus", "marbls", "polyhedra"] {
+            assert!(data.plugins.iter().any(|p| p.id == id));
+        }
         for p in &data.plugins {
             let mut s = State::default();
             for r in p.versions.iter().rev() {
@@ -827,7 +978,9 @@ mod tests {
             fs::remove_file(duplicate)?;
             if p.id == "lattice" {
                 for tag in ["v0.1.5", "v0.2.0"] {
-                    let r = p.versions.iter().find(|v| v.tag == tag).unwrap();
+                    let Some(r) = p.versions.iter().find(|v| v.tag == tag) else {
+                        continue;
+                    };
                     if r.compatible() && r.digest() != s.active {
                         s.pin = false;
                         change(db, &paths, p, &mut s, "install", r.digest()).await?;
