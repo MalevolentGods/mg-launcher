@@ -21,6 +21,8 @@ type Version = {
   }[];
 };
 export type Plugin = {
+  os: string;
+  installed: string | null;
   id: string;
   title: string;
   genre: string;
@@ -127,20 +129,23 @@ export function PluginCard({
   const [prompt, ask] = useState<{
     operation: string;
     label: string;
-    v: Version;
+    v: Pick<Version, "digest" | "tag">;
   }>();
   const dialog = useRef<HTMLDialogElement>(null);
   const s = p.state;
   const byDigest = (key: string | null) =>
     p.versions.find((v) => v.digest === key);
+  const unavailable = !p.versions.some((v) => v.compatible);
   const installed = byDigest(s.active),
     backup = byDigest(s.backup),
     adopt = byDigest(p.adopt);
+  const managed =
+    installed ?? (p.installed ? { tag: p.installed, digest: s.active } : null);
   const available = p.versions.filter(
     (v) => !v.beta || s.beta || v === installed,
   );
   const target =
-    available.find((v) => v.digest === choice) ??
+    available.find((v) => v.digest === choice && v.compatible) ??
     available.find((v) => v.compatible) ??
     available[0];
   const older =
@@ -173,7 +178,7 @@ export function PluginCard({
   function change(
     operation: string,
     label: string,
-    v: Version,
+    v: Pick<Version, "digest" | "tag">,
     disabled = false,
   ) {
     return (
@@ -195,18 +200,23 @@ export function PluginCard({
       </Button>
     );
   }
-  const windows = p.host === "Ableton Live";
+  const windows = p.os === "Windows";
   return (
-    <article className="preview-game">
+    <article className="preview-game" data-unavailable={unavailable}>
       <Signal id={p.id} />
       <div className="p-5 flex flex-col grow gap-3">
         <div className="eyebrow text-primary">VST3 · {p.genre}</div>
         <h2 className="text-2xl font-bold">{p.title}</h2>
         <p className="text-sm text-zinc-300 grow">{p.description}</p>
-        {installed && (
+        {managed && (
           <p className="text-sm">
-            Installed · {installed.tag}
+            Installed · {managed.tag}
             {s.pin ? " · Pinned" : ""}
+          </p>
+        )}
+        {unavailable && (
+          <p className="availability-message">
+            No compatible version is available for {p.os}.
           </p>
         )}
         {p.conflict && (
@@ -217,24 +227,25 @@ export function PluginCard({
         {p.note && <p role="status">{p.note}</p>}
         {target && (
           <>
-            <select
-              aria-label={p.title + " version"}
-              disabled={busy}
-              className="rounded-md border border-zinc-600 p-2 w-full text-sm bg-zinc-900"
-              value={target.digest}
-              onChange={(e) => select(e.target.value)}
-            >
-              {available.map((v) => (
-                <option value={v.digest} key={v.tag}>
-                  {v.tag}
-                  {v.beta ? " · Prerelease" : ""}
-                  {installed === v ? " · Installed" : ""}
-                </option>
-              ))}
-            </select>
+            {!unavailable && (
+              <select
+                aria-label={p.title + " version"}
+                disabled={busy}
+                className="rounded-md border border-zinc-600 p-2 w-full text-sm bg-zinc-900"
+                value={target.digest}
+                onChange={(e) => select(e.target.value)}
+              >
+                {available.map((v) => (
+                  <option value={v.digest} key={v.tag} disabled={!v.compatible}>
+                    {v.tag}
+                    {v.beta ? " · Prerelease" : ""}
+                    {installed === v ? " · Installed" : ""}
+                  </option>
+                ))}
+              </select>
+            )}
             <p className="text-sm text-zinc-300">
-              {windows ? "Windows" : "macOS"} {target.minimum}+ ·{" "}
-              {Math.ceil(target.size / 1048576)} MB
+              {p.os} {target.minimum}+ · {Math.ceil(target.size / 1048576)} MB
             </p>
             {!target.compatible && (
               <p className="text-amber-200 text-sm">
@@ -264,7 +275,13 @@ export function PluginCard({
               (!older || choice === target.digest) &&
               change(
                 "install",
-                older ? "Roll back" : installed ? "Update" : "Install",
+                older
+                  ? "Roll back"
+                  : installed
+                    ? "Update"
+                    : managed
+                      ? "Switch version"
+                      : "Install",
                 target,
                 !target.compatible || s.pin,
               )}
@@ -281,7 +298,7 @@ export function PluginCard({
             )}
           </>
         )}
-        {!available.length && (
+        {!unavailable && !available.length && (
           <Button
             disabled={busy}
             onClick={() =>
@@ -299,20 +316,24 @@ export function PluginCard({
             Enable prereleases
           </Button>
         )}
-        {available.length > 0 && toggle("beta", "Include prereleases")}
-        <Button
-          variant="outline"
-          aria-expanded={expanded}
-          onClick={() => expand(!expanded)}
-        >
-          <SlidersHorizontal size={16} />
-          {expanded
-            ? "Hide details"
-            : installed
-              ? "Manage"
-              : "Installation details"}
-        </Button>
-        {expanded && (
+        {!unavailable &&
+          available.length > 0 &&
+          toggle("beta", "Include prereleases")}
+        {(!unavailable || managed) && (
+          <Button
+            variant="outline"
+            aria-expanded={expanded}
+            onClick={() => expand(!expanded)}
+          >
+            <SlidersHorizontal size={16} />
+            {expanded
+              ? "Hide details"
+              : managed
+                ? "Manage"
+                : "Installation details"}
+          </Button>
+        )}
+        {expanded && (!unavailable || managed) && (
           <>
             <p className="break-all text-xs text-zinc-300">{p.path}</p>
             <p className="text-sm">
@@ -320,9 +341,9 @@ export function PluginCard({
                 ? "In Live, open Settings → Plug-Ins. If needed, select the containing VST3 folder as the VST3 custom folder and rescan."
                 : "Restart or rescan VST3 plugins in OpenStudio or REAPER after changes."}
             </p>
-            {installed && (
+            {!unavailable && managed && (
               <>
-                {toggle("pin", "Pin " + installed.tag)}
+                {toggle("pin", "Pin " + managed.tag)}
                 {toggle("auto", "Automatic updates")}
                 <p className="text-xs text-zinc-400">
                   Automatic updates require a stable build verified in {p.host}.
@@ -335,9 +356,9 @@ export function PluginCard({
                     backup,
                     !backup.compatible,
                   )}
-                {change("remove", "Uninstall", installed)}
               </>
             )}
+            {managed && change("remove", "Uninstall", managed)}
           </>
         )}
       </div>

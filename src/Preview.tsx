@@ -22,6 +22,7 @@ type Build = {
   disk: number;
 };
 type Game = {
+  os: string;
   id: string;
   title: string;
   genre: string;
@@ -281,7 +282,11 @@ export function Preview() {
             {snapshot.sequence > 0 ? "Showing your last verified library." : ""}
           </p>
         )}
-        <div role="group" aria-label="Product type" className="mb-5 flex gap-2">
+        <div
+          role="group"
+          aria-label="Product type"
+          className="preview-filters mb-5 flex gap-2"
+        >
           {["All", "Games", "Plugins"].map((f) => (
             <Button
               key={f}
@@ -316,101 +321,120 @@ export function Preview() {
         )}
         <div className="preview-grid">
           {games.map((g) => {
+            const unavailable = !g.versions.length;
             const available = g.versions.filter((v) => g.enabled || !v.beta);
             const target =
               available.find((v) => v.tag === choices[g.id]) ?? available[0];
             const index = g.versions.findIndex((v) => v.tag === g.installed);
-            const older = !!g.installed && g.versions.indexOf(target) > index;
+            const older = index >= 0 && g.versions.indexOf(target) > index;
             const label = !g.installed
               ? "Install"
-              : older
-                ? "Roll back"
-                : "Update";
+              : index < 0
+                ? "Switch version"
+                : older
+                  ? "Roll back"
+                  : "Update";
             const opt = (enabled: boolean) =>
               send({ action: "opt", id: g.id, enabled }, "Saving preference…");
             return (
-              <article className="preview-game" key={g.id}>
+              <article
+                className="preview-game"
+                key={g.id}
+                data-unavailable={unavailable}
+              >
                 <Artwork id={g.id} />
                 <div className="p-5 flex flex-col grow gap-3">
                   <div className="eyebrow text-primary">{g.genre}</div>
                   <h2 className="text-2xl font-bold">{g.title}</h2>
                   <p className="text-sm text-zinc-300 grow">{g.description}</p>
-                  <div className="text-sm">
-                    {g.installed
-                      ? "Installed · " + g.installed
-                      : g.versions.length && !target
-                        ? "Prerelease only"
-                        : target
-                          ? mb(target.size) + " download"
-                          : "No compatible build"}
-                  </div>
-                  <fieldset disabled={!!busy} className="grid gap-3">
-                    {target ? (
-                      <select
-                        className="rounded-md border border-zinc-600 p-2 w-full text-sm bg-zinc-900"
-                        aria-label={g.title + " version"}
-                        value={target.tag}
-                        onChange={(e) =>
-                          choose({ ...choices, [g.id]: e.currentTarget.value })
-                        }
-                      >
-                        {available.map((v) => (
-                          <option value={v.tag} key={v.tag}>
-                            {v.tag}
-                            {v.beta ? " · Prerelease" : ""}
-                            {v.tag === g.installed ? " · Installed" : ""}
-                          </option>
-                        ))}
-                      </select>
-                    ) : null}
-                    {g.installed && (
-                      <Button
-                        onClick={() =>
-                          send(
-                            { action: "play", id: g.id },
-                            "Verifying and starting " + g.title + "…",
-                          )
-                        }
-                      >
-                        <Play size={15} />
-                        Play
-                      </Button>
-                    )}
-                    {target &&
-                      target.tag !== g.installed &&
-                      (!older || choices[g.id] === target.tag) && (
-                        <Button
-                          variant={g.installed ? "outline" : "default"}
-                          onClick={() => ask({ game: g, target, label })}
+                  {(!unavailable || g.installed) && (
+                    <div className="text-sm">
+                      {g.installed
+                        ? "Installed · " + g.installed
+                        : g.versions.length && !target
+                          ? "Prerelease only"
+                          : target
+                            ? mb(target.size) + " download"
+                            : null}
+                    </div>
+                  )}
+                  {unavailable && (
+                    <p className="availability-message">
+                      No compatible version is available for {g.os}.
+                    </p>
+                  )}
+                  {(!unavailable || g.installed) && (
+                    <fieldset disabled={!!busy} className="grid gap-3">
+                      {target ? (
+                        <select
+                          className="rounded-md border border-zinc-600 p-2 w-full text-sm bg-zinc-900"
+                          aria-label={g.title + " version"}
+                          value={target.tag}
+                          onChange={(e) =>
+                            choose({
+                              ...choices,
+                              [g.id]: e.currentTarget.value,
+                            })
+                          }
                         >
-                          <Download size={16} />
-                          {label}
+                          {available.map((v) => (
+                            <option value={v.tag} key={v.tag}>
+                              {v.tag}
+                              {v.beta ? " · Prerelease" : ""}
+                              {v.tag === g.installed ? " · Installed" : ""}
+                            </option>
+                          ))}
+                        </select>
+                      ) : null}
+                      {g.installed && (
+                        <Button
+                          onClick={() =>
+                            send(
+                              { action: "play", id: g.id },
+                              "Verifying and starting " + g.title + "…",
+                            )
+                          }
+                        >
+                          <Play size={15} />
+                          Play
                         </Button>
                       )}
-                    {!target && g.versions.length > 0 ? (
-                      <Button onClick={() => opt(true)}>
-                        Enable prereleases
-                      </Button>
-                    ) : (
-                      <label className="flex items-center gap-2 text-sm">
-                        <input
-                          className="accent-primary"
-                          type="checkbox"
-                          checked={g.enabled}
-                          onChange={(e) => opt(e.currentTarget.checked)}
-                        />
-                        Include prereleases
-                      </label>
-                    )}
-                    {g.installed && (
-                      <button
-                        className="text-sm text-zinc-400 hover:text-white"
-                        onClick={() => ask({ game: g, label: "Uninstall" })}
-                      >
-                        Uninstall
-                      </button>
-                    )}
-                  </fieldset>
+                      {target &&
+                        target.tag !== g.installed &&
+                        (!older || choices[g.id] === target.tag) && (
+                          <Button
+                            variant={g.installed ? "outline" : "default"}
+                            onClick={() => ask({ game: g, target, label })}
+                          >
+                            <Download size={16} />
+                            {label}
+                          </Button>
+                        )}
+                      {unavailable ? null : !target ? (
+                        <Button onClick={() => opt(true)}>
+                          Enable prereleases
+                        </Button>
+                      ) : (
+                        <label className="flex items-center gap-2 text-sm">
+                          <input
+                            className="accent-primary"
+                            type="checkbox"
+                            checked={g.enabled}
+                            onChange={(e) => opt(e.currentTarget.checked)}
+                          />
+                          Include prereleases
+                        </label>
+                      )}
+                      {g.installed && (
+                        <button
+                          className="text-sm text-zinc-400 hover:text-white"
+                          onClick={() => ask({ game: g, label: "Uninstall" })}
+                        >
+                          Uninstall
+                        </button>
+                      )}
+                    </fieldset>
+                  )}
                 </div>
               </article>
             );

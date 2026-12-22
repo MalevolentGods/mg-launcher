@@ -19,3 +19,26 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.preview-game[data-unavailable="true"] {
+  background: #1b1c1e;
+  color: #c2c4c7;
+}
+.preview-game[data-unavailable="true"] > svg {
+  filter: grayscale(1);
+  opacity: 0.5;
+}
+.preview-game[data-unavailable="true"] .eyebrow {
+  color: #a1a1aa;
+}
+.preview-filters button[aria-pressed="true"] {
+  color: var(--color-primary-foreground);
+}
+.availability-message {
+  text-wrap: balance;
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  background: #303236;
+  color: #f4f4f5;
+  font-size: 0.875rem;
+}
