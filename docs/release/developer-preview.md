@@ -45,7 +45,9 @@ Publish the three binaries, their two updater signatures, SHA256SUMS and SHA256S
 
 ### Preview 2 verification
 
-Mac playtesters reported successful installation and removal of all three games on Preview 1. Windows playtester feedback remains pending. In a disposable Mac build with the updater enabled, the live offer upgraded the app to Preview 2 and restarted with the Aegean Cities preference preserved. On Zeus the signed Windows payload passed the verifier and the installer ran in update mode in a temporary folder, replaced the old executable and restarted Preview 2. The Windows test invoked the installer directly. The next release can exercise the complete in-app Windows flow.
+Playtesters confirmed that they could install and uninstall Aegean Cities, Heavy Ordnance and Star Smuggler on both macOS and Windows.
+
+In a disposable Mac build with the updater enabled, the live offer upgraded the app to Preview 2 and restarted with the Aegean Cities preference preserved. On Zeus the signed Windows payload passed the verifier and the installer ran in update mode in a temporary folder, replaced the old executable and restarted Preview 2. The Windows test invoked the installer directly. The next release can exercise the complete in-app Windows flow.
 
 The public [catalog repository](https://github.com/MalevolentGods/mg-catalog) owns the game registry, packaging action and Pages deployment. Each game workflow pins a reviewed action commit and supplies its own MG_PREVIEW_SIGNING_KEY via GitHub Actions secrets. The catalog has a separate signing key. Register the matching public keys in mg-catalog. The launcher pins the raw catalog public key in src-tauri/src/preview.pub. Keep the separate release checksum signing key offline. Never publish private keys.
 
