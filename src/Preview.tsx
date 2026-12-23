@@ -49,12 +49,15 @@ const mb = (size: number) => Math.ceil(size / 1048576) + " MB";
 
 function Artwork({ id }: { id: string }) {
   const sea = id === "aegean-cities",
-    tank = id === "heavy-ordnance";
+    tank = id === "heavy-ordnance",
+    grove = id === "dans-grove";
   const [light, dark] = sea
     ? ["#85e5dd", "#114461"]
     : tank
       ? ["#ffac62", "#7c2830"]
-      : ["#ac88f3", "#262052"];
+      : grove
+        ? ["#b9e993", "#125153"]
+        : ["#ac88f3", "#262052"];
   return (
     <svg aria-hidden="true" viewBox="0 0 320 150" className="w-full">
       <defs>
@@ -65,10 +68,10 @@ function Artwork({ id }: { id: string }) {
       </defs>
       <rect width="320" height="150" fill={`url(#${id})`} />
       <circle
-        cx={sea ? 225 : 88}
+        cx={grove ? 234 : sea ? 225 : 88}
         cy="70"
-        r={sea ? 37 : 49}
-        fill={tank ? "#ffda8e" : sea ? "#f9f0bd" : "#cfb1fc"}
+        r={sea || grove ? 37 : 49}
+        fill={tank ? "#ffda8e" : sea || grove ? "#f9f0bd" : "#cfb1fc"}
       />
       {sea ? (
         <g fill="#103748">
@@ -88,6 +91,62 @@ function Artwork({ id }: { id: string }) {
             stroke="#73cacf"
             strokeWidth="3"
             d="M184 124h72m-45 10h78m-102 9h48M0 134h69"
+          />
+        </g>
+      ) : grove ? (
+        <g>
+          <path
+            fill="#458873"
+            d="M0 88Q51 58 122 85T258 81Q298 64 320 68V150H0Z"
+          />
+          <path fill="#226158" d="M0 84Q53 78 144 107T320 82V150H0Z" />
+          <path fill="#103e3e" d="M0 111Q70 94 168 118T320 105V150H0Z" />
+          <path
+            fill="#102e33"
+            d="M48 118Q85 107 81 81L46 54L86 72L99 34L99 78L146 52L104 91Q100 108 134 119L96 113L85 126L82 113Z"
+          />
+          <path
+            fill="#154b42"
+            d="M16 57Q14 32 48 30Q58 4 95 10Q127 4 139 28Q176 26 177 53Q168 72 133 61Q116 74 88 59Q68 69 50 61Q22 72 16 57Z"
+          />
+          <path
+            fill="#227058"
+            d="M16 57Q14 32 48 30Q58 4 95 10Q127 4 139 28Q176 26 177 53Q156 37 131 45Q110 33 90 46Q63 36 49 50Q33 46 16 57Z"
+          />
+          <path
+            fill="#8bc969"
+            d="M48 30Q58 4 95 10Q127 4 139 28Q116 16 101 25Q72 16 48 30Z"
+          />
+          {[
+            [43, 55],
+            [72, 38],
+            [116, 51],
+            [150, 43],
+          ].map(([x, y]) => (
+            <circle key={x} cx={x} cy={y} r="4" fill="#ffad62" />
+          ))}
+          {[
+            [154, 91],
+            [197, 106],
+            [242, 89],
+          ].map(([x, y], i) => (
+            <g
+              key={x}
+              transform={`translate(${x} ${y})`}
+              fill={["#ffdc81", "#afffea", "#e0ff90"][i]}
+            >
+              <path d="M0-8Q-10-9-10-16Q-2-16 0-10Q2-19 10-19Q10-9 0-8M-10 1A10 10 0 1 1 10 1Q10 11-5 14L-2 10Q-10 9-10 1Z" />
+              <path
+                stroke="#103e3e"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                d="M-3 0v2m6-2v2"
+              />
+            </g>
+          ))}
+          <path
+            fill="#fffbb1"
+            d="M191 48l2 6 5 2-5 2-2 6-2-6-5-2 5-2ZM277 78l2 5 4 2-4 1-2 5-1-5-5-1 5-2ZM127 88l1 4 4 1-4 1-1 4-1-4-4-1 4-1Z"
           />
         </g>
       ) : tank ? (
