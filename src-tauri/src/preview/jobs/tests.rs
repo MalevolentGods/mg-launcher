@@ -238,6 +238,24 @@ async fn signed_plugin_package_and_local_restore() -> Result<()> {
     };
     let first = selection(2);
     lib.run_job(submit(&lib, &first)?).await?;
+    let dest = Path::new(p["path"].as_str().unwrap());
+    let seal = review(&*lib.db.try_lock()?, &first.product)?;
+    lib.maintain(
+        first.product.clone(),
+        maintenance::Action::Reveal,
+        first.digest.clone(),
+        seal.clone(),
+    )
+    .await?;
+    fs::rename(dest, root.join("removed-plugin"))?;
+    lib.maintain(
+        first.product.clone(),
+        maintenance::Action::Repair,
+        first.digest.clone(),
+        seal,
+    )
+    .await?;
+    assert!(dest.exists());
     let mut update = selection(0);
     update.automatic = true;
     assert!(submit(&lib, &update).is_err());
@@ -282,12 +300,13 @@ async fn signed_plugin_package_and_local_restore() -> Result<()> {
     .await?;
     let db = lib.db.try_lock()?;
     let items = queue::Queue::Live(&db).snapshot()?;
-    assert_eq!(items.len(), 3);
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[1]["action"], "repair");
     assert!(items.iter().all(|r| r["phase"] == "complete"));
-    assert_eq!(items[2]["action"], "restore");
-    assert_eq!(items[2]["total"], 0);
+    assert_eq!(items[3]["action"], "restore");
+    assert_eq!(items[3]["total"], 0);
     assert_eq!(
-        items[1]["action"],
+        items[2]["action"],
         if update.automatic { "auto" } else { "update" }
     );
     let fresh = plugins::read_catalog(&db, &lib.root)?;
@@ -413,27 +432,98 @@ async fn batch_is_atomic_then_repairs_and_restores_after_withdrawal() -> Result<
         .join(b.entry.as_ref().unwrap());
     fs::remove_file(&path)?;
     let seal = p["review"].as_str().unwrap().to_owned();
-    lib.maintain(
+    let repair = lib.maintain(
         next.product.clone(),
         maintenance::Action::Repair,
         next.digest.clone(),
         seal.clone(),
-    )
-    .await?;
+    );
+    let (fixed, ()) = tokio::join!(biased;repair,async {
+        let db=lib.db.try_lock().expect("repair must release the database");
+        let items=queue::Queue::Live(&db).snapshot().unwrap();
+        assert_eq!(items[0]["phase"],"verifying");
+        assert_eq!(items[0]["actions"],json!([]));
+    });
+    fixed?;
     assert!(path.is_file());
     lib.check(&b)?;
-    lib.maintain(
-        next.product.clone(),
-        maintenance::Action::Restore,
-        old.digest.clone(),
-        seal,
-    )
-    .await?;
+    fs::write(&path, b"customized")?;
+    let outcome = lib
+        .maintain(
+            next.product.clone(),
+            maintenance::Action::Restore,
+            old.digest.clone(),
+            seal,
+        )
+        .await?;
+    let saved = Path::new(outcome["preserved"].as_str().unwrap());
+    assert_eq!(
+        fs::read(saved.join(&b.root_name).join(b.entry.as_ref().unwrap()))?,
+        b"customized"
+    );
     let snapshot = lib.catalog_snapshot().await;
     assert_eq!(snapshot["products"][0]["activeDigest"], old.digest);
     assert_eq!(
         snapshot["products"][0]["localBackup"]["digest"],
         next.digest
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn retry_cleanup_without_catalog_or_installation() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::new(tmp.path().to_owned())?;
+    let build = select("heavy-ordnance", 0)?;
+    let id = {
+        let db = lib.db.try_lock()?;
+        let tx = db.unchecked_transaction()?;
+        let op = queue::begin(&tx, &build.product, "Withdrawn", "uninstall")?;
+        tx.execute(
+            "INSERT INTO mg_game_cleanup VALUES('heavy-ordnance',?,?,?,'1','1')",
+            params![op, build.tag, GAMES],
+        )?;
+        queue::finish(&tx, &op, true)?;
+        tx.commit()?;
+        op
+    };
+    let snapshot = lib.catalog_snapshot().await;
+    assert_eq!(snapshot["products"], json!([]));
+    assert_eq!(snapshot["operations"][0]["actions"], json!(["retry"]));
+    assert!(
+        lib.control(Uuid::new_v4().to_string(), "retry")
+            .await
+            .is_err()
+    );
+    assert!(lib.control(id.clone(), "retry").await?.is_none());
+    assert_eq!(
+        lib.catalog_snapshot().await["operations"][0]["phase"],
+        "complete"
+    );
+    assert!(lib.control(id, "retry").await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_outcomes_survive_recent_history_truncation() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::new(tmp.path().to_owned())?;
+    let mut ids = vec![];
+    {
+        let db = lib.db.try_lock()?;
+        let tx = db.unchecked_transaction()?;
+        for i in 0..11 {
+            let id = queue::begin(&tx, &format!("games:pilot{i}"), "Pilot", "update")?;
+            queue::finish(&tx, &id, true)?;
+            ids.push(id);
+        }
+        tx.commit()?;
+    }
+    lib.changes.lock().await.batch_ids = ids.clone();
+    let snapshot = lib.catalog_snapshot().await;
+    assert_eq!(snapshot["operations"].as_array().unwrap().len(), 10);
+    for id in ids {
+        assert_eq!(snapshot["batchOutcomes"][&id], "complete");
+    }
     Ok(())
 }

@@ -201,7 +201,7 @@ impl Library {
         let guard = self.db.lock().await;
         let db = &*guard;
         if let Request::Uninstall{id,..}|Request::Play{id}|Request::Opt{id,..}=&req
-            && db.prepare("SELECT 1 FROM mg_operations o JOIN mg_jobs j ON j.operation=o.id WHERE product=? AND phase='prepared' AND state='replacing'")?.exists([format!("games:{id}")])? {
+            && db.prepare("SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON j.operation=o.id WHERE product=? AND phase='prepared' AND (state='replacing' OR j.operation IS NULL)")?.exists([format!("games:{id}")])? {
             return Err("Game replacement pending. Reopen the launcher to recover.".into());
         }
         let (raw, mut data) = Self::cached(db)?;
@@ -290,7 +290,9 @@ impl Library {
         Self::check_game(&self.root, b)
     }
     fn check_game(root: &Path, b: &Build) -> Result<PathBuf> {
-        let dir = root.join(&b.archive_sha256);
+        Self::check_game_at(root.join(&b.archive_sha256), b)
+    }
+    fn check_game_at(dir: PathBuf, b: &Build) -> Result<PathBuf> {
         let bundle = dir.join(&b.root_name);
         let exe = bundle.join(b.entry.as_ref().unwrap());
         platform::launch::ensure_idle(&[exe.canonicalize()?])
@@ -387,6 +389,7 @@ struct Changes {
     events: Events,
     game_warning: Option<String>,
     plugin_warning: Option<String>,
+    batch_ids: Vec<String>,
     plugin_notes: std::collections::HashMap<String, String>,
 }
 
@@ -399,6 +402,34 @@ impl Changes {
 }
 
 impl Library {
+    async fn control(&self, id: String, action: &str) -> Result<Option<jobs::Attempt>> {
+        let db = self.db.lock().await;
+        if action == "retry"
+            && let Some(row) = manager::queue::Queue::Live(&db)
+                .snapshot()?
+                .into_iter()
+                .find(|r| r["id"] == id && r["phase"] == "recovering")
+        {
+            let product = row["productId"]
+                .as_str()
+                .ok_or("Missing recovery product")?;
+            self.recover_product(&db, product)?;
+            return Ok(None);
+        }
+        jobs::control(&db, &self.root, id, action)
+    }
+
+    pub(super) fn recover_product(&self, db: &Connection, product: &str) -> Result<()> {
+        if let Some(id) = product.strip_prefix("games:") {
+            self.recover_game(db, id)?;
+        } else if let Some(id) = product.strip_prefix("plugins:") {
+            plugins::retry_recovery(db, &self.root, id)?;
+        } else {
+            return Err("Unknown recovery product".into());
+        }
+        jobs::collect(db, &self.root)
+    }
+
     async fn catalog_snapshot(&self) -> Value {
         let db = self.db.lock().await;
         let games = Self::cached(&db)
@@ -441,6 +472,18 @@ impl Library {
             }
         }
         let mut snapshot = json!(view);
+        // Batch receipts must outlive the ten-entry Downloads history.
+        if !changes.batch_ids.is_empty() {
+            let mut outcomes = serde_json::Map::new();
+            if let Ok(mut q) = db.prepare("SELECT phase FROM mg_operations WHERE id=?") {
+                for id in &changes.batch_ids {
+                    if let Ok(phase) = q.query_row([id], |r| r.get::<_, String>(0)) {
+                        outcomes.insert(id.clone(), json!(phase));
+                    }
+                }
+            }
+            snapshot["batchOutcomes"] = Value::Object(outcomes);
+        }
         if let Some(products) = snapshot["products"].as_array_mut() {
             for p in products {
                 if let Some(id) = p["id"].as_str()
@@ -555,13 +598,10 @@ pub async fn dispatch(
             operation_id,
             action,
         }) => {
-            let job = jobs::control(
-                &*library.db.lock().await,
-                &library.root,
-                operation_id.to_string(),
-                &action,
-            )
-            .map_err(|e| e.to_string())?;
+            let job = library
+                .control(operation_id.to_string(), &action)
+                .await
+                .map_err(|e| e.to_string())?;
             if let Some(job) = job {
                 library.schedule(job);
             }

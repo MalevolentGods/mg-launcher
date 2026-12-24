@@ -168,6 +168,15 @@ pub(super) fn collect(db: &Connection, root: &Path) -> Result<()> {
     Ok(())
 }
 pub(super) fn restart(db: &Connection, root: &Path) -> Result<()> {
+    db.execute("UPDATE mg_operations SET guidance='Retry interrupted game recovery.' WHERE phase='prepared' AND id IN (SELECT operation FROM mg_game_cleanup)",[])?;
+    // Interrupted additive maintenance can be repeated. Keep publication
+    // journals intact for game recovery.
+    db.execute(
+        "UPDATE mg_operations SET phase='cancelled' WHERE phase='prepared' AND guidance IS NULL
+        AND action IN ('repair','verify','restore') AND id NOT IN (SELECT operation FROM mg_jobs)
+        AND id NOT IN (SELECT operation FROM mg_game_cleanup)",
+        [],
+    )?;
     db.execute("UPDATE mg_operations SET guidance='Recovery pending. Reopen the launcher after closing the game or plugin host.'
         WHERE phase='prepared' AND id IN (SELECT operation FROM mg_jobs WHERE state='replacing')",[])?;
     db.execute(
@@ -487,7 +496,7 @@ impl Library {
                 &s.tag,
                 &raw,
                 staged.ok_or("Missing package")?.path(),
-                Some(&job.id),
+                games::Publication::Transfer(&job.id),
             )
             .await?;
         } else {
@@ -714,6 +723,10 @@ pub(super) async fn batch(lib: &Arc<Library>, entries: Vec<BatchEntry>) -> Resul
         plugins::update_feed(&*lib.db.lock().await, raw)?;
     }
     let (results, jobs) = authorize_batch(lib, &*lib.db.lock().await, entries)?;
+    lib.changes.lock().await.batch_ids = results
+        .iter()
+        .filter_map(|r| r["operationId"].as_str().map(str::to_owned))
+        .collect();
     for job in jobs {
         lib.schedule(job);
     }

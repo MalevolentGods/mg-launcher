@@ -79,7 +79,7 @@ export function LiveActions({
     setRunning(true);
     report("");
     try {
-      await invoke("dispatch", {
+      const result = await invoke<{ preserved?: string }>("dispatch", {
         request: {
           command: "maintain",
           product: p.id,
@@ -91,7 +91,12 @@ export function LiveActions({
       if (action === "verify") report("Installed files verified.");
       if (action === "repair")
         report("Repair complete. Installed files verified.");
-      if (action === "restore") report("Local backup restored.");
+      if (action === "restore")
+        report(
+          result?.preserved
+            ? "Backup restored. Previous files preserved in " + result.preserved
+            : "Local backup restored.",
+        );
     } catch (e) {
       report(String(e));
     } finally {
@@ -295,11 +300,12 @@ export function LiveBatch({
       (o) => o.id === item.operationId && o.productId === item.product,
     );
     const p = catalog.products.find((p) => p.id === item.product);
-    if (op?.phase === "complete" && p?.activeDigest === item.digest) verified++;
+    const phase = op?.phase ?? catalog.batchOutcomes?.[item.operationId];
+    if (!phase) continue;
+    if (phase === "complete" && p?.activeDigest === item.digest) verified++;
     else if (
-      !op ||
       ["complete", "cancelled", "waiting", "failed", "recovering"].includes(
-        op.phase,
+        phase,
       )
     )
       failed.push(p?.name ?? item.product);

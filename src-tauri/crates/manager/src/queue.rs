@@ -21,7 +21,8 @@ const MANAGED: &str = "SELECT o.id,product,action,phase,position,guidance,coales
  GROUP BY o.id ORDER BY phase IN ('complete','cancelled'),position";
 
 const LIVE: &str = "SELECT o.id,o.product,action,
-    CASE WHEN phase='prepared' AND j.state='replacing' AND guidance IS NULL THEN 'replacing'
+    CASE WHEN phase='prepared' AND j.state IS NULL AND guidance IS NULL AND action IN ('repair','verify','restore') THEN 'verifying'
+    WHEN phase='prepared' AND j.state='replacing' AND guidance IS NULL THEN 'replacing'
     WHEN c.operation IS NOT NULL OR (phase='prepared' AND (j.state IS NULL OR j.state='replacing')) THEN 'recovering'
     WHEN phase='prepared' THEN j.state ELSE phase END,
     position,CASE WHEN phase='complete' AND c.operation IS NOT NULL
@@ -60,14 +61,7 @@ impl Queue<'_> {
             };
             let (name, controls) = match self {
                 Self::Managed(_, lookup) => (lookup(&id), actions(&phase)),
-                Self::Live(_) => (
-                    r.get::<_, String>(13)?,
-                    if phase == "recovering" {
-                        &[][..]
-                    } else {
-                        actions(&phase)
-                    },
-                ),
+                Self::Live(_) => (r.get::<_, String>(13)?, actions(&phase)),
             };
             let speed = if phase == "downloading" {
                 r.get::<_, i64>(6)?
@@ -207,14 +201,19 @@ pub async fn watch_transfer<T, E, F: Future<Output = std::result::Result<bool, E
     valid: impl Fn() -> F,
     interrupted: impl FnOnce() -> E,
 ) -> std::result::Result<T, E> {
-    tokio::pin!(transfer);
-    loop {
-        tokio::select! {
-            result=&mut transfer=>return result,
-            _=tokio::time::sleep(std::time::Duration::from_millis(150))=>{
-                if !valid().await? {return Err(interrupted());}
+    // The transfer may hold a lock that the watcher needs. Keep polling
+    // both futures even while the validity query is waiting for that lock.
+    let watch = async {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            if !valid().await? {
+                return Err(interrupted());
             }
         }
+    };
+    tokio::select! {
+        result = transfer => result,
+        result = watch => result,
     }
 }
 
@@ -254,6 +253,29 @@ mod tests {
         assert!(!checkpoint()?);
         assert!(db.valid_attempt(op, 1, "cancelled")?);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn validity_waiting_on_transfer_lock_does_not_deadlock() {
+        let db = tokio::sync::Mutex::new(());
+        let check = tokio::sync::Notify::new();
+        let transfer = async {
+            let _guard = db.lock().await;
+            check.notified().await;
+            Ok(())
+        };
+        let valid = || async {
+            check.notify_one();
+            let _guard = db.lock().await;
+            Ok(true)
+        };
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            watch_transfer(transfer, valid, || "interrupted"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Ok(()));
     }
 
     #[tokio::test]

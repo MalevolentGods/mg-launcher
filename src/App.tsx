@@ -93,10 +93,35 @@ export function App() {
   }
   useEffect(() => {
     let active = true;
-    let feeds: CatalogSnapshot["feeds"] = [];
-    const due = (source: string) =>
-      (feeds.find((f) => f.source === source)?.retryAt ?? 0) * 1000 <=
-      Date.now();
+    type Source = "games" | "plugins";
+    const timers = new Map<Source, number>();
+    const retries = new Map<Source, number>();
+    function defer(source: Source, delay: number) {
+      window.clearTimeout(timers.get(source));
+      timers.set(
+        source,
+        window.setTimeout(
+          () => void check(source),
+          Math.min(delay, 2147483647),
+        ),
+      );
+    }
+    async function check(source: Source) {
+      if (!active) return;
+      window.clearTimeout(timers.get(source));
+      timers.delete(source);
+      const wait = (retries.get(source) ?? 0) - Date.now();
+      if (wait > 0) return defer(source, wait);
+      if (
+        running.current ||
+        activating.current ||
+        document.querySelector("dialog[open]")
+      )
+        return defer(source, 1000);
+      if (source === "games")
+        await run({ action: "refresh" }, "Checking games…");
+      else await run({ action: "pluginRefresh" }, "Checking plugins…");
+    }
     let stop: (() => void) | undefined;
     async function start() {
       // Reconcile before subscribing so startup recovery cannot race a
@@ -105,8 +130,18 @@ export function App() {
       if (!active) return;
       stop = await watchCatalog(
         (next) => {
-          feeds = next.feeds;
-          if (active) replace(next);
+          if (!active) return;
+          for (const feed of next.feeds) {
+            const source = feed.source;
+            if (source === "fixtures") continue;
+            const retry = (feed.retryAt ?? 0) * 1000;
+            if (retry === (retries.get(source) ?? 0)) continue;
+            retries.set(source, retry);
+            window.clearTimeout(timers.get(source));
+            timers.delete(source);
+            if (retry > Date.now()) defer(source, retry - Date.now());
+          }
+          replace(next);
         },
         (e) => {
           if (active) fail(String(e));
@@ -116,10 +151,8 @@ export function App() {
         stop();
         return;
       }
-      if (active && due("games"))
-        await run({ action: "refresh" }, "Checking games…");
-      if (active && due("plugins"))
-        await run({ action: "pluginRefresh" }, "Checking plugins…");
+      await check("games");
+      await check("plugins");
     }
     void start().catch((e) => {
       if (active) {
@@ -127,23 +160,16 @@ export function App() {
         fail(String(e));
       }
     });
-    const timer = window.setInterval(() => {
-      if (
-        active &&
-        due("plugins") &&
-        !running.current &&
-        !document.querySelector("dialog[open]")
-      )
-        void run({ action: "pluginRefresh" }, "Checking plugins…");
-    }, 86400000);
+    const timer = window.setInterval(() => void check("plugins"), 86400000);
     return () => {
       active = false;
       stop?.();
       window.clearInterval(timer);
+      for (const id of timers.values()) window.clearTimeout(id);
     };
   }, [connection]);
   const pending = (id: string) =>
-    catalog?.operations.some(
+    catalog?.operations.find(
       (op) =>
         op.productId === id && !["complete", "cancelled"].includes(op.phase),
     );
@@ -407,13 +433,14 @@ export function App() {
       <div className={detail ? "catalog-detail" : "preview-grid"}>
         {games.map((g) => (
           <GameCard
-            key={JSON.stringify(["games", g.id, g.installed])}
+            key={"games:" + g.id}
             detail={!!detail}
             open={() => nav.open("games:" + g.id)}
             product={products.get(`games:${g.id}`)}
             actions={actions("games:" + g.id)}
             game={g}
-            busy={!!updating || !!busy || !!pending("games:" + g.id)}
+            busy={!!updating || !!busy}
+            pending={pending("games:" + g.id)?.phase}
             ask={(q) =>
               ask({ ...q, review: products.get(`games:${g.id}`)?.review })
             }

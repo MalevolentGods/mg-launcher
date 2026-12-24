@@ -72,13 +72,18 @@ async fn quiesce(library: &Library) -> Result<tokio::sync::RwLockWriteGuard<'_, 
     paused?;
     let db = library.db.lock().await;
     // An in-flight confirmation could finish after the first sweep.
-    db.execute(
+    let changed = db.execute(
         "UPDATE mg_jobs SET state='paused',speed=0 WHERE state IN ('queued','downloading')
         AND operation IN (SELECT id FROM mg_operations WHERE phase='prepared')",
         [],
     )?;
-    if db.prepare("SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON o.id=j.operation WHERE phase='prepared' AND (j.state IS NULL OR j.state NOT IN ('paused','waiting','failed')) UNION ALL SELECT 1 FROM mg_game_cleanup")?.exists([])?{
-        return Err("Complete recovery before updating the launcher.".into())
+    let blocked=db.prepare("SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON o.id=j.operation WHERE phase='prepared' AND (j.state IS NULL OR j.state NOT IN ('paused','waiting','failed')) UNION ALL SELECT 1 FROM mg_game_cleanup")?.exists([]);
+    drop(db);
+    if changed > 0 {
+        library.changed().await;
+    }
+    if blocked? {
+        return Err("Complete recovery before updating the launcher.".into());
     }
     Ok(guard)
 }
@@ -170,8 +175,10 @@ mod tests {
         let read = lib.barrier.read().await;
         let (guard, ()) = tokio::join!(biased;quiesce(&lib), async {
             assert!(lib.barrier.try_read().is_err());
+            lib.db.lock().await.execute("UPDATE mg_jobs SET state='queued'",[]).unwrap();
             drop(read);
         });
+        assert_eq!(lib.changes.lock().await.revision, 2);
         let guard = guard?;
         assert!(lib.barrier.try_read().is_err());
         drop(guard);

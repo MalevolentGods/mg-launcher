@@ -156,6 +156,7 @@ export function GameCard({
   game: g,
   send,
   busy,
+  pending,
   open,
   product,
   detail = false,
@@ -165,13 +166,19 @@ export function GameCard({
   game: Game;
   send: (r: GameCommand, label: string) => Promise<void>;
   busy: boolean;
+  pending?: string;
   open?: () => void;
   product?: CatalogProduct;
   detail?: boolean;
   actions?: React.ReactNode;
   ask: (prompt: GamePrompt) => void;
 }) {
-  const [choice, choose] = useState("");
+  const [selection, choose] = useState<{
+    installed: Game["installed"];
+    tag: string;
+  }>();
+  const choice =
+    selection?.installed === g.installed ? selection?.tag : undefined;
   const unavailable = !g.versions.length;
   const available = g.versions.filter((v) => g.enabled || !v.beta);
   const target = available.find((v) => v.tag === choice) ?? available[0];
@@ -234,9 +241,12 @@ export function GameCard({
             {target ? (
               <select
                 className="rounded-md border border-zinc-600 p-2 w-full text-sm bg-zinc-900"
+                disabled={!!pending}
                 aria-label={g.title + " version"}
                 value={target.tag}
-                onChange={(e) => choose(e.currentTarget.value)}
+                onChange={(e) =>
+                  choose({ installed: g.installed, tag: e.currentTarget.value })
+                }
               >
                 {available.map((v) => (
                   <option value={v.tag} key={v.tag}>
@@ -249,7 +259,17 @@ export function GameCard({
             ) : null}
             {g.installed && (
               <Button
-                disabled={product && !product.actions.includes("launch")}
+                disabled={
+                  (pending &&
+                    ![
+                      "queued",
+                      "downloading",
+                      "paused",
+                      "waiting",
+                      "failed",
+                    ].includes(pending)) ||
+                  (product && !product.actions.includes("launch"))
+                }
                 onClick={() =>
                   send(
                     { action: "play", id: g.id },
@@ -265,7 +285,10 @@ export function GameCard({
               target.tag !== g.installed &&
               (!older || choice === target.tag) && (
                 <Button
-                  disabled={!canChangeRelease(product, target.tag, "install")}
+                  disabled={
+                    !!pending ||
+                    !canChangeRelease(product, target.tag, "install")
+                  }
                   variant={g.installed ? "outline" : "default"}
                   onClick={() => ask({ game: g, target, label })}
                 >
@@ -274,12 +297,15 @@ export function GameCard({
                 </Button>
               )}
             {unavailable ? null : !target ? (
-              <Button onClick={() => opt(true)}>Enable prereleases</Button>
+              <Button disabled={!!pending} onClick={() => opt(true)}>
+                Enable prereleases
+              </Button>
             ) : (
               <label className="flex items-center gap-2 text-sm">
                 <input
                   className="accent-primary"
                   type="checkbox"
+                  disabled={!!pending}
                   checked={g.enabled}
                   onChange={(e) => opt(e.currentTarget.checked)}
                 />
@@ -289,7 +315,10 @@ export function GameCard({
             {g.installed && (
               <button
                 className="text-sm text-zinc-400 hover:text-white"
-                disabled={product && !product.actions.includes("uninstall")}
+                disabled={
+                  !!pending ||
+                  (product && !product.actions.includes("uninstall"))
+                }
                 onClick={() => ask({ game: g, label: "Uninstall" })}
               >
                 Uninstall

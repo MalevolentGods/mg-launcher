@@ -14,11 +14,11 @@ Choose the version, select **Install** and review the unsigned build warning. On
 
 **Downloads** shows progress, queued work and recent results. Two transfers can run at once. Pause or cancel a transfer, resume it later, or retry a failed item. Verification and replacement must finish before another change. If approval expires or the release changes, cancel the old job and review the build again.
 
-Close the game or plugin host before changing installed files. Use **Show folder** to inspect the installation and **Verify** to check it. When a local package is available, **Repair** can restore missing files. Changed or extra files block repair. Preserve personal files before resolving a conflict. If recovery pauses, close any application using the files and choose **Retry recovery**.
+Close the game or plugin host before changing installed files. Use **Show folder** to inspect the installation and **Verify** to check it. When a local package is available, **Repair** can restore missing files. Changed or extra files block repair. Preserve personal files before resolving a conflict. If recovery pauses, close any application using the files and choose **Retry recovery** in Downloads, even if the product has disappeared from the catalog.
 
 ## Updates and rollback
 
-Back up saves, projects and presets before changing versions. Older builds may not read newer data. Select an older published release for an online rollback. **Restore … offline** uses a retained local backup and can work after a release disappears. Older installations may have no saved archive. Play and uninstall remain available for verified installed games.
+Back up saves, projects and presets before changing versions. Older builds may not read newer data. Select an older published release for an online rollback. **Restore … offline** uses a retained local backup and can work after a release disappears. If the installed game is damaged, offline restore keeps the old files in a separate recovery folder and shows its path. Older installations may have no saved archive. Play and uninstall remain available for verified installed games.
 
 **Update all** includes eligible stable updates across filters. Review each selection and check individual results in Downloads. **Skip** excludes that build from batch and automatic updates. Choose **Allow** to include it again.
 

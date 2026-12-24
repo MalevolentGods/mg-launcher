@@ -129,7 +129,11 @@ function Queue({ items, run, showHistory }: QueueProps) {
                   ? action === "retry"
                     ? "Retry " + op.action
                     : "Dismiss"
-                  : action[0].toUpperCase() + action.slice(1)}
+                  : recovery &&
+                      /^(games|plugins):/.test(op.productId) &&
+                      action === "retry"
+                    ? "Retry recovery"
+                    : action[0].toUpperCase() + action.slice(1)}
               </Button>
             ))}
         </div>

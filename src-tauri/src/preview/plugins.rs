@@ -788,6 +788,10 @@ fn apply(
         {
             return Err(e.to_string().into());
         }
+        if matches!(&action,Action::Setting{id,..}|Action::Change{id,..} if *id==p.id)
+            && db.prepare("SELECT 1 FROM mg_operations WHERE product=? AND phase='prepared' AND action IN ('verify','repair')")?.exists([format!("plugins:{}",p.id)])? {
+            return Err("Finish plugin maintenance first.".into())
+        }
         if recovery.is_ok() {
             match &action {
                 Action::Setting {
@@ -1063,13 +1067,13 @@ pub(super) fn retry_recovery(db: &Connection, root: &Path, id: &str) -> Result<(
     recover(db, &Paths::new(root)?, &p, &s)
 }
 
-pub(super) fn maintain(
+pub(super) fn maintenance_work(
     db: &Connection,
     root: &Path,
     id: &str,
     action: &maintenance::Action,
     digest: &str,
-) -> Result<PathBuf> {
+) -> Result<(String, maintenance::Work)> {
     let paths = Paths::new(root)?;
     let (p, s) = product(db, id)?;
     if digest != s.active
@@ -1082,39 +1086,44 @@ pub(super) fn maintain(
     }
     let r = p.local(digest)?;
     let dest = paths.dest(&p);
-    if matches!(action, maintenance::Action::Reveal) {
-        return Ok(dest);
-    }
+    let show = matches!(action, maintenance::Action::Reveal);
     let repair = matches!(action, maintenance::Action::Repair);
-    if !repair && !matches!(action, maintenance::Action::Verify) {
+    if !repair && !show && !matches!(action, maintenance::Action::Verify) {
         return Err("Use the plugin restore review".into());
     }
-    let product = format!("plugins:{id}");
-    let tx = db.unchecked_transaction()?;
-    let op = manager::queue::begin(
-        &tx,
-        &product,
-        &p.name,
-        if repair { "repair" } else { "verify" },
-    )?;
-    paths.conflicts(&p)?;
-    if repair {
-        if !r.compatible() {
-            return Err("Plugin build on hold or incompatible".into());
-        }
-        let b = &r.native().package;
-        let mut f = maintenance::archive(&tx, root, &product, b)?;
-        let (stage, _) = extract(&mut f, b, root)?;
-        let src = stage.path().join(&b.root_name);
-        check(&src, r)?;
-        paths.conflicts(&p)?;
-        idle(Some(&r.binary(&dest)))?;
-        maintenance::fill_missing(&dest, &src)?;
-    }
-    check(&dest, r)?;
-    manager::queue::finish(&tx, &op, true)?;
-    tx.commit()?;
-    Ok(dest)
+    let archive = repair
+        .then(|| maintenance::archive_path(db, root, &format!("plugins:{id}"), &r.native().package))
+        .transpose()?;
+    let root = root.to_owned();
+    Ok((
+        p.name.clone(),
+        Box::new(move || {
+            let r = p.local(&s.active)?;
+            let binary = r.binary(&dest);
+            if show {
+                maintenance::reveal(if binary == dest { &paths.user } else { &dest })?;
+                return Ok(None);
+            }
+            paths.conflicts(&p)?;
+            if let Some(path) = archive {
+                if !r.compatible() {
+                    return Err("Plugin build on hold or incompatible".into());
+                }
+                let b = &r.native().package;
+                let mut f = maintenance::archive(&path, b)?;
+                let (stage, _) = extract(&mut f, b, &root)?;
+                let src = stage.path().join(&b.root_name);
+                check(&src, r)?;
+                let user = checked_dir(&paths.user)?;
+                paths.conflicts(&p)?;
+                idle(exists(&binary)?.then_some(binary.as_path()))?;
+                user.check()?;
+                maintenance::fill_missing(&dest, &src)?;
+            }
+            check(&dest, r)?;
+            Ok(None)
+        }),
+    ))
 }
 
 pub(super) fn check_batch(db: &Connection, root: &Path, id: &str) -> Result<()> {

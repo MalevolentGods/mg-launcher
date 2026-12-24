@@ -24,6 +24,11 @@ fn record_outgoing(
     Ok(())
 }
 
+pub(super) enum Publication<'a> {
+    Transfer(&'a str),
+    Restore(&'a str, &'a str),
+}
+
 impl Library {
     pub(super) async fn publish_game(
         &self,
@@ -32,62 +37,146 @@ impl Library {
         tag: &str,
         receipt: &[u8],
         stage: &Path,
-        transfer: Option<&str>,
-    ) -> Result<()> {
+        publication: Publication<'_>,
+    ) -> Result<Option<PathBuf>> {
         let id = &game.id;
         let build = game.release(tag)?.build()?;
         let old = installed(&db, id)?;
         let dest = self.root.join(&build.archive_sha256);
+        match dest.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            _ => {
+                return Err(
+                    "Destination occupied. Preserve the existing game folder before retrying."
+                        .into(),
+                );
+            }
+        }
         let (volume, file) = Root::portable(stage)?.identity();
-        let operation = {
+        let (op, review) = match publication {
+            Publication::Transfer(op) => (op, None),
+            Publication::Restore(op, review) => (op, Some(review)),
+        };
+        {
             let tx = db.unchecked_transaction()?;
-            let op = if let Some(job) = transfer {
-                jobs::replacing(&tx, job)?;
-                job.to_owned()
-            } else {
-                queue::begin(&tx, &format!("games:{id}"), &game.name, "restore")?
-            };
+            if review.is_none() {
+                jobs::replacing(&tx, op)?;
+            }
             tx.execute(
                 "INSERT INTO mg_game_cleanup VALUES(?,?,?,?,?,?)",
                 params![id, op, tag, receipt, volume.to_string(), file.to_string()],
             )?;
             tx.commit()?;
-            op
-        };
-        let op = operation.as_str();
-        move_exclusive(stage, &dest)?;
-        let db = if transfer.is_some() {
-            drop(db);
-            self.changed().await;
-            let root = self.root.clone();
-            let incoming = build.clone();
-            tokio::task::spawn_blocking(move || Self::check_game(&root, &incoming)).await??;
-            self.db.lock().await
-        } else {
-            self.check(build)?;
-            db
-        };
-        let tx = db.unchecked_transaction()?;
-        tx.execute("DELETE FROM mg_game_cleanup WHERE operation=?", [&op])?;
-        if let Some(old) = &old {
-            record_outgoing(&tx, &self.root, id, op, old)?;
         }
-        tx.execute(
-            "REPLACE INTO installed VALUES (?,?,?)",
-            params![id, tag, receipt],
-        )?;
-        maintenance::retain(
-            &tx,
-            &format!("games:{id}"),
-            &build.archive_sha256,
-            old.as_ref().map(|b| b.archive_sha256.as_str()),
-            tag,
-            receipt,
-            op,
-        )?;
-        queue::finish(&tx, op, true)?;
-        tx.commit()?;
-        self.recover_game(&db, id)
+        move_exclusive(stage, &dest)?;
+        drop(db);
+        self.changed().await;
+        let root = self.root.clone();
+        let incoming = build.clone();
+        let outgoing = old.clone();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            Self::check_game(&root, &incoming)?;
+            if let Some(old) = outgoing {
+                maintenance::game_idle(&root, &old)?;
+            }
+            Ok(())
+        })
+        .await??;
+        let db = self.db.lock().await;
+        if let Some(review) = review
+            && jobs::review(&db, &format!("games:{id}"))? != review
+        {
+            return Err("Installation changed during restore".into());
+        }
+        {
+            let tx = db.unchecked_transaction()?;
+            tx.execute("DELETE FROM mg_game_cleanup WHERE operation=?", [&op])?;
+            if let Some(old) = &old {
+                match self.root.join(&old.archive_sha256).symlink_metadata() {
+                    Err(e) if review.is_some() && e.kind() == std::io::ErrorKind::NotFound => (),
+                    Ok(m) if m.is_dir() && !m.is_symlink() => {
+                        record_outgoing(&tx, &self.root, id, op, old)?
+                    }
+                    _ => return Err("Unexpected outgoing game path".into()),
+                }
+            }
+            tx.execute(
+                "REPLACE INTO installed VALUES (?,?,?)",
+                params![id, tag, receipt],
+            )?;
+            maintenance::retain(
+                &tx,
+                &format!("games:{id}"),
+                &build.archive_sha256,
+                old.as_ref().map(|b| b.archive_sha256.as_str()),
+                tag,
+                receipt,
+                op,
+            )?;
+            queue::finish(&tx, op, true)?;
+            tx.commit()?;
+        }
+        if review.is_some()
+            && let Some(old) = old
+        {
+            let saved = self.detach_outgoing(&db, id, op, &old)?;
+            drop(db);
+            if let Some(path) = saved {
+                return tokio::task::spawn_blocking(move || Self::preserve_damaged(path, &old))
+                    .await?;
+            }
+            return Ok(None);
+        }
+        self.recover_game(&db, id)?;
+        Ok(None)
+    }
+
+    // Only detach after the new receipt commits. A crash before the rename
+    // leaves the old tree journaled. A crash afterwards leaves it preserved.
+    fn detach_outgoing(
+        &self,
+        db: &Connection,
+        id: &str,
+        op: &str,
+        old: &Build,
+    ) -> Result<Option<PathBuf>> {
+        let Some((vol, file)) = db
+            .query_row(
+                "SELECT volume,file_id FROM mg_game_cleanup WHERE product=? AND operation=?",
+                [id, op],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let from = self.root.join(&old.archive_sha256);
+        let saved = self.root.join(format!("recovered-{id}-{op}"));
+        match from.symlink_metadata() {
+            Ok(_) => {
+                self.ensure_unreferenced(db, old)?;
+                let dir =
+                    Root::reconnect(uuid::Uuid::new_v4(), &from, (vol.parse()?, file.parse()?))?;
+                maintenance::game_idle(&self.root, old)?;
+                move_exclusive(dir.check()?, &saved)?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                db.execute("DELETE FROM mg_game_cleanup WHERE operation=?", [op])?;
+                return Ok(None);
+            }
+            Err(e) => return Err(e.into()),
+        }
+        db.execute("DELETE FROM mg_game_cleanup WHERE operation=?", [op])?;
+        Ok(Some(saved))
+    }
+
+    fn preserve_damaged(path: PathBuf, old: &Build) -> Result<Option<PathBuf>> {
+        let dir = Root::portable(&path)?;
+        if Self::check_game_at(path.clone(), old).is_err() {
+            return Ok(Some(path));
+        }
+        fs::remove_dir_all(dir.check()?)?;
+        Ok(None)
     }
 
     pub(super) fn remove_game(&self, db: &Connection, id: &str, old: &Build) -> Result<()> {
@@ -138,6 +227,16 @@ impl Library {
         };
         let signed = verify(&raw)?;
         let build = signed.game(id)?.release(&tag)?.build()?;
+        if phase == "complete"
+            && db
+                .prepare("SELECT 1 FROM mg_operations WHERE id=? AND action='restore'")?
+                .exists([&op])?
+        {
+            if let Some(path) = self.detach_outgoing(db, id, &op, build)? {
+                Self::preserve_damaged(path, build)?;
+            }
+            return Ok(());
+        }
         self.cleanup_unreferenced(db, build, (volume.parse()?, file.parse()?))?;
         let tx = db.unchecked_transaction()?;
         if phase == "prepared" {
@@ -145,6 +244,16 @@ impl Library {
         }
         tx.execute("DELETE FROM mg_game_cleanup WHERE operation=?", [op])?;
         tx.commit()?;
+        Ok(())
+    }
+
+    fn ensure_unreferenced(&self, db: &Connection, build: &Build) -> Result<()> {
+        let mut q = db.prepare("SELECT id FROM installed")?;
+        for row in q.query_map([], |r| r.get::<_, String>(0))? {
+            if installed(db, &row?)?.is_some_and(|b| b.archive_sha256 == build.archive_sha256) {
+                return Err("Game directory still in use".into());
+            }
+        }
         Ok(())
     }
 
@@ -160,12 +269,7 @@ impl Library {
             if dir.identity() != expected {
                 return Err("Game directory changed. Recovery paused.".into());
             }
-            let mut q = db.prepare("SELECT id FROM installed")?;
-            for row in q.query_map([], |r| r.get::<_, String>(0))? {
-                if installed(db, &row?)?.is_some_and(|b| b.archive_sha256 == build.archive_sha256) {
-                    return Err("Game directory still in use".into());
-                }
-            }
+            self.ensure_unreferenced(db, build)?;
             self.check(build)?;
             fs::remove_dir_all(dir.check()?)?;
         }

@@ -70,6 +70,7 @@ it("counts only the matching installed digest and operation", async () => {
   screen.getAllByRole("checkbox").forEach((c) => fireEvent.click(c));
   fireEvent.click(screen.getByText("Install reviewed updates"));
   await screen.findByText(/0 of 2 updates verified/);
+  expect(screen.getByRole("status")).not.toHaveTextContent("Check");
   expect(invoke).toHaveBeenCalledWith("dispatch", {
     request: {
       command: "batch",
@@ -133,4 +134,42 @@ it("excludes unapproved plugin updates", () => {
     },
   ];
   expect(updateFor(p)).toBeUndefined();
+});
+
+it("verifies a batch larger than recent Downloads history", async () => {
+  const products = Array.from({ length: 11 }, (_, i) => game("game" + i));
+  const catalog: CatalogSnapshot = {
+    revision: 1,
+    folder: null,
+    feeds: [],
+    operations: [],
+    products,
+  };
+  vi.mocked(invoke).mockResolvedValue(
+    products.map((p) => ({
+      operationId: p.name,
+      product: p.id,
+      digest: "new",
+    })),
+  );
+  const view = render(<LiveBatch {...props} catalog={catalog} />);
+  fireEvent.click(screen.getByText("Update all (11)"));
+  screen.getAllByRole("checkbox").forEach((c) => fireEvent.click(c));
+  fireEvent.click(screen.getByText("Install reviewed updates"));
+  await screen.findByText(/0 of 11 updates verified/);
+  view.rerender(
+    <LiveBatch
+      {...props}
+      catalog={{
+        ...catalog,
+        products: products.map((p) => ({ ...p, activeDigest: "new" })),
+        batchOutcomes: Object.fromEntries(
+          products.map((p) => [p.name, "complete"]),
+        ),
+      }}
+    />,
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "11 of 11 updates verified.",
+  );
 });

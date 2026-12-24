@@ -179,6 +179,7 @@ export type CatalogProduct = CatalogDetails & {
   }[];
 };
 export type CatalogSnapshot = {
+  batchOutcomes?: Record<string, string>;
   launcherVersion?: string;
   revision: number;
   feeds: {

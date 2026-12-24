@@ -20,7 +20,11 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-function backend(install?: Promise<void>, operations: unknown[] = []) {
+function backend(
+  install?: Promise<void>,
+  operations: unknown[] = [],
+  retryAt?: number,
+) {
   const commands: string[] = [];
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "subscribe") return;
@@ -32,6 +36,10 @@ function backend(install?: Promise<void>, operations: unknown[] = []) {
     if (command === "catalogSnapshot")
       return {
         ...examples.live,
+        feeds: examples.live.feeds.map((f) => ({
+          ...f,
+          retryAt: retryAt ?? null,
+        })),
         products: examples.live.products.map((p) => ({
           ...p,
           review: "review",
@@ -267,5 +275,81 @@ it("keeps paused jobs accessible in the packaged launcher", async () => {
   await user.click(await screen.findByRole("button", { name: "Resume" }));
   expect(invoke).toHaveBeenCalledWith("dispatch", {
     request: { command: "control", operationId: "paused-op", action: "resume" },
+  });
+});
+
+it("retries deferred feeds after the deadline and an open dialog", async () => {
+  vi.useFakeTimers();
+  const commands = backend(undefined, [], Math.floor(Date.now() / 1000) + 5);
+  const { unmount } = render(<App />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(commands).not.toContain("refresh");
+  expect(commands).not.toContain("pluginRefresh");
+  const dialog = document.createElement("dialog");
+  dialog.open = true;
+  document.body.append(dialog);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(commands).not.toContain("refresh");
+  dialog.remove();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2500);
+  });
+  expect(commands.filter((c) => c === "refresh")).toHaveLength(1);
+  expect(commands.filter((c) => c === "pluginRefresh")).toHaveLength(1);
+  unmount();
+});
+it.each(["queued", "paused", "failed", "replacing"])(
+  "keeps game mutation locked during %s",
+  async (phase) => {
+    const commands = backend(undefined, [
+      {
+        id: "op",
+        name: "Pilot",
+        productId: "games:shared",
+        phase,
+        actions: [],
+        position: 1,
+        bytes: 0,
+        total: 1,
+      },
+    ]);
+    render(<App />);
+    const pilot = within(
+      (await screen.findByText("Pilot")).closest("article")!,
+    );
+    expect(pilot.getByText("Update")).toBeDisabled();
+    expect(pilot.getByText("Uninstall")).toBeDisabled();
+    const play = pilot.getByText("Play");
+    if (phase === "replacing") expect(play).toBeDisabled();
+    else {
+      expect(play).toBeEnabled();
+      await userEvent.setup().click(play);
+      expect(commands).toContain("play");
+    }
+  },
+);
+it("retries recovery by operation ID without a product card", async () => {
+  backend(undefined, [
+    {
+      id: "cleanup",
+      name: "Withdrawn",
+      productId: "games:gone",
+      phase: "recovering",
+      actions: ["retry"],
+      position: 1,
+      bytes: 0,
+      total: 0,
+    },
+  ]);
+  render(<App />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByText("Downloads"));
+  await user.click(await screen.findByText("Retry recovery"));
+  expect(invoke).toHaveBeenCalledWith("dispatch", {
+    request: { command: "control", operationId: "cleanup", action: "retry" },
   });
 });

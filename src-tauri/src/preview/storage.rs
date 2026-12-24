@@ -306,7 +306,7 @@ mod tests {
                 if let Some(item) = items.first() {
                     assert_eq!(item["phase"], "recovering");
                     assert_eq!(item["productId"], "plugins:echo");
-                    assert_eq!(item["actions"], json!([]));
+                    assert_eq!(item["actions"], json!(["retry"]));
                 }
                 let name = saved(&db)?;
                 if pass > 0 {
