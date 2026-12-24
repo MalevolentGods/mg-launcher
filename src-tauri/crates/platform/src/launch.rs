@@ -5,6 +5,14 @@ use std::{
 };
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 pub fn launch(bundle: &Path, entry: &str) -> io::Result<Child> {
+    launch_connected(bundle, entry, None)
+}
+
+pub fn launch_connected(
+    bundle: &Path,
+    entry: &str,
+    connect: Option<(&str, &str)>,
+) -> io::Result<Child> {
     let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
     if !bundle.is_absolute() || !catalog::build::relative(entry) {
         return Err(denied());
@@ -24,6 +32,14 @@ pub fn launch(bundle: &Path, entry: &str) -> io::Result<Child> {
     }
     ensure_idle(std::slice::from_ref(&path))?;
     let mut child = Command::new(&path);
+    child
+        .env_remove("MG_CONNECT_URL")
+        .env_remove("MG_CONNECT_GRANT");
+    if let Some((url, grant)) = connect {
+        child
+            .env("MG_CONNECT_URL", url)
+            .env("MG_CONNECT_GRANT", grant);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -27,6 +27,7 @@ struct Catalog {
 }
 #[derive(Deserialize)]
 struct Game {
+    connect: Option<String>,
     id: String,
     repo: String,
     name: String,
@@ -75,6 +76,46 @@ fn check_targets(targets: impl Iterator<Item = catalog::Target>) -> Result<()> {
         return Err("Release has no builds".into());
     }
     Ok(())
+}
+
+fn connect_endpoint(data: &Catalog) -> Option<String> {
+    let url = data
+        .games
+        .iter()
+        .find(|g| g.id == "dans-grove")?
+        .connect
+        .as_deref()?;
+    let host = url.strip_prefix("wss://")?;
+    if !host.contains('.')
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return None;
+    }
+    Some(url.to_owned())
+}
+
+async fn account(url: &str, body: Value) -> Result<Value> {
+    let target = format!(
+        "https://{}/account",
+        url.strip_prefix("wss://").ok_or("Invalid MG server")?
+    );
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()?
+        .post(target)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await?
+        .error_for_status()?;
+    let value: Value = serde_json::from_slice(&response.bytes().await?)?;
+    if let Some(error) = value["error"].as_str() {
+        return Err(error.to_owned().into());
+    }
+    Ok(value)
 }
 
 fn verify(bytes: &[u8]) -> Result<Catalog> {
@@ -139,6 +180,12 @@ impl Game {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Request {
+    Account {
+        operation: String,
+        email: String,
+        password: String,
+        code: String,
+    },
     Snapshot,
     Refresh,
     Opt {
@@ -160,6 +207,7 @@ pub enum Request {
     },
 }
 pub struct Library {
+    session: tokio::sync::Mutex<Option<(String, String)>>,
     root: PathBuf,
     db: tokio::sync::Mutex<Connection>,
     _lock: File,
@@ -181,6 +229,7 @@ impl Library {
     CREATE TABLE IF NOT EXISTS installed (id TEXT PRIMARY KEY, tag TEXT, receipt BLOB);",
         )?;
         Ok(Self {
+            session: tokio::sync::Mutex::new(None),
             root,
             db: tokio::sync::Mutex::new(db),
             _lock: lock,
@@ -203,7 +252,39 @@ impl Library {
         } else {
             verify(&raw)?
         };
+        let mut session = self.session.lock().await;
+        let endpoint = connect_endpoint(&data);
+        let mut sent = false;
         match req {
+            Request::Account {
+                operation,
+                email,
+                password,
+                code,
+            } => {
+                if operation == "logout" {
+                    if let Some((url, token)) = session.take() {
+                        let _ = account(&url, json!({"action":"logout","session":token})).await;
+                    }
+                } else {
+                    let url = endpoint
+                        .as_deref()
+                        .ok_or("Refresh the MG Connect catalog")?;
+                    if !matches!(operation.as_str(), "register" | "login" | "reset") {
+                        return Err("Unknown account action".into());
+                    }
+                    let reply = account(
+                        url,
+                        json!({"action":operation,"email":email,"password":password,"code":code}),
+                    )
+                    .await?;
+                    sent = reply["sent"] == true;
+                    if !sent {
+                        let token = reply["session"].as_str().ok_or("Sign-in failed")?;
+                        *session = Some((url.to_owned(), token.to_owned()));
+                    }
+                }
+            }
             Request::Refresh => {
                 let mut buf = vec![];
                 download(URL, 24 << 20, &mut buf).await?;
@@ -277,7 +358,20 @@ impl Library {
             Request::Play { id } => {
                 let b = installed(db, &id)?.ok_or("Install the game first")?;
                 let bundle = self.check(&b)?;
-                let mut child = platform::launch::launch(&bundle, b.entry.as_ref().unwrap())?;
+                let mut grant = String::new();
+                let service = endpoint.as_deref().filter(|_| id == "dans-grove");
+                if let (Some(url), Some((bound, token))) = (service, session.as_ref())
+                    && url == bound
+                    && let Ok(reply) =
+                        account(url, json!({"action":"grant","game":id,"session":token})).await
+                {
+                    grant = reply["token"].as_str().unwrap_or_default().to_owned();
+                }
+                let mut child = platform::launch::launch_connected(
+                    &bundle,
+                    b.entry.as_ref().unwrap(),
+                    service.map(|url| (url, grant.as_str())),
+                )?;
                 std::thread::spawn(move || {
                     let _ = child.wait();
                 });
@@ -291,6 +385,13 @@ impl Library {
                 fs::remove_dir_all(self.root.join(b.archive_sha256))?;
                 db.execute("DELETE FROM installed WHERE id=?", [id])?;
             }
+        }
+        let available = connect_endpoint(&data);
+        if session
+            .as_ref()
+            .is_some_and(|(url, _)| Some(url) != available.as_ref())
+        {
+            *session = None;
         }
         let mut games = vec![];
         for g in data.games {
@@ -307,7 +408,9 @@ impl Library {
        "os":OS_NAME,"installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
             );
         }
-        Ok(json!({"games":games,"sequence":data.sequence}))
+        Ok(
+            json!({"games":games,"sequence":data.sequence,"connect":available.is_some(),"signedIn":session.is_some(),"sent":sent}),
+        )
     }
     fn check(&self, b: &Build) -> Result<PathBuf> {
         let dir = self.root.join(&b.archive_sha256);

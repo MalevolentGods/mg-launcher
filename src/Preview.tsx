@@ -31,7 +31,181 @@ type Game = {
   versions: Build[];
   enabled: boolean;
 };
-type Snapshot = { games: Game[]; sequence: number };
+type Snapshot = {
+  games: Game[];
+  sequence: number;
+  connect?: boolean;
+  signedIn?: boolean;
+  sent?: boolean;
+};
+function Account({
+  snapshot,
+  update,
+}: {
+  snapshot: Snapshot;
+  update: (s: Snapshot) => void;
+}) {
+  const [operation, mode] = useState("login");
+  const [sent, stage] = useState(false);
+  const [error, fail] = useState("");
+  const [pending, wait] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const logout = snapshot.signedIn;
+  const verify = operation !== "login" && !logout;
+  const label = logout
+    ? "Sign out"
+    : operation === "login"
+      ? "Sign in"
+      : operation === "register"
+        ? "Create account"
+        : "Reset password";
+  return (
+    <>
+      <button
+        className="profile"
+        onClick={() => {
+          stage(false);
+          mode("login");
+          fail("");
+          dialog.current?.showModal();
+        }}
+      >
+        {logout ? "MG · Signed in" : "MG sign in"}
+      </button>
+      <dialog
+        ref={dialog}
+        aria-label="MG account"
+        onCancel={(e) => {
+          if (pending) e.preventDefault();
+        }}
+        onClose={() => dialog.current?.querySelector("form")?.reset()}
+      >
+        <form
+          className="grid gap-4 p-5"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.currentTarget;
+            const data = new FormData(form);
+            wait(true);
+            fail("");
+            try {
+              const result = await invoke<Snapshot>("dispatch", {
+                request: {
+                  action: "account",
+                  operation: logout ? "logout" : operation,
+                  email: data.get("email") || "",
+                  password: data.get("password") || "",
+                  code: data.get("code") || "",
+                },
+              });
+              update(result);
+              if (result.sent) stage(true);
+              else dialog.current?.close();
+            } catch (err) {
+              fail(String(err));
+            } finally {
+              wait(false);
+            }
+          }}
+        >
+          <h2>MG account · {label}</h2>
+          {logout ? (
+            <p>
+              Sign out of this launcher session? Existing matches can continue.
+            </p>
+          ) : (
+            <>
+              <p>
+                Sign in before launching Dan’s Grove to host online. Offline
+                play stays available.
+              </p>
+              <input
+                className="rounded bg-slate-800 p-3 text-white"
+                aria-label="Email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                required
+                readOnly={sent}
+                placeholder="Email address"
+              />
+              {sent && (
+                <>
+                  <p>
+                    Check your email for an eight-digit code. It expires in ten
+                    minutes.
+                  </p>
+                  <input
+                    className="rounded bg-slate-800 p-3 text-white"
+                    aria-label="Email code"
+                    name="code"
+                    required
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{8}"
+                    placeholder="Verification code"
+                  />
+                </>
+              )}
+              {(!verify || sent) && (
+                <input
+                  className="rounded bg-slate-800 p-3 text-white"
+                  aria-label="Password"
+                  name="password"
+                  type="password"
+                  minLength={15}
+                  maxLength={256}
+                  autoComplete={verify ? "new-password" : "current-password"}
+                  required
+                  placeholder={
+                    verify ? "New password · 15+ characters" : "Password"
+                  }
+                />
+              )}
+            </>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <button
+            disabled={pending}
+            className="rounded bg-teal-700 p-3 text-white"
+          >
+            {pending ? "Working…" : verify && !sent ? "Email me a code" : label}
+          </button>
+          {!logout && (
+            <div className="flex gap-4">
+              {Object.entries({
+                login: "Sign in",
+                register: "Create account",
+                reset: "Forgot password?",
+              })
+                .filter(([key]) => key !== operation)
+                .map(([key, text]) => (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    key={key}
+                    onClick={() => {
+                      mode(key);
+                      stage(false);
+                      fail("");
+                    }}
+                  >
+                    {text}
+                  </button>
+                ))}
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => dialog.current?.close()}
+          >
+            Cancel
+          </button>
+        </form>
+      </dialog>
+    </>
+  );
+}
 type Prompt = { game: Game; target?: Build; label: string };
 type Command =
   | { action: "refresh" | "snapshot" }
@@ -323,7 +497,11 @@ export function Preview() {
               Library
             </button>
           </nav>
-          <span className="profile">Developer preview</span>
+          {snapshot.connect ? (
+            <Account snapshot={snapshot} update={set} />
+          ) : (
+            <span className="profile">Developer preview</span>
+          )}
         </div>
       </header>
       <main className="frame">
