@@ -48,6 +48,9 @@ it("launches locally even with a stalled host request and ignores its late respo
     )
     .mockResolvedValue({});
   click("Host online");
+  expect(screen.getByRole("status").textContent).toContain(
+    "Contacting MG Connect",
+  );
   click("Play");
   expect(send).toHaveBeenCalledWith(
     { action: "play", id: "dans-grove" },
@@ -66,6 +69,9 @@ it("distinguishes service failure from expired sign-in and offers local launch",
     .mockResolvedValueOnce({ status: "expired" });
   click("Host online");
   await screen.findByText("Retry");
+  expect(screen.getByRole("status").textContent).toContain(
+    "MG Connect is unavailable.",
+  );
   click("Retry");
   await screen.findByText(/session has expired/);
   click("Play locally");
@@ -95,8 +101,14 @@ it("offers only local play without a configured service", () => {
 });
 it("restores sign-out from native session state after a card remount", async () => {
   const send = card("dans-grove", true);
+  expect(screen.getByText("Signed in to MG Connect")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Sign out of MG Connect" }).textContent,
+  ).toContain("Sign out");
   click("Pilot settings");
-  expect(screen.queryByText("Sign out of MG Connect")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Sign out of MG Connect" }),
+  ).toBeNull();
   click("Done");
   click("Play");
   expect(send).toHaveBeenCalled();
@@ -125,3 +137,36 @@ it("cancels an in-flight host request when leaving the front of the card", async
     },
   });
 });
+
+it.each([
+  ["Create account", "register"],
+  ["Forgot password?", "reset"],
+])(
+  "keeps %s keyboard accessible through verification and Escape",
+  async (link, operation) => {
+    card();
+    vi.mocked(invoke)
+      .mockResolvedValueOnce({ status: "login" })
+      .mockResolvedValueOnce({ status: "sent" });
+    click("Host online");
+    expect(await screen.findByLabelText("Email")).toBe(document.activeElement);
+    click(link);
+    const email = screen.getByLabelText("Email");
+    expect(document.activeElement).toBe(email);
+    fireEvent.change(email, { target: { value: "player@example.com" } });
+    click("Email me a code");
+    const code = await screen.findByLabelText("Verification code");
+    expect(document.activeElement).toBe(code);
+    expect(vi.mocked(invoke)).toHaveBeenLastCalledWith("dispatch", {
+      request: expect.objectContaining({
+        operation,
+        email: "player@example.com",
+      }),
+    });
+    expect(email.hasAttribute("readonly")).toBe(true);
+    expect(screen.getByLabelText("New password")).toBeTruthy();
+    fireEvent.keyDown(code, { key: "Escape" });
+    expect(screen.queryByLabelText("Email")).toBeNull();
+    expect(screen.getByRole("button", { name: "Host online" })).toBeTruthy();
+  },
+);

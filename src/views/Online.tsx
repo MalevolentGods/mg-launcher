@@ -1,6 +1,30 @@
 import { useEffect, useRef, useState, useImperativeHandle } from "react";
+import {
+  Check,
+  CircleCheck,
+  Info,
+  LoaderCircle,
+  LogIn,
+  LogOut,
+  Mail,
+  MailCheck,
+  Play,
+  RadioTower,
+  RotateCcw,
+  TriangleAlert,
+  UserRound,
+  Users,
+  X,
+} from "lucide-react";
 import { online, type OnlineAction } from "../bridge/live";
 import { Button } from "../components/ui/button";
+
+const fieldStyle =
+  "min-w-0 rounded-lg border border-white/20 bg-black/25 px-3 py-2.5 text-left text-[13px] placeholder:text-slate-400 read-only:bg-white/5 read-only:text-slate-300";
+const secondaryStyle = "h-9 gap-1.5 bg-white/5 px-3 text-[13px]";
+const footer =
+  "mt-0.5 flex flex-wrap items-center justify-center gap-2 border-t border-white/10 pt-3";
+type Notice = { text: string; warning: boolean };
 
 export function Online({
   local,
@@ -15,7 +39,7 @@ export function Online({
   const [mode, setMode] = useState<"login" | "register" | "reset" | null>(null);
   const [sent, setSent] = useState(false);
   const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<Notice | null>(null);
   const [retry, setRetry] = useState<"host" | "join" | null>(null);
   function cancel() {
     const ticket = current.current;
@@ -27,7 +51,7 @@ export function Online({
     setMode(null);
     setSent(false);
     setPending(false);
-    setMessage("");
+    setMessage(null);
     setRetry(null);
   }
   useEffect(() => {
@@ -37,7 +61,7 @@ export function Online({
   async function run(op: OnlineAction, form?: FormData) {
     cancel();
     const id = (current.current = crypto.randomUUID());
-    setMessage("");
+    setMessage(null);
     setRetry(null);
     setPending(true);
     try {
@@ -59,7 +83,10 @@ export function Online({
           setMode("login");
           setSent(false);
           if (result.status === "expired")
-            setMessage("Your session has expired. Sign in again to host.");
+            setMessage({
+              text: "Your session has expired. Sign in again to host.",
+              warning: true,
+            });
           break;
         case "sent":
           setSent(true);
@@ -69,17 +96,19 @@ export function Online({
           setSent(false);
           break;
         case "started":
-          setMessage(
-            "Open Party (P) in your grove to " +
+          setMessage({
+            warning: false,
+            text:
+              "Open Party (P) in your grove to " +
               (op === "host"
                 ? "host and copy your invite."
                 : "enter your invite code."),
-          );
+          });
           break;
       }
     } catch (e) {
       if (current.current !== id) return;
-      setMessage(String(e));
+      setMessage({ text: String(e), warning: true });
       if (op === "host" || op === "join") setRetry(op);
     } finally {
       if (current.current === id) {
@@ -88,20 +117,33 @@ export function Online({
       }
     }
   }
+  const HeadingIcon = sent ? MailCheck : UserRound;
+  const SubmitIcon = mode === "login" ? LogIn : sent ? Check : Mail;
+  const MessageIcon = message?.warning ? TriangleAlert : Info;
   return (
     <section
       aria-label="Optional online play"
-      className="grid gap-2 text-sm"
+      className="grid grid-cols-1 gap-2.5 text-center text-sm"
       onKeyDown={(e) => {
         if (e.key === "Escape") close();
       }}
     >
       {!mode && !pending && (
         <div className="flex flex-wrap justify-center gap-2">
-          <Button variant="outline" onClick={() => run("host")}>
+          <Button
+            variant="outline"
+            className="gap-1.5 px-3.5"
+            onClick={() => run("host")}
+          >
+            <RadioTower size={16} />
             Host online
           </Button>
-          <Button variant="outline" onClick={() => run("join")}>
+          <Button
+            variant="outline"
+            className="gap-1.5 px-3.5"
+            onClick={() => run("join")}
+          >
+            <Users size={16} />
             Join online
           </Button>
         </div>
@@ -109,18 +151,27 @@ export function Online({
       {mode && (
         <form
           key={mode}
-          className="grid gap-2"
+          className="grid grid-cols-1 gap-2.5"
           onSubmit={(e) => {
             e.preventDefault();
             void run(mode, new FormData(e.currentTarget));
           }}
         >
-          <p>
-            Sign in to host a Dan’s Grove match. Local play and joining by
-            invite need no account.
+          <div className="flex items-center justify-center gap-2 text-[15px] font-bold">
+            <HeadingIcon size={18} className="text-primary" /> MG Connect
+          </div>
+          <p className="text-[13px] text-balance text-slate-300">
+            {sent
+              ? "Enter the eight-digit code from your email. It expires in ten minutes."
+              : mode === "login"
+                ? "Sign in to host a match. You can play locally or join by invite without an account."
+                : mode === "register"
+                  ? "Enter your email to create an account."
+                  : "Enter your email to reset your password."}
           </p>
           <input
-            className="rounded bg-zinc-800 p-2"
+            className={fieldStyle}
+            autoFocus
             name="email"
             type="email"
             aria-label="Email"
@@ -130,35 +181,33 @@ export function Online({
             autoComplete="email"
           />
           {sent && (
-            <>
-              <p>
-                Check your email for an eight-digit code. It expires in ten
-                minutes.
-              </p>
-              <input
-                className="rounded bg-zinc-800 p-2"
-                name="code"
-                aria-label="Verification code"
-                pattern="[0-9]{8}"
-                placeholder="Email code"
-                required
-              />
-            </>
+            <input
+              className={fieldStyle}
+              autoFocus
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              name="code"
+              aria-label="Verification code"
+              pattern="[0-9]{8}"
+              placeholder="Email code"
+              required
+            />
           )}
           {(sent || mode === "login") && (
             <input
-              className="rounded bg-zinc-800 p-2"
+              className={fieldStyle}
               name="password"
               type="password"
               required
               minLength={15}
               maxLength={256}
               autoComplete={sent ? "new-password" : "current-password"}
-              aria-label="Password"
+              aria-label={sent ? "New password" : "Password"}
               placeholder={sent ? "New password · 15+ characters" : "Password"}
             />
           )}
           <Button type="submit" disabled={pending}>
+            <SubmitIcon size={16} />
             {mode === "login"
               ? "Sign in"
               : sent
@@ -166,12 +215,13 @@ export function Online({
                 : "Email me a code"}
           </Button>
           {!pending && (
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap justify-center gap-x-4 gap-y-1">
               {(["login", "register", "reset"] as const)
                 .filter((k) => k !== mode)
                 .map((k) => (
                   <button
                     type="button"
+                    className="py-1 text-xs font-semibold text-primary underline underline-offset-3 hover:text-white"
                     key={k}
                     onClick={() => {
                       close();
@@ -189,37 +239,68 @@ export function Online({
           )}
         </form>
       )}
-      {pending && <p role="status">Contacting MG Connect…</p>}
-      {message && <p role="status">{message}</p>}
+      {pending && (
+        <p
+          role="status"
+          className="flex items-center justify-center gap-2 text-[13px] text-slate-300"
+        >
+          <LoaderCircle size={16} className="motion-safe:animate-spin" />
+          Contacting MG Connect…
+        </p>
+      )}
+      {message && (
+        <p
+          role="status"
+          className={`flex items-center justify-center gap-2 rounded-lg border p-2.5 text-[13px] wrap-anywhere ${message.warning ? "border-amber-300/20 bg-amber-500/10 text-amber-200" : "border-white/10 bg-white/5 text-slate-200"}`}
+        >
+          <MessageIcon size={16} className="shrink-0" />
+          {message.text}
+        </p>
+      )}
       {retry && (
-        <Button variant="outline" onClick={() => run(retry)}>
+        <Button
+          variant="outline"
+          className="justify-self-center"
+          onClick={() => run(retry)}
+        >
+          <RotateCcw size={16} />
           Retry
         </Button>
       )}
       {(mode || pending || retry) && (
-        <div className="flex gap-3">
-          <button onClick={close}>Cancel</button>
-          <button
+        <div className={footer}>
+          <Button variant="outline" className={secondaryStyle} onClick={close}>
+            <X size={14} /> Cancel
+          </Button>
+          <Button
+            variant="outline"
+            className={secondaryStyle}
             onClick={() => {
               void local();
             }}
           >
-            Play locally
-          </button>
+            <Play size={14} /> Play locally
+          </Button>
         </div>
       )}
       {signed && !mode && (
-        <>
-          <p>Signed in to MG Connect.</p>
-          <button
+        <div className={footer}>
+          <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-300">
+            <CircleCheck size={16} className="text-primary" /> Signed in to MG
+            Connect
+          </p>
+          <Button
+            variant="outline"
+            className="h-8 gap-1.5 bg-white/5 px-2 text-xs"
+            aria-label="Sign out of MG Connect"
             onClick={() => {
               close();
               void run("logout");
             }}
           >
-            Sign out of MG Connect
-          </button>
-        </>
+            <LogOut size={14} /> Sign out
+          </Button>
+        </div>
       )}
     </section>
   );
