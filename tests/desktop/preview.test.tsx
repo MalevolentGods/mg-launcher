@@ -74,6 +74,29 @@ function backend(
       return {};
     });
 }
+it("shows an automatic update error on its game until the next successful check", async () => {
+  const user = userEvent.setup();
+  const message = "Automatic update deferred. Destination occupied.";
+  let note: string | undefined = message;
+  backend(() => ({
+    games: [
+      {
+        id: "heavy-ordnance",
+        title: "Heavy Ordnance",
+        installed: "v0.2.0",
+        versions: [],
+        policy: { auto: true, pin: false },
+        note,
+      },
+    ],
+  }));
+  render(<App />);
+  expect(await screen.findByText(message)).toBeVisible();
+  note = undefined;
+  await user.click(screen.getByText("Refresh catalog"));
+  expect(screen.queryByText(message)).toBeNull();
+});
+
 it("keeps prerelease choice separate from install consent and version selection", async () => {
   const user = userEvent.setup();
   const game = {

@@ -1,7 +1,7 @@
 [tool.commitizen]
 name = "cz_conventional_commits"
 # The patch counter is the preview number for this 0.1.0 train.
-version = "0.1.7"
+version = "0.1.8"
 tag_format = "v$major.$minor.0-preview.$patch"
 bump_message = "chore(release): advance preview counter to $new_version"
 pre_bump_hooks = ["python3 distribution/preview/bump.py"]

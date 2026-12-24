@@ -591,3 +591,358 @@ async fn batch_outcomes_survive_recent_history_truncation() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "uses locally archived signed packages in disposable profiles"]
+async fn extra_folder_blocks_removal_and_update_before_commit() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut lib = seed(tmp.path())?;
+    lib.rehearsal = Some(Default::default());
+    let id = "heavy-ordnance";
+    let old = select(id, 1)?;
+    lib.run_job(submit(&lib, &old)?).await?;
+    let extra = lib.root.join(&old.digest).join("empty-cache");
+    fs::create_dir(&extra)?;
+    let err = lib
+        .handle(Request::Uninstall {
+            id: id.into(),
+            tag: old.tag.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("empty-cache"));
+    let update = submit(&lib, &select(id, 0)?)?;
+    let op = update.id.clone();
+    let err = lib.run_job(update).await.unwrap_err();
+    assert!(err.to_string().contains("empty-cache"));
+    action(&lib, &op, "cancel")?;
+    drop(lib);
+
+    let lib = Library::new(tmp.path().into())?;
+    let db = lib.db.try_lock()?;
+    assert_eq!(current(&db, id)?, Some(old.tag));
+    assert!(extra.is_dir());
+    assert!(!db.prepare("SELECT 1 FROM mg_game_cleanup")?.exists([])?);
+    assert!(
+        db.prepare("SELECT 1 FROM mg_saved WHERE digest=?")?
+            .exists([old.digest])?
+    );
+    lib.check(&installed(&db, id)?.unwrap())?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "uses locally archived signed game packages"]
+async fn restart_finishes_stranded_uninstall_and_preserves_extra_folders() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut lib = seed(tmp.path())?;
+    lib.rehearsal = Some(Default::default());
+    let id = "heavy-ordnance";
+    let old = select(id, 1)?;
+    lib.run_job(submit(&lib, &old)?).await?;
+    let path = lib.root.join(&old.digest);
+    // Interrupt just after the receipt commit to reproduce an old library.
+    lib.db.try_lock()?.execute_batch(
+        "CREATE TEMP TRIGGER stop BEFORE INSERT ON mg_cleanup_inventory
+         BEGIN SELECT RAISE(ABORT,'interrupted'); END;",
+    )?;
+    let interrupted = lib
+        .handle(Request::Uninstall {
+            id: id.into(),
+            tag: old.tag.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert!(interrupted.to_string().contains("interrupted"));
+    let extra = Path::new("empty-cache/nested");
+    fs::create_dir_all(path.join(extra))?;
+    drop(lib);
+
+    let lib = Library::new(tmp.path().into())?;
+    assert!(!path.exists());
+    let saved = lib
+        .root
+        .read_dir()?
+        .filter_map(|entry| entry.ok())
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("recovered-")
+        })
+        .unwrap()
+        .path();
+    assert!(saved.join(extra).is_dir());
+    assert!(!saved.join("inventory.json").exists());
+    let db = lib.db.try_lock()?;
+    assert!(!db.prepare("SELECT 1 FROM mg_game_cleanup")?.exists([])?);
+    assert!(
+        !db.prepare("SELECT 1 FROM mg_cleanup_inventory")?
+            .exists([])?
+    );
+    assert_eq!(
+        queue::Queue::Live(&db).snapshot()?.last().unwrap()["phase"],
+        "complete"
+    );
+    assert_eq!(old.plan(&db, &lib.root)?.action, "install");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "uses locally archived signed packages in disposable profiles"]
+async fn failed_plugin_verify_and_repair_refresh_cached_conflicts() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let mut lib = Library::new(root.join("Library/Application Support/test/developer-v1"))?;
+    lib.rehearsal = Some(Default::default());
+    let lib = Arc::new(lib);
+    plugins::dispatch(&lib, plugins::Action::Snapshot {}).await?;
+    let raw = include_bytes!("../../../../tests/fixtures/plugins-signed.json");
+    plugins::update_feed(&*lib.db.try_lock()?, raw.to_vec())?;
+    let product = |view: Value| {
+        view["products"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == "plugins:lattice")
+            .unwrap()
+            .clone()
+    };
+    let before = product(lib.catalog_snapshot().await);
+    let r = &before["details"]["versions"][2];
+    let s = Selection {
+        product: "plugins:lattice".into(),
+        tag: r["tag"].as_str().unwrap().into(),
+        digest: r["digest"].as_str().unwrap().into(),
+        automatic: false,
+        batch: false,
+    };
+    lib.run_job(submit(&lib, &s)?).await?;
+    let installed = product(lib.catalog_snapshot().await);
+    let dest = Path::new(installed["details"]["path"].as_str().unwrap());
+    assert!(dest.starts_with(&root));
+    let extra = dest.join("unexpected");
+    let maintain = |action| {
+        lib.maintain(
+            s.product.clone(),
+            action,
+            s.digest.clone(),
+            installed["review"].as_str().unwrap().into(),
+        )
+    };
+    for (action, missing_record) in [
+        (maintenance::Action::Verify, false),
+        (maintenance::Action::Repair, false),
+        (maintenance::Action::Repair, true),
+    ] {
+        // Modify only the temporary installation after warming the cache.
+        assert_eq!(
+            product(lib.catalog_snapshot().await)["details"]["conflict"],
+            ""
+        );
+        fs::write(&extra, b"external change")?;
+        if missing_record {
+            // Repair can also fail before its worker starts.
+            lib.db
+                .try_lock()?
+                .execute("DELETE FROM mg_saved WHERE product=?", [&s.product])?;
+        }
+        assert!(maintain(action).await.is_err());
+        let now = product(lib.catalog_snapshot().await);
+        assert!(
+            now["details"]["conflict"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        );
+        assert!(
+            !now["actions"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("uninstall"))
+        );
+        assert_eq!(fs::read(&extra)?, b"external change");
+        fs::remove_file(&extra)?;
+        maintain(maintenance::Action::Verify).await?;
+    }
+    assert_eq!(
+        product(lib.catalog_snapshot().await)["details"]["conflict"],
+        ""
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "uses locally archived signed packages in disposable profiles"]
+async fn resumed_schema_two_downgrade_pins_despite_switch_label() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let id = "heavy-ordnance";
+    let mut lib = seed(tmp.path())?;
+    lib.rehearsal = Some(Default::default());
+    let older = select(id, 1)?;
+    let newer = select(id, 0)?;
+    lib.run_job(submit(&lib, &newer)?).await?;
+    let job = submit(&lib, &older)?;
+    {
+        let db = lib.db.try_lock()?;
+        // Recreate a schema 2 authorization, which used "switch" for both
+        // upgrade and downgrade. Exercise the real migration and resume.
+        let mut legacy = older.plan(&db, &lib.root)?;
+        assert_eq!(legacy.action, "rollback");
+        legacy.action = "switch".into();
+        let expires = db.query_row(
+            "SELECT expires FROM mg_jobs WHERE operation=?",
+            [&job.id],
+            |r| r.get(0),
+        )?;
+        let seal = binding(&db, &older, &legacy, expires)?;
+        db.execute(
+            "UPDATE mg_jobs SET binding=? WHERE operation=?",
+            params![seal, job.id],
+        )?;
+        db.execute(
+            "UPDATE mg_operations SET action='switch' WHERE id=?",
+            [&job.id],
+        )?;
+        db.execute_batch("DROP TABLE mg_cleanup_inventory;DROP TABLE mg_game_policy;DROP TABLE mg_saved;DROP TABLE mg_preferences;DROP TABLE mg_feeds;UPDATE mg_schema SET version=2;")?;
+    }
+    drop(lib);
+    let mut lib = Library::new(tmp.path().into())?;
+    lib.rehearsal = Some(Default::default());
+    lib.handle(Request::GameSetting {
+        id: id.into(),
+        setting: GameSetting::Auto,
+        enabled: true,
+    })
+    .await?;
+    let resumed = action(&lib, &job.id, "resume")?.unwrap();
+    assert_eq!(
+        resumed.resolve(&*lib.db.try_lock()?, &lib.root)?.1.action,
+        "rollback"
+    );
+    lib.run_job(resumed).await?;
+    let db = lib.db.try_lock()?;
+    assert_eq!(current(&db, id)?, Some(older.tag));
+    let policy = games::policy(&db, id)?;
+    let offer = games::automatic(&db, verify(GAMES)?.game(id)?)?;
+    assert!(policy.pin && policy.auto && offer.is_none());
+    Ok(())
+}
+
+#[test]
+fn automatic_uses_authenticated_receipt_when_installed_tag_disappears() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let id = "heavy-ordnance";
+    let lib = seed(tmp.path())?;
+    let older = select(id, 1)?;
+    let newer = select(id, 0)?;
+    let db = lib.db.try_lock()?;
+    db.execute(
+        "INSERT INTO installed VALUES(?,?,?)",
+        params![id, older.tag, GAMES],
+    )?;
+    games::set_policy(&db, id, GameSetting::Auto, true)?;
+    let mut game = verify(GAMES)?
+        .games
+        .into_iter()
+        .find(|g| g.id == id)
+        .unwrap();
+    assert_eq!(games::automatic(&db, &game)?.unwrap().tag, newer.tag);
+    // Model a new catalog dropping the installed tag. Keep the authenticated
+    // installation and the compatible update from the original input.
+    game.versions.retain(|r| r.tag != older.tag);
+    assert_eq!(game.versions.len(), 1);
+    assert_eq!(installed(&db, id)?.unwrap().archive_sha256, older.digest);
+    assert_eq!(games::automatic(&db, &game)?.unwrap().tag, newer.tag);
+    game.versions[0].beta = true;
+    assert!(games::automatic(&db, &game)?.is_none());
+    game.versions[0].beta = false;
+    db.execute("UPDATE installed SET receipt=x'00'", [])?;
+    assert!(games::automatic(&db, &game).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn automatic_reports_errors_per_game_and_skips_declined_builds_quietly() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Arc::new(seed(tmp.path())?);
+    let id = "heavy-ordnance";
+    let old = select(id, 1)?;
+    let next = select(id, 0)?;
+    {
+        let db = lib.db.try_lock()?;
+        db.execute(
+            "INSERT INTO installed VALUES(?,?,?)",
+            params![id, old.tag, GAMES],
+        )?;
+        games::set_policy(&db, id, GameSetting::Auto, true)?;
+    }
+    fs::create_dir(lib.root.join(&next.digest))?;
+    lib.schedule_game_updates().await?;
+    let snapshot = lib.catalog_snapshot().await;
+    let row = snapshot["products"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == next.product)
+        .unwrap();
+    assert!(
+        row["details"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("game folder")
+    );
+    assert!(snapshot["feeds"][0]["warning"].is_null());
+    lib.maintain(
+        next.product.clone(),
+        maintenance::Action::Decline,
+        next.digest.clone(),
+        row["review"].as_str().unwrap().into(),
+    )
+    .await?;
+    assert!(lib.changes.lock().await.game_notes.is_empty());
+    lib.schedule_game_updates().await?;
+    assert!(lib.changes.lock().await.game_notes.is_empty());
+    assert_eq!(lib.catalog_snapshot().await["operations"], json!([]));
+    lib.maintain(
+        next.product.clone(),
+        maintenance::Action::Reapprove,
+        next.digest.clone(),
+        row["review"].as_str().unwrap().into(),
+    )
+    .await?;
+    fs::remove_dir(lib.root.join(&next.digest))?;
+    let job = submit(&lib, &next)?;
+    lib.schedule_game_updates().await?;
+    assert!(lib.changes.lock().await.game_notes.is_empty());
+    let operations = lib.catalog_snapshot().await["operations"].clone();
+    assert_eq!(operations.as_array().unwrap().len(), 1);
+    assert_eq!(operations[0]["id"], job.id);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "uses locally archived signed packages in disposable profiles"]
+async fn online_rollback_pins_across_restart() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let id = "heavy-ordnance";
+    let mut lib = seed(tmp.path())?;
+    lib.rehearsal = Some(Default::default());
+    let older = select(id, 1)?;
+    let newer = select(id, 0)?;
+    lib.run_job(submit(&lib, &newer)?).await?;
+    lib.handle(Request::GameSetting {
+        id: id.into(),
+        setting: GameSetting::Auto,
+        enabled: true,
+    })
+    .await?;
+    lib.run_job(submit(&lib, &older)?).await?;
+    drop(lib);
+    let lib = Library::new(tmp.path().into())?;
+    let db = lib.db.try_lock()?;
+    assert_eq!(current(&db, id)?, Some(older.tag));
+    let p = games::policy(&db, id)?;
+    assert!(p.auto && p.pin);
+    assert!(games::automatic(&db, verify(GAMES)?.game(id)?)?.is_none());
+    Ok(())
+}

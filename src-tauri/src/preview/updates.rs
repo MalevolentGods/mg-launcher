@@ -54,13 +54,12 @@ fn accepted(raw: &[u8], offer: &str, client: &Updater) -> Result<tauri_plugin_up
 
 async fn preflight(library: &Library) -> Result<()> {
     let db = library.db.lock().await;
-    if db
-        .prepare(
-            "SELECT 1 FROM mg_game_cleanup
-        UNION ALL SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON j.operation=o.id
-        WHERE o.phase='prepared' AND (j.state IS NULL OR j.state='replacing')",
-        )?
-        .exists([])?
+    // Live maintenance and replacements can have journals too. Use the
+    // same distinction as Downloads, then wait for active readers below.
+    if manager::queue::Queue::Live(&db)
+        .snapshot()?
+        .iter()
+        .any(|op| op["phase"] == "recovering")
     {
         return Err("Complete recovery before updating the launcher.".into());
     }
@@ -177,6 +176,64 @@ mod tests {
             .is_err()
         );
         assert!(serde_json::from_value::<Action>(json!({"action":"updateLauncher"})).is_err());
+    }
+
+    #[tokio::test]
+    async fn activation_waits_for_live_work_and_rechecks_for_recovery() -> Result<()> {
+        for (action, interrupted) in [
+            ("verify", false),
+            ("repair", false),
+            ("restore", false),
+            ("update", false),
+            ("update", true),
+        ] {
+            let tmp = tempfile::tempdir()?;
+            let lib = Library::new(tmp.path().into())?;
+            let reader = lib.barrier.read().await;
+            let id = {
+                let db = lib.db.lock().await;
+                let tx = db.unchecked_transaction()?;
+                let id = manager::queue::begin(&tx, "games:test", "Test", action)?;
+                tx.execute("UPDATE mg_operations SET guidance=NULL WHERE id=?", [&id])?;
+                if action == "update" {
+                    tx.execute("INSERT INTO mg_jobs(operation,request,selection,binding,expires,state,total)
+                        VALUES(?,'req','{}','x',1,'replacing',4)", [&id])?;
+                }
+                if matches!(action, "restore" | "update") {
+                    tx.execute(
+                        "INSERT INTO mg_game_cleanup VALUES('test',?,'v1',x'01','1','1')",
+                        [&id],
+                    )?;
+                }
+                tx.commit()?;
+                id
+            };
+            let finish = async {
+                // The waiting writer must prevent new work before we finish.
+                assert!(lib.barrier.try_read().is_err());
+                let db = lib.db.lock().await;
+                let tx = db.unchecked_transaction()?;
+                if interrupted {
+                    tx.execute(
+                        "UPDATE mg_operations SET guidance='Interrupted' WHERE id=?",
+                        [&id],
+                    )?;
+                } else {
+                    tx.execute("DELETE FROM mg_game_cleanup WHERE operation=?", [&id])?;
+                    manager::queue::finish(&tx, &id, true)?;
+                }
+                tx.commit()?;
+                drop(reader);
+                Result::Ok(())
+            };
+            let (result, finished) = tokio::join!(biased; quiesce(&lib), finish);
+            finished?;
+            assert_eq!(result.is_err(), interrupted, "{action}");
+            if interrupted {
+                assert!(preflight(&lib).await.is_err());
+            }
+        }
+        Ok(())
     }
 
     #[tokio::test]
