@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
-import { sha, vectors } from "./catalog.ts";
+import { config, controls, markers, blocked, exclude } from "./isolation.ts";
+import { sha } from "./catalog.ts";
 const win = process.platform === "win32";
 const ext = win ? ".exe" : "";
 const app = "artifacts/desktop/MG Launcher Fixtures";
@@ -11,43 +12,6 @@ const fixture = readFileSync(
 const shell = readFileSync("src-tauri/target/release/mg-launcher" + ext);
 const helperPath = "src-tauri/target/release/vst3-helper" + ext;
 const helper = readFileSync(helperPath);
-const config = JSON.parse(
-  readFileSync("src-tauri/tauri.fixtures.conf.json", "utf8"),
-);
-const { catalogKey, root } = vectors();
-const controls = [
-  "MG_DESKTOP_TEST_ID",
-  "MG_DESKTOP_PHASE",
-  "MGTEST PASS",
-  "MGSHOT ",
-  "MGSTART ",
-  "window.mgCaptured=true",
-  "MG_PHASE",
-];
-const markers = [
-  config.identifier,
-  catalogKey,
-  "fixture_launcher",
-  "127.0.0.1:1432",
-];
-const blocked = [
-  ...controls,
-  ...markers,
-  config.plugins.updater.pubkey,
-  Buffer.from(config.plugins.updater.pubkey, "base64")
-    .toString()
-    .split("\n")[1],
-  ...root.products.flatMap((p) => [p.id, ...p.keys.map((k) => k.publicKey)]),
-  "4oqJcHUzMr1y/vQT5rCy7xtKrdp6osFB8jNxKmh2s1E=",
-  "1O7Bhp+xuKToF1Fq1akxVXy1aAXD6xbo86gD1kffeGk=",
-];
-function exclude(bytes: Buffer, values: string[]) {
-  for (const value of values)
-    assert.ok(
-      !bytes.includes(value) && !bytes.includes(Buffer.from(value, "utf16le")),
-      "found isolated marker " + value,
-    );
-}
 for (const marker of markers)
   assert.ok(fixture.includes(marker), "missing positive control " + marker);
 exclude(fixture, controls);

@@ -40,8 +40,21 @@ impl Profile {
 #[test]
 fn isolated_only() {
     assert!(Profile::new("live").is_err());
+    let live: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.preview.conf.json")).unwrap();
+    assert!(Profile::new(live["identifier"].as_str().unwrap()).is_err());
     let tmp = tempfile::tempdir().unwrap();
     let p = Profile(tmp.path().to_owned());
+    let other = tempfile::tempdir().unwrap();
+    let library = other.path().join("developer-v1");
+    std::fs::create_dir(&library).unwrap();
+    assert!(!p.allows(&library, KEY));
+    #[cfg(unix)]
+    {
+        let link = p.root().join("link");
+        std::os::unix::fs::symlink(&library, &link).unwrap();
+        assert!(!p.allows(&link, KEY));
+    }
     assert!(p.allows(p.root(), KEY));
     assert!(!p.allows(p.root(), "other"));
     assert!(!p.allows(p.root().parent().unwrap(), KEY));

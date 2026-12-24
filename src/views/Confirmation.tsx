@@ -78,16 +78,13 @@ export function Confirmation({
             : []),
           ["Download", size(quote.bytes)],
           ["Peak disk space", size(quote.peak)],
-          [
-            "Test location",
-            quote.destinations?.join("\n") ?? quote.destination,
-          ],
+          ["Location", quote.destinations?.join("\n") ?? quote.destination],
           [
             "Permissions",
             quote.elevation === false
               ? "Current user · No administrator access"
               : quote.elevation === true
-                ? "Administrator access required. Cannot confirm in this test profile."
+                ? "Administrator access required. Cannot confirm this action."
                 : "Permissions unavailable. Cannot confirm this action.",
           ],
         ].map(([label, value]) => (
@@ -125,9 +122,14 @@ export function ReviewDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const el = dialog.current!;
+    const trigger = document.activeElement;
     el.showModal?.();
     el.querySelector("button")?.focus();
-    return () => el.close?.();
+    return () => {
+      el.close?.();
+      if (trigger instanceof HTMLElement && trigger.isConnected)
+        trigger.focus();
+    };
   }, []);
   return (
     <dialog

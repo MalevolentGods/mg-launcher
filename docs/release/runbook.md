@@ -1,8 +1,10 @@
 # Release and recovery runbook
 
-> The [developer preview](developer-preview.md) has a separate live game catalog. The fixture and production qualification notes below apply to the original release path.
+For the distributed launcher use the [release procedure](developer-preview.md) and [user guide](../user-guide.md). The existing preview tag, application ID, bundle path and updater keys remain in use. Before publishing, compare fresh and upgraded installations on macOS and Windows. Check the four pages, product actions, preserved preferences, next signed offer and a single installed copy after restart. Stop on any discrepancy.
 
-Only isolated rehearsal is enabled. See the [pilot register](pilots.md) for
+## Isolated publisher
+
+The following checks exercise disposable packages. See the [pilot register](pilots.md) for
 the missing identities and approvals. The local publisher supports `rehearse` and
 `export-fixture`. Both use synthetic inputs and have no deployment credentials.
 
@@ -83,7 +85,7 @@ suitable for deployment.
 
 ## Support
 
-Follow [safe retry and rollback](../user-guide.md) and the
+Follow [safe retry and rollback](../fixture-guide.md) and the
 [evidence rules](evidence.md). Record product and component IDs, operation
 ID, version, phase, safe reason code and relative report path. Exclude user
 paths, credentials, DAW output, projects, signed URLs and profile databases.

@@ -2,9 +2,77 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { Preview } from "../../src/Preview";
+import type { Game, Plugin } from "../../src/bridge/models";
+import type { Event } from "../../src/bridge/client";
+import { App } from "../../src/App";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
+function backend(
+  data: () => { games?: Partial<Game>[]; plugins?: Partial<Plugin>[] },
+  offline = false,
+) {
+  let channel: { onmessage: (event: Event) => void };
+  let revision = 0;
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (name, args) => {
+      if (name === "subscribe") {
+        channel = (args as { channel: typeof channel }).channel;
+        return;
+      }
+      const { request: r } = args as {
+        request: { action?: string; command?: string };
+      };
+      if (r.action === "checkLauncher")
+        return { current: "test", update: null };
+      if (r.action === "refresh" && offline)
+        throw new Error("Network unavailable");
+      if (r.command === "catalogSnapshot") {
+        const { games = [], plugins = [] } = data();
+        return {
+          revision,
+          feeds: [{ source: "games", status: "cached", sequence: "1" }],
+          operations: [],
+          products: [...games, ...plugins].map((details) => {
+            const plugin = "state" in details,
+              source = plugin ? "plugins" : "games";
+            return {
+              source,
+              id: source + ":" + details.id,
+              review: "signed",
+              name: details.title,
+              installed: details.installed ?? null,
+              details,
+              actions: details.installed ? ["launch", "uninstall"] : [],
+              releases: details.versions?.map((v) => ({
+                version: v.tag,
+                action:
+                  plugin && details.adopt === v.digest
+                    ? "adopt"
+                    : details.installed
+                      ? "update"
+                      : "install",
+                reason: null,
+              })),
+            };
+          }),
+        };
+      }
+      if (
+        r.action === "refresh" ||
+        r.action === "opt" ||
+        r.command === "enqueue"
+      ) {
+        revision++;
+        channel.onmessage({
+          kind: "libraryChanged",
+          sequence: revision,
+          revision,
+        });
+      }
+      return {};
+    });
+}
 it("keeps prerelease choice separate from install consent and version selection", async () => {
   const user = userEvent.setup();
   const game = {
@@ -20,50 +88,39 @@ it("keeps prerelease choice separate from install consent and version selection"
       disk: 500,
     })),
   };
-  const snapshot = { sequence: 1, games: [game] };
   const call = vi.mocked(invoke);
-  call.mockResolvedValue(snapshot);
-  const { container } = render(<Preview />);
-  // jsdom exposes the element but omits the native modal methods.
-  const modal = container.querySelector("dialog")!;
-  modal.showModal = () => {
-    modal.open = true;
-  };
-  modal.close = () => {
-    modal.open = false;
-  };
+  let installed: string | null = null,
+    enabled = false;
+  backend(() => ({ games: [{ ...game, enabled, installed }] }));
+  render(<App />);
   expect(await screen.findByText("Prerelease only")).toBeInTheDocument();
   expect(screen.queryByText("Install")).toBeNull();
-  call.mockResolvedValueOnce({
-    ...snapshot,
-    games: [{ ...game, enabled: true }],
-  });
+  enabled = true;
   await user.click(screen.getByText("Enable prereleases"));
-  expect(call).toHaveBeenLastCalledWith("dispatch", {
+  expect(call).toHaveBeenCalledWith("dispatch", {
     request: { action: "opt", id: game.id, enabled: true },
   });
-  await user.selectOptions(screen.getByRole("combobox"), "v1.1.1");
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: /Cities version/ }),
+    "v1.1.1",
+  );
   await user.click(screen.getByText("Install"));
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByText(/Unsigned/)).toBeVisible();
   await user.click(dialog.getByText("Cancel"));
-  expect(
-    call.mock.calls.filter(
-      ([, args]) =>
-        (args as { request: { action: string } }).request.action === "install",
-    ),
-  ).toHaveLength(0);
-  await user.click(screen.getByText("Install"));
-  call.mockResolvedValueOnce({
-    ...snapshot,
-    games: [{ ...game, enabled: true, installed: "v1.1.1" }],
+  expect(call).not.toHaveBeenCalledWith("dispatch", {
+    request: expect.objectContaining({ command: "enqueue" }),
   });
+  await user.click(screen.getByText("Install"));
+  installed = "v1.1.1";
   await user.click(screen.getByText("Accept and continue"));
-  expect(call).toHaveBeenLastCalledWith("dispatch", {
+  expect(call).toHaveBeenCalledWith("dispatch", {
     request: {
-      action: "install",
+      command: "enqueue",
+      requestId: expect.any(String),
+      review: "signed",
       consent: true,
-      id: game.id,
+      product: "games:" + game.id,
       tag: "v1.1.1",
       digest: "v1.1.1",
     },
@@ -81,6 +138,8 @@ it("filters the shared catalog, explains a hold and requests consent before adop
     compatible: true,
     results: [],
     size: 1024,
+    disk: 2048,
+    approved: false,
     minimum: "15.0",
   };
   const plugin = {
@@ -88,47 +147,31 @@ it("filters the shared catalog, explains a hold and requests consent before adop
     title: "Lattice",
     genre: "Instrument",
     description: "Drums",
-    state: { active: "", beta: false },
+    state: { active: "", beta: false, auto: false, pin: false, backup: "" },
     versions: [version],
     adopt: "known",
     path: "/test/Lattice.vst3",
   };
   const call = vi.mocked(invoke);
-  call.mockReset();
-  call.mockImplementation(async (_, args) => {
-    const cmd = (args as { request: { action: string } }).request.action;
-    if (cmd.startsWith("plugin"))
-      return {
-        plugins: [
-          plugin,
-          {
-            ...plugin,
-            id: "marbls",
-            title: "MARBLS",
-            adopt: null,
-            versions: [{ ...version, compatible: false, hold: "Editor crash" }],
-          },
-        ],
-      };
-    return {
-      sequence: 1,
-      games: [{ id: "game", title: "Test game", versions: [] }],
-    };
-  });
-  const { container } = render(<Preview />);
+  backend(() => ({
+    games: [{ id: "game", title: "Test game", versions: [] }],
+    plugins: [
+      plugin,
+      {
+        ...plugin,
+        id: "marbls",
+        title: "MARBLS",
+        adopt: null,
+        versions: [{ ...version, compatible: false, hold: "Editor crash" }],
+      },
+    ],
+  }));
+  render(<App />);
   expect(await screen.findByText("Lattice")).toBeVisible();
   await user.click(screen.getByText("Plugins"));
   expect(screen.queryByText("Test game")).toBeNull();
   expect(screen.getByText("Editor crash")).toBeVisible();
   expect(screen.getByRole("button", { name: "Install" })).toBeDisabled();
-  container.querySelectorAll("dialog").forEach((modal) => {
-    modal.showModal = () => {
-      modal.open = true;
-    };
-    modal.close = () => {
-      modal.open = false;
-    };
-  });
   await user.click(screen.getByText("Adopt v0.1.5"));
   expect(screen.getByText(/Let MG Launcher manage/)).toBeVisible();
   await user.click(screen.getByText("Confirm adopt v0.1.5"));
@@ -150,10 +193,7 @@ it.each(["Windows", "macOS"])(
   async (os) => {
     const user = userEvent.setup();
     let available = false;
-    const call = vi.mocked(invoke);
-    call.mockReset();
-    call.mockImplementation(async (_, args) => {
-      const cmd = (args as { request: { action: string } }).request.action;
+    backend(() => {
       const versions = available
         ? [
             {
@@ -161,34 +201,43 @@ it.each(["Windows", "macOS"])(
               compatible: true,
               digest: "release",
               size: 400,
+              disk: 500,
+              beta: false,
+              approved: false,
               results: [],
               minimum: "11.0",
             },
           ]
         : [];
-      if (cmd.startsWith("plugin"))
-        return {
-          plugins: [
-            {
-              id: "lattice",
-              title: "Lattice",
-              os,
-              versions,
-              state: { active: "", beta: false },
-            },
-          ],
-        };
       return {
-        sequence: 1,
+        plugins: [
+          {
+            id: "lattice",
+            title: "Lattice",
+            os,
+            versions,
+            state: {
+              active: "",
+              beta: false,
+              pin: false,
+              auto: false,
+              backup: "",
+            },
+          },
+        ],
         games: [{ id: "game", title: "Test game", os, versions }],
       };
     });
-    render(<Preview />);
+    render(<App />);
     const message = "No compatible version is available for " + os + ".";
     expect(await screen.findAllByText(message)).toHaveLength(2);
     for (const card of screen.getAllByRole("article")) {
       expect(card).toHaveAttribute("data-unavailable", "true");
-      expect(within(card).queryByRole("button")).toBeNull();
+      expect(
+        within(card).queryByRole("button", {
+          name: /^Install$|Update|Restore|prereleases/,
+        }),
+      ).toBeNull();
       expect(within(card).queryByRole("checkbox")).toBeNull();
       expect(within(card).queryByRole("combobox")).toBeNull();
     }
@@ -203,23 +252,24 @@ it("keeps local actions accessible after the last release disappears", async () 
   const user = userEvent.setup();
   const shared = { os: "macOS", installed: "v1.0.0", versions: [] };
   const call = vi.mocked(invoke);
-  call.mockReset();
-  call.mockImplementation(async (_, args) => {
-    const cmd = (args as { request: { action: string } }).request.action;
-    if (cmd.startsWith("plugin"))
-      return {
-        plugins: [
-          {
-            ...shared,
-            id: "lattice",
-            title: "Lattice",
-            state: { active: "old", beta: false },
-          },
-        ],
-      };
-    return { sequence: 2, games: [{ ...shared, id: "game", title: "Game" }] };
-  });
-  render(<Preview />);
+  backend(() => ({
+    games: [{ ...shared, id: "game", title: "Game" }],
+    plugins: [
+      {
+        ...shared,
+        id: "lattice",
+        title: "Lattice",
+        state: {
+          active: "old",
+          beta: false,
+          auto: false,
+          pin: false,
+          backup: "",
+        },
+      },
+    ],
+  }));
+  render(<App />);
   await user.click(await screen.findByText("Library"));
   expect(screen.getAllByText(/Installed · v1.0.0/)).toHaveLength(2);
   expect(screen.getAllByText(/No compatible version/)).toHaveLength(2);
@@ -244,49 +294,56 @@ it("keeps local actions accessible after the last release disappears", async () 
 it("distinguishes prerelease consent and a failed refresh from missing platform support", async () => {
   const user = userEvent.setup();
   const call = vi.mocked(invoke);
-  call.mockReset();
-  call.mockImplementation(async (_, args) => {
-    const cmd = (args as { request: { action: string } }).request.action;
-    if (cmd.startsWith("plugin"))
-      return {
-        plugins: [
-          {
-            id: "lattice",
-            title: "Lattice",
-            os: "Windows",
-            versions: [
-              {
-                tag: "v1.0.0-beta",
-                compatible: true,
-                beta: true,
-                digest: "beta",
-              },
-            ],
-            state: { active: "", beta: false },
+  backend(
+    () => ({
+      plugins: [
+        {
+          id: "lattice",
+          title: "Lattice",
+          os: "Windows",
+          versions: [
+            {
+              tag: "v1.0.0-beta",
+              compatible: true,
+              beta: true,
+              digest: "beta",
+              size: 1,
+              disk: 1,
+              approved: false,
+              minimum: "11",
+              results: [],
+            },
+          ],
+          state: {
+            active: "",
+            beta: false,
+            auto: false,
+            pin: false,
+            backup: "",
           },
-        ],
-      };
-    if (cmd === "refresh") throw new Error("Network unavailable");
-    return {
-      sequence: 1,
+        },
+      ],
       games: [
         {
           id: "example",
           title: "Example",
           os: "Windows",
-          versions: [{ tag: "v1.0.0", size: 1 }],
+          versions: [
+            { tag: "v1.0.0", size: 1, disk: 1, digest: "x", beta: false },
+          ],
         },
       ],
-    };
-  });
-  render(<Preview />);
+    }),
+    true,
+  );
+  render(<App />);
   expect(
     await screen.findByText(/Showing your last verified library/),
   ).toBeVisible();
   expect(screen.queryByText(/No compatible version/)).toBeNull();
   expect(screen.getByRole("button", { name: "Install" })).toBeEnabled();
   await user.click(screen.getByText("Enable prereleases"));
-  expect(call).toHaveBeenLastCalledWith("dispatch", {
+  expect(call).toHaveBeenCalledWith("dispatch", {
     request: {
       action: "pluginSetting",
       id: "lattice",

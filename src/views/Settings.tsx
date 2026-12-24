@@ -1,4 +1,3 @@
-import { version } from "../../package.json";
 import { useState } from "react";
 import { FolderOpen, RefreshCw } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -92,7 +91,11 @@ export function Settings({
       <section className="setting">
         <div>
           <h2>Launcher update rehearsal</h2>
-          <p>Installed version {version} · Signed test data only.</p>
+          <p>
+            {data.launcherVersion &&
+              "Installed version " + data.launcherVersion + " · "}
+            Signed test data only.
+          </p>
           <p role="status">{offer?.notes || message}</p>
         </div>
         {offer ? (

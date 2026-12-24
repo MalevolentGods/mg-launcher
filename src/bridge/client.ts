@@ -1,3 +1,4 @@
+import type { CatalogSnapshot } from "./models";
 import { Channel, invoke } from "@tauri-apps/api/core";
 export type Change =
   | { type: "favorite" | "automatic"; value: boolean }
@@ -11,6 +12,7 @@ export type Selection = {
 export type Action =
   "install" | "components" | "update" | "repair" | "restore" | "uninstall";
 export type Request =
+  | { command: "catalogSnapshot" }
   | { command: "snapshot" | "openLibrary" | "refresh" | "checkLauncher" }
   | { command: "details" | "verify"; productId: string }
   | { command: "chooseRoot"; purpose: "default" | "product" }
@@ -48,7 +50,7 @@ export const request = <T>(request: Request) =>
 export function connect<T extends { revision: number }>(
   load: () => Promise<T>,
   replace: (s: T) => void,
-  apply: (e: Event) => void,
+  apply?: (e: Event) => void | boolean,
 ) {
   let sequence = 0,
     revision = -1;
@@ -58,8 +60,9 @@ export function connect<T extends { revision: number }>(
     pending = next.catch(() => {});
     return next;
   }
-  async function reload() {
+  async function reload(minimum = revision) {
     const s = await load();
+    if (s.revision < minimum) throw new Error("Stale catalog snapshot");
     revision = s.revision;
     replace(s);
   }
@@ -72,10 +75,13 @@ export function connect<T extends { revision: number }>(
     event: (e: Event) =>
       queue(async () => {
         if (e.sequence <= sequence) return;
-        if (e.sequence !== sequence + 1) await reload();
-        else if (e.revision >= revision) {
-          apply(e);
-          revision = e.revision;
+        if (e.sequence !== sequence + 1) {
+          await reload(Math.max(revision, e.revision));
+        } else if (!apply) {
+          if (e.revision >= revision) await reload(e.revision);
+        } else if (e.revision >= revision) {
+          if (apply(e) === false) await reload(e.revision);
+          else revision = e.revision;
         }
         sequence = e.sequence;
       }),
@@ -86,4 +92,56 @@ export async function subscribe(listener: (e: Event) => void) {
   channel.onmessage = listener;
   await invoke("subscribe", { channel });
   return channel;
+}
+
+// Apply only complete, source-qualified queue projections. Legacy events,
+// missing sequence numbers and catalog changes still force a full read.
+export async function watchCatalog(
+  replace: (snapshot: CatalogSnapshot) => void,
+  onError: (error: unknown) => void,
+) {
+  let active = true;
+  let current: CatalogSnapshot | undefined;
+  const session = connect(
+    () => request<CatalogSnapshot>({ command: "catalogSnapshot" }),
+    (snapshot) => {
+      current = snapshot;
+      if (active) replace(snapshot);
+    },
+    (event) => {
+      if (
+        event.kind !== "operationChanged" ||
+        !current ||
+        !Array.isArray(event.payload) ||
+        !event.payload.every(
+          (row) =>
+            typeof row?.productId === "string" &&
+            /^(games|plugins):/.test(row.productId) &&
+            Array.isArray(row.actions),
+        )
+      )
+        return false;
+      current = {
+        ...current,
+        revision: event.revision,
+        operations: event.payload,
+      };
+      if (active) replace(current);
+      return true;
+    },
+  );
+  const channel = await subscribe((event) => {
+    if (active) void session.event(event).catch(onError);
+  });
+  const close = () => {
+    active = false;
+    channel.onmessage = () => {};
+  };
+  try {
+    await session.reconnect();
+    return close;
+  } catch (error) {
+    close();
+    throw error;
+  }
 }

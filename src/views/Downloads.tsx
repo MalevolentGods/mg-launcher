@@ -2,15 +2,37 @@ import { useId } from "react";
 import { size, eta } from "./format";
 import type { Operation, Send } from "../bridge/models";
 import { Button } from "../components/ui/button";
-export function Downloads({
-  items,
-  run,
-  showHistory,
-}: {
-  items: Operation[];
-  run: Send;
-  showHistory?: boolean;
-}) {
+type QueueProps = { items: Operation[]; run?: Send; showHistory?: boolean };
+export function Downloads(
+  props:
+    | QueueProps
+    | {
+        items: Operation[];
+        run?: Send;
+        activity: { current: string; outcome: string };
+      },
+) {
+  if (!("activity" in props)) return <Queue {...props} />;
+  const { current, outcome } = props.activity;
+  return (
+    <>
+      {(current || outcome || !props.items.length) && (
+        <section className="setting">
+          <div>
+            <h2>{current ? "In progress" : "Installation status"}</h2>
+            <p role="status">
+              {current || outcome || "Start an installation in Discover."}
+            </p>
+          </div>
+        </section>
+      )}
+      {props.items.length > 0 && (
+        <Queue items={props.items} run={props.run} showHistory />
+      )}
+    </>
+  );
+}
+function Queue({ items, run, showHistory }: QueueProps) {
   const group = useId();
   const history = items.filter((op) =>
     ["complete", "cancelled"].includes(op.phase),
@@ -93,22 +115,23 @@ export function Downloads({
             )}
         </div>
         <div className="flex gap-2">
-          {op.actions.map((action) => (
-            <Button
-              key={action}
-              aria-describedby={statusId}
-              variant="outline"
-              onClick={() =>
-                run({ command: "control", operationId: op.id, action })
-              }
-            >
-              {restored
-                ? action === "retry"
-                  ? "Retry " + op.action
-                  : "Dismiss"
-                : action[0].toUpperCase() + action.slice(1)}
-            </Button>
-          ))}
+          {run &&
+            op.actions.map((action) => (
+              <Button
+                key={action}
+                aria-describedby={statusId}
+                variant="outline"
+                onClick={() =>
+                  run({ command: "control", operationId: op.id, action })
+                }
+              >
+                {restored
+                  ? action === "retry"
+                    ? "Retry " + op.action
+                    : "Dismiss"
+                  : action[0].toUpperCase() + action.slice(1)}
+              </Button>
+            ))}
         </div>
       </section>
     );

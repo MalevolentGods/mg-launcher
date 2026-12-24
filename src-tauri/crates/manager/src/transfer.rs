@@ -111,6 +111,22 @@ impl<'a> Partial<'a> {
         } else {
             create(db)?
         };
+        let mut partial = Self::restore(op, b, archive, len, validator, digest)?;
+        partial.save(db)?;
+        if partial.received != len {
+            restarted(db, op)?;
+        }
+        Ok(partial)
+    }
+
+    pub fn restore(
+        op: &'a str,
+        b: &'a Build,
+        archive: Archive,
+        len: u64,
+        validator: Option<String>,
+        digest: Option<String>,
+    ) -> Result<Self> {
         let mut p = Self {
             op,
             build: b,
@@ -152,13 +168,12 @@ impl<'a> Partial<'a> {
             }
         }
         if p.received != len {
-            p.restart(db)?;
+            p.reset()?;
         } else {
             if physical != len {
                 p.archive.file.set_len(len)?;
             }
             p.archive.file.seek(SeekFrom::Start(len))?;
-            p.save(db)?;
         }
         Ok(p)
     }
@@ -178,23 +193,38 @@ impl<'a> Partial<'a> {
         self.hash = Sha256::new();
     }
     fn save(&mut self, db: &Store) -> Result<()> {
-        self.archive.file.sync_data()?;
-        let prefix = (self.offset() != 0).then(|| self.digest());
+        let prefix = self.sync_prefix()?;
         if db.conn().execute("UPDATE transfers SET token=?,received=?,validator=?,prefix_digest=? WHERE operation=? AND digest=?",
         params![self.archive.token.to_string(),self.received as i64,self.validator,prefix,self.op,self.build.archive_sha256])?!=1{return Err(Error::Conflict)}
         Ok(())
     }
     pub fn restart(&mut self, db: &Store) -> Result<()> {
+        self.reset()?;
+        self.save(db)?;
+        restarted(db, self.op)
+    }
+    pub fn sync_prefix(&self) -> Result<Option<String>> {
+        self.archive.file.sync_data()?;
+        Ok((self.offset() != 0).then(|| self.digest()))
+    }
+    pub fn reset(&mut self) -> Result<()> {
         self.archive.file.set_len(self.start)?;
         self.archive.file.seek(SeekFrom::Start(self.start))?;
         self.received = self.start;
         self.hash = Sha256::new();
         self.validator = None;
-        self.save(db)?;
-        db.conn().execute("UPDATE operations SET guidance='Restarted the current part because its saved bytes or source changed.' WHERE id=?",[self.op])?;
         Ok(())
     }
     pub fn append(&mut self, db: &Store, bytes: &[u8], etag: Option<&str>) -> Result<()> {
+        if let Err(e) = self.write_chunk(bytes, etag) {
+            if matches!(e, Error::Conflict) {
+                self.restart(db)?;
+            }
+            return Err(e);
+        }
+        self.save(db)
+    }
+    pub fn write_chunk(&mut self, bytes: &[u8], etag: Option<&str>) -> Result<()> {
         let part = self.current().ok_or(Error::Conflict)?;
         if bytes.len() as u64 > part.bytes - self.offset()
             || self.offset() > 0 && self.validator.as_deref() != etag
@@ -207,11 +237,15 @@ impl<'a> Partial<'a> {
         self.validator = etag.map(str::to_owned);
         if self.offset() == part.bytes {
             if self.digest() != part.sha256 {
-                self.restart(db)?;
+                self.reset()?;
                 return Err(Error::Conflict);
             }
             self.advance();
         }
-        self.save(db)
+        Ok(())
     }
+}
+fn restarted(db: &Store, op: &str) -> Result<()> {
+    db.conn().execute("UPDATE operations SET guidance='Restarted the current part because its saved bytes or source changed.' WHERE id=?",[op])?;
+    Ok(())
 }

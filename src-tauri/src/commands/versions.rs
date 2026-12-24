@@ -3,7 +3,7 @@ use catalog::component::Role;
 use manager::{
     backup,
     components::{Part, Plan, destination},
-    policy, restore, verify,
+    policy, restore,
 };
 use std::collections::BTreeMap;
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
@@ -159,29 +159,23 @@ impl Session {
     }
     pub(super) fn plan(&self, catalog: &Catalog, i: &Intent, budget: Budget) -> Result<Plan> {
         let id = &i.id;
-        let active = backup::get(&self.db, id, false)?;
-        let backup = backup::get(&self.db, id, true)?;
         let action = i.action.as_str();
-        if (action == "install") != active.is_none()
-            || (!matches!(
-                id.as_str(),
-                "fixture-score" | "fixture-utility" | "fixture-gain"
-            ))
-        {
-            return Err(Error::Conflict);
-        }
-        let root = self.location(active.as_ref().map(|a| a.root).or(i.root))?;
-        let base = root.check()?;
-        let online = self.db.conn().query_row(
-            "SELECT status='verified' AND next_due>? FROM library",
-            [now() as i64],
-            |r| r.get::<_, bool>(0),
+        let manager::queue::PlanState {
+            active,
+            backup,
+            root,
+            online,
+            healthy,
+        } = self.db.plan_state(
+            id,
+            action,
+            now() as i64,
+            |id| matches!(id, "fixture-score" | "fixture-utility" | "fixture-gain"),
+            |installed| self.location(installed.or(i.root)),
         )?;
+        let base = root.check()?;
         let source = active.as_ref().map(|a| a.id);
-        let healthy = match source {
-            None => true,
-            Some(g) => verify::generation(&self.db, &root, &g.to_string())?.healthy(),
-        };
+
         let pref = self.db.preference(id)?;
         let local = action == "restore" && i.release.is_none();
         let selected = if local {
@@ -658,7 +652,9 @@ impl Desktop {
             return Ok(json!(op));
         }
         s.authority.finish(op);
-        if s.valid_attempt(op, attempt, "paused")? || s.valid_attempt(op, attempt, "cancelled")? {
+        if s.db.valid_attempt(op, attempt, "paused")?
+            || s.db.valid_attempt(op, attempt, "cancelled")?
+        {
             return Ok(json!(op));
         }
         if result.is_ok() {
@@ -707,7 +703,7 @@ impl Desktop {
     }
     async fn perform(&self, op: Uuid, i: &Intent, binding: &Binding, attempt: i64) -> Reply {
         let mut s = self.session.lock().await;
-        if !s.valid_attempt(op, attempt, "queued")? {
+        if !s.db.valid_attempt(op, attempt, "queued")? {
             return Err(fail(Code::Interrupted));
         }
         let catalog = FEED.cached(&s.db)?.ok_or(Error::Conflict)?;
@@ -727,7 +723,7 @@ impl Desktop {
             }
         }
         let mut s = self.session.lock().await;
-        if !s.valid_attempt(op, attempt, "downloading")? {
+        if !s.db.valid_attempt(op, attempt, "downloading")? {
             return Err(fail(Code::Interrupted));
         }
         s.db.advance(&op.to_string(), Phase::Downloading, Phase::Verifying)?;
@@ -758,12 +754,7 @@ impl Desktop {
         } else {
             None
         };
-        let Session {
-            db,
-            sequence,
-            channel,
-            ..
-        } = &mut *s;
+        let Session { db, events, .. } = &mut *s;
         prepared.commit(
             db,
             op,
@@ -804,14 +795,8 @@ impl Desktop {
                 clear(&profile, &i.id)
             },
             |state| {
-                if let Ok(items) = manager::queue::snapshot(state) {
-                    Session::send(
-                        state,
-                        sequence,
-                        channel,
-                        Kind::OperationChanged,
-                        Value::Array(items),
-                    )
+                if let Ok(items) = Queue::Managed(state, operation_name).snapshot() {
+                    Session::send(state, events, Kind::OperationChanged, Value::Array(items))
                 }
             },
         )?;

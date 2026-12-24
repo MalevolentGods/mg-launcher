@@ -2,7 +2,7 @@
 
 Use Node 24.23.0 from `.nvmrc` with bundled npm 11.21.3 and rustup with the
 stable Rust 1.100.1 toolchain pinned in `rust-toolchain.toml`. Use the native
-target and run commands from the workspace root. For the live game catalog, follow the [developer preview guide](release/developer-preview.md). The fixture workflows below use [test pilots](release/pilots.md).
+target and run commands from the workspace root. For the live game catalog, follow the [user guide](user-guide.md). The fixture workflows below use [test pilots](release/pilots.md).
 
 | Machine | Prerequisites verified for setup |
 | --- | --- |
@@ -27,6 +27,33 @@ export PATH="$PWD/.tools/node-v24.23.0-darwin-arm64/bin:$CARGO_HOME/bin:$PATH"
 
 The Zeus setup used a temporary project directory with its own Cargo, rustup
 and Node directories. Neither setup changes the system PATH.
+
+## Consolidated launcher
+
+After the setup above, quit the installed launcher and run `npm run dev:launcher` to open the four-page shell with the live catalog. **This uses your existing preview library and real per-user plugin locations.** Startup reconciles pending plugin changes and refreshes the catalog. Previously enabled automatic plugin updates can run. The packaged launcher and this development command share a library lock. Use `npm run dev:fixtures` with the fixture service for disposable tests.
+
+- Open a title to inspect a game or plugin. Keyboard navigation should focus Back and return to the selected title. Check Cancel before accepting an install, adoption or rollback.
+- During an install, open Downloads. Both live layouts show progress, speed, estimated time, pause, resume, cancel and retry in Downloads. Two package transfers can run concurrently. Verification and replacement cannot be cancelled. After restart, interrupted transfers wait for explicit resume. A changed source, policy, installation or expired approval requires cancellation and fresh review. The current approval lifetime is 24 hours. Local restores have no transfer progress.
+
+The first open of a Preview 7 library takes the existing lock and saves a verified private SQLite copy named `library.before-operations-<uuid>.sqlite` beside `library.sqlite`. The backup covers the database only. Keep the game and plugin files with their matching receipts. Migration leaves pending VST3 work for the normal plugin recovery handler. A crash before commit can leave an additional verified backup. A successful migration records its backup filename in `mg_schema`.
+
+Run `cargo test --manifest-path src-tauri/Cargo.toml --locked -p mg-launcher --lib --features preview preview::storage` for the offline upgrade checks. The interruption test exits child processes before and after commit against disposable profiles.
+
+The live queue uses schema version 3 and records private partial files beside the database. To check request deduplication, expiry, control guards and restart offline, run `cargo test --manifest-path src-tauri/Cargo.toml --locked -p mg-launcher --lib --features preview preview::jobs`. Add `-- --include-ignored` to this filtered command only when the matching published archives are available under `.tools/live/out` for games and `.tools/v4/out` for plugins, grouped by product ID and release tag. These tests read local files and use disposable installation paths. Test real GitHub range responses, a running plugin host and native Windows behavior separately before release.
+
+
+### Local maintenance and updates
+
+The queue keeps verified archives for the active and previous downloaded builds per product beside the database. Budget disk space for both in addition to the installed files and any VST3 backup. Older installations and adopted plugins have no saved download until an eligible install succeeds. Verify checks the installed inventory. Repair rechecks the saved package and restores missing files only. Changed files, unknown files and links stop repair. Back up personal files before resolving conflicts. Local game restore uses a signed receipt and saved package. VST3 restore swaps the authenticated backup and pins it. Both work after catalog withdrawal. Online rollback requires an eligible published build.
+
+Update all spans filters and requires approval of each listed stable update. Skipping a build excludes it from batch and automatic updates until allowed again. Review individual results in Downloads. Failed catalog checks defer background checks for one minute. Manual refresh remains available.
+
+Launcher activation pauses pending transfers and waits for verification and replacement. Resume paused jobs in Downloads after restart or a rejected activation. For an offline macOS updater rehearsal, set `MG_PREVIEW_PRIOR_ZIP` to the previous release ZIP, `MG_PREVIEW_PREVIOUS` to its version without the leading v and `MG_PREVIEW_RELEASE` to the staged target release directory. Run `cargo test --manifest-path src-tauri/Cargo.toml --locked -p mg-launcher --features preview --lib release_pair -- --ignored`. The test extracts into temporary storage and replaces only that copy. Without a prior ZIP it uses a placeholder executable. Neither mode launches the updated app.
+
+- Settings shows the native version, independent feed status, plugin paths and the manual launcher check. Update offers persist across navigation. The native installer still requires a packaged release.
+- `npm test` uses mocked desktop calls. `npm run build` builds the distributed UI in `dist`. Only `npm run build:fixture-ui` and the fixture dev command select the isolated entry, with output in `artifacts/fixture-ui`. No runtime provider switch exists.
+- Run `npm run audit:features` to verify rejected Cargo combinations. Run `npm run audit:launcher` immediately after packaging, before any other Cargo build can overwrite the release executable. This checks the bundled Mac executable or Windows installer input and the live renderer.
+- On Apple Silicon, place the verified Preview 7 ZIP in `artifacts/v0.1.0-preview.7/` and run `bash tests/fixtures/upgrade-macos.sh`. It builds local versions 8 and 9 using the Preview 7 bundle layout and signs the test packages with a temporary key. A mock updater replaces the executable twice in temporary storage and checks library preferences. This exercises local replacement only. The separate release-pair test verifies the production feed and signatures.
 
 ## Locked checks
 
@@ -88,7 +115,7 @@ Native protected ownership and signed helper testing remain open.
 
 The fixture shell now installs Gain into simulated Plugins and Content
 subfolders inside Library or Alternate. It rejects system scope. See the
-[fixture guide](user-guide.md) for the interactive actions. A personal
+[fixture guide](fixture-guide.md) for the interactive actions. A personal
 preset in the automated journey must survive edits and uninstall. Keep
 this test data separate from real projects.
 

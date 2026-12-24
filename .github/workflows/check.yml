@@ -21,8 +21,11 @@ jobs:
       - run: PATH="$(brew --prefix openssl@3)/bin:$PATH" python3 -B -m unittest discover -s distribution/preview -v
       - run: npm run test:journey
       - run: npm run build
+      - run: npm run build:fixture-ui
+      - run: npm run audit:features
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --workspace --features custom-protocol
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features fixtures --lib
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features preview --lib
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
   windows-build:
@@ -34,6 +37,10 @@ jobs:
           node-version-file: .nvmrc
       - run: rustup show active-toolchain
       - run: npm ci
+      - run: npm test
       - run: npm run build
+      - run: npm run build:fixture-ui
+      - run: npm run audit:features
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --workspace --features custom-protocol
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features fixtures --lib
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features preview --lib

@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { App } from "../../src/App";
+import { FixtureLibrary } from "../../src/FixtureLibrary";
 it("reviews and cancels by keyboard, restores focus and announces verification", async () => {
   const user = userEvent.setup();
   const product = {
@@ -38,7 +38,7 @@ it("reviews and cancels by keyboard, restores focus and announces verification",
         preserved: [],
       };
   });
-  render(<App send={send} />);
+  render(<FixtureLibrary send={send} />);
   const score = await screen.findByText("Score");
   score.focus();
   await user.keyboard("{Enter}");
@@ -94,7 +94,7 @@ it("completes a keyboard-only install with a named result and usable focus", asy
       return "receipt";
     }
   });
-  render(<App send={send} />);
+  render(<FixtureLibrary send={send} />);
   const tile = await screen.findByRole("button", { name: "Score" });
   for (let i = 0; i < 12 && document.activeElement !== tile; i++)
     await user.tab();

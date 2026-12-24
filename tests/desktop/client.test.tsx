@@ -10,6 +10,7 @@ it("reloads snapshots on subscription, gaps and reconnect", async () => {
   const session = connect(load, vi.fn(), delta);
   await session.reconnect();
   await session.event({ kind: "libraryChanged", sequence: 1, revision: 1 });
+  load.mockResolvedValue({ revision: 3, products: [], operations: [] });
   await session.event({ kind: "libraryChanged", sequence: 3, revision: 3 });
   await session.event({ kind: "libraryChanged", sequence: 3, revision: 3 });
   expect(delta).toHaveBeenCalledTimes(1);

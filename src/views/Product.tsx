@@ -1,7 +1,8 @@
 import { Confirmation } from "./Confirmation";
 import { PluginSelection } from "./PluginSelection";
 import { useState, useRef, useEffect } from "react";
-import { ArrowLeft, Download, Play } from "lucide-react";
+import { ProductNav } from "./ProductNav";
+import { Download, Play } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Artwork } from "../components/Artwork";
 import { Favorite } from "./Discover";
@@ -118,20 +119,12 @@ export function Product({
   }
   return (
     <>
-      <div className="product-nav">
-        <Button
-          ref={backButton}
-          autoFocus
-          variant="ghost"
-          className="pl-0"
-          onClick={back}
-        >
-          <ArrowLeft size={16} />
-          Back
-        </Button>
-        <strong>{p.name}</strong>
-        {p.installed && <span>Installed · {p.installed}</span>}
-      </div>
+      <ProductNav
+        backButton={backButton}
+        back={back}
+        name={p.name}
+        installed={p.installed}
+      />
       <section className={"hero " + (p.category !== "game" ? "detail" : "")}>
         <Artwork product={p} />
         <div className="hero-copy">

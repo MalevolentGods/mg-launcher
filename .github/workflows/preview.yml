@@ -47,6 +47,8 @@ jobs:
           if ($setup.Count -ne 1) { throw "Expected one NSIS installer" }
           New-Item -ItemType Directory staging
           Copy-Item $setup[0].FullName staging/MG-Launcher-Windows-x64-Setup.exe
+      - run: node --test tests/integration/release-boundary.test.ts
+      - run: npm run audit:launcher
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features preview --lib
       - uses: actions/upload-artifact@v4
         with:
