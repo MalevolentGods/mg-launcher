@@ -118,24 +118,32 @@ it("keeps prerelease choice separate from install consent and version selection"
   backend(() => ({ games: [{ ...game, enabled, installed }] }));
   render(<App />);
   expect(await screen.findByText("Prerelease only")).toBeInTheDocument();
-  expect(screen.queryByText("Install")).toBeNull();
+  expect(screen.queryByRole("combobox", { name: /Cities version/ })).toBeNull();
+  await user.click(screen.getByText("Install"));
+  expect(screen.getByText("Accept and continue")).toBeDisabled();
   enabled = true;
-  await user.click(screen.getByText("Enable prereleases"));
+  await user.click(screen.getByLabelText("Include prereleases"));
   expect(call).toHaveBeenCalledWith("dispatch", {
     request: { action: "opt", id: game.id, enabled: true },
   });
-  await user.selectOptions(
-    screen.getByRole("combobox", { name: /Cities version/ }),
-    "v1.1.1",
-  );
-  await user.click(screen.getByText("Install"));
   const dialog = within(screen.getByRole("dialog"));
+  // The picker appears after the catalog confirms the opt-in.
+  const picker = await dialog.findByRole("combobox", {
+    name: /Cities version/,
+  });
+  await user.selectOptions(picker, "v1.1.1");
+  expect(picker).toHaveValue("v1.1.1");
   expect(dialog.getByText(/Unsigned/)).toBeVisible();
   await user.click(dialog.getByText("Cancel"));
   expect(call).not.toHaveBeenCalledWith("dispatch", {
     request: expect.objectContaining({ command: "enqueue" }),
   });
   await user.click(screen.getByText("Install"));
+  await user.click(screen.getByText("Version options"));
+  await user.selectOptions(
+    screen.getByLabelText("Aegean Cities version"),
+    "v1.1.1",
+  );
   installed = "v1.1.1";
   await user.click(screen.getByText("Accept and continue"));
   expect(call).toHaveBeenCalledWith("dispatch", {
@@ -150,9 +158,11 @@ it("keeps prerelease choice separate from install consent and version selection"
     },
   });
   await user.selectOptions(screen.getByLabelText("Library filter"), "Updates");
-  expect(screen.getByText("Update")).toBeVisible();
+  expect(await screen.findByText("Update")).toBeVisible();
   expect(screen.getByText("Play")).toBeVisible();
-  await user.click(screen.getByText("Settings"));
+  await user.click(
+    screen.getByRole("button", { name: "Aegean Cities settings" }),
+  );
   await user.click(screen.getByLabelText("Pin installed version"));
   expect(call).toHaveBeenCalledWith("dispatch", {
     request: {
@@ -162,9 +172,13 @@ it("keeps prerelease choice separate from install consent and version selection"
       enabled: true,
     },
   });
+  await user.click(screen.getByText("Done"));
   await user.click(screen.getByText("Library"));
   await user.click(screen.getByRole("button", { name: game.title }));
-  await user.click(screen.getByText("Uninstall"));
+  await user.click(
+    screen.getByRole("button", { name: "Aegean Cities settings" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Uninstall" }));
   installed = null;
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {
@@ -316,7 +330,10 @@ it("keeps local actions accessible after the last release disappears", async () 
   }));
   render(<App />);
   await user.click(await screen.findByText("Library"));
-  expect(screen.getAllByText(/Installed · v1.0.0/)).toHaveLength(2);
+  for (const card of screen.getAllByRole("article"))
+    expect(card.querySelector(".card-front")).toHaveTextContent(
+      "Installed · v1.0.0",
+    );
   expect(screen.getAllByText(/No compatible version/)).toHaveLength(2);
   const play = screen.getByRole("button", { name: "Play" });
   play.focus();
@@ -324,7 +341,8 @@ it("keeps local actions accessible after the last release disappears", async () 
   expect(call).toHaveBeenCalledWith("dispatch", {
     request: { action: "play", id: "game" },
   });
-  await user.click(screen.getByRole("button", { name: "Manage" }));
+  await user.click(screen.getByRole("button", { name: "Game settings" }));
+  await user.click(screen.getByRole("button", { name: "Lattice settings" }));
   for (const action of screen.getAllByText("Uninstall"))
     expect(action).toBeEnabled();
   expect(screen.getAllByText("Uninstall")).toHaveLength(2);
@@ -391,8 +409,11 @@ it("distinguishes prerelease consent and a failed refresh from missing platform 
     await screen.findByText(/Showing your last verified library/),
   ).toBeVisible();
   expect(screen.queryByText(/No compatible version/)).toBeNull();
-  expect(screen.getByRole("button", { name: "Install" })).toBeEnabled();
-  await user.click(screen.getByText("Enable prereleases"));
+  expect(screen.getAllByRole("button", { name: "Install" })).toHaveLength(2);
+  const card = screen.getByText("Lattice").closest("article")!;
+  await user.click(within(card).getByText("Install"));
+  expect(screen.getByText("Confirm install")).toBeDisabled();
+  await user.click(screen.getByLabelText("Include prereleases"));
   expect(call).toHaveBeenCalledWith("dispatch", {
     request: {
       action: "pluginSetting",

@@ -3,17 +3,6 @@
   gap: 20px;
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.preview-game {
-  border-radius: 16px;
-  overflow: hidden;
-  border: 1px solid #33383c;
-  background: var(--panel);
-  display: flex;
-  flex-direction: column;
-}
-.preview-game fieldset:disabled {
-  opacity: 0.65;
-}
 @media (max-width: 975px) {
   .preview-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -21,10 +10,9 @@
 }
 
 .preview-game[data-unavailable="true"] {
-  background: #1b1c1e;
   color: #c2c4c7;
 }
-.preview-game[data-unavailable="true"] > svg {
+.preview-game[data-unavailable="true"] .card-art > svg {
   filter: grayscale(1);
   opacity: 0.5;
 }
@@ -63,23 +51,278 @@
   }
 }
 
-.catalog-detail .preview-game {
+.preview-game {
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.card-turn {
   display: grid;
-  grid-template-columns: minmax(240px, 40%) minmax(0, 1fr);
-  align-items: center;
+  height: 100%;
 }
-.catalog-detail .preview-game > svg {
-  width: 100%;
+/* Turn each face to the edge, then reveal the other face. No mirrored
+   content is painted, even in WebKit snapshots without 3D compositing. */
+.card-face[aria-hidden="true"] {
+  opacity: 0;
+  transform: perspective(1200px) rotateY(-90deg);
 }
-.catalog-detail .preview-game > div {
+.card-back[aria-hidden="true"] {
+  transform: perspective(1200px) rotateY(90deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card-face {
+    transition:
+      transform 190ms ease-out 190ms,
+      opacity 0s 190ms;
+  }
+  .card-face[aria-hidden="true"] {
+    transition:
+      transform 190ms ease-in,
+      opacity 0s 190ms;
+  }
+}
+.card-face {
+  display: flex;
+  flex-direction: column;
+  grid-area: 1/1;
+  min-width: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid #33383c;
+  background: var(--panel);
+  transform: perspective(1200px) rotateY(0deg);
+}
+.card-art {
+  position: relative;
+}
+.card-art > svg {
+  display: block;
+  aspect-ratio: 320/150;
+}
+.card-icons {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 6px;
+}
+.card-icons button {
+  border: 1px solid #ffffff36;
+  background: #12151be6;
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+}
+.card-icons button:hover {
+  background: #34373c;
+}
+.card-copy,
+.card-back {
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  gap: 10px;
+}
+.card-copy {
+  flex: 1;
   min-width: 0;
 }
-.catalog-detail h1 {
-  font-size: 2rem;
+.card-copy h2,
+.card-copy h1,
+.card-heading h2 {
+  font-weight: 800;
   line-height: 1.2;
+  letter-spacing: -0.04em;
+  font-size: 23px;
 }
-@media (max-width: 700px) {
-  .catalog-detail .preview-game {
-    grid-template-columns: 1fr;
+.card-copy h1 {
+  font-size: 30px;
+}
+.card-meta,
+.card-message,
+.card-preferences small,
+.plugin-location {
+  font-size: 13px;
+  color: var(--muted);
+}
+.card-meta {
+  margin-top: 5px;
+}
+.card-meta.installed::before {
+  content: "";
+  display: inline-block;
+  background: var(--color-primary);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin: 0 8px 2px 0;
+}
+.card-buttons,
+.card-links,
+.card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.card-buttons:empty {
+  display: none;
+}
+.card-buttons button {
+  flex: 1;
+  padding-inline: 6px;
+}
+.card-back {
+  min-height: 404px;
+  padding: 16px 18px;
+  gap: 12px;
+}
+.card-heading {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.card-heading h2 {
+  font-size: 20px;
+  margin-top: 3px;
+}
+.card-heading button,
+.card-back .card-buttons button {
+  height: 36px;
+}
+.card-heading button {
+  padding-inline: 12px;
+}
+.card-options,
+.card-more,
+.card-preferences,
+.plugin-location,
+.card-maintenance,
+.version-picker {
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  min-width: 0;
+}
+.card-options,
+.card-more {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
+  margin: -6px;
+}
+.card-preferences label,
+.version-options label:not(.version-picker) {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  cursor: pointer;
+}
+.card-preferences input,
+.version-options input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--color-primary);
+  flex: none;
+}
+.version-picker {
+  font-size: 13px;
+  color: var(--muted);
+  gap: 5px;
+}
+.version-picker select {
+  min-width: 0;
+  width: 100%;
+  appearance: none;
+  background:
+    linear-gradient(45deg, transparent 50%, #bec5cf 50%) right 16px center / 5px
+      5px no-repeat,
+    linear-gradient(135deg, #bec5cf 50%, transparent 50%) right 11px center /
+      5px 5px no-repeat,
+    #23272b;
+  color: white;
+  border: 1px solid #46494d;
+  border-radius: 8px;
+  padding: 8px 30px 8px 10px;
+}
+.card-maintenance {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  gap: 6px;
+}
+.card-links button {
+  font-size: 13px;
+  height: 34px;
+  padding: 0 6px;
+  gap: 4px;
+}
+.card-uninstall {
+  margin-left: auto;
+  color: #ffaaa3;
+}
+.card-uninstall:hover {
+  background: #482729;
+}
+.card-message {
+  max-height: 5em;
+  overflow: auto;
+  color: var(--color-primary);
+}
+.plugin-location {
+  gap: 5px;
+}
+.version-options {
+  margin-top: 16px;
+  border-block: 1px solid #373c41;
+  padding: 12px 0;
+}
+.version-options summary {
+  cursor: pointer;
+  color: var(--color-primary);
+  font-weight: 700;
+}
+.version-options label,
+.version-options small {
+  margin-top: 10px;
+}
+.version-options small {
+  display: block;
+  color: var(--muted);
+}
+.launcher-updates {
+  background: var(--panel);
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.launcher-updates > div[role="status"] {
+  font-size: 14px;
+  color: var(--muted);
+}
+.launcher-updates button:not([data-slot]) {
+  margin-left: auto;
+  color: var(--color-primary);
+}
+@media (min-width: 701px) {
+  .catalog-detail .card-front {
+    display: grid;
+    grid-template-columns: minmax(240px, 40%) minmax(0, 1fr);
+    align-items: center;
   }
+  .catalog-detail .card-back {
+    padding-inline: max(24px, calc((100% - 560px) / 2));
+  }
+}
+
+.card-face button:focus-visible {
+  outline-offset: 2px;
+}
+.card-preferences input:focus-visible {
+  outline-offset: 2px;
+}
+.version-options + p {
+  margin-top: 14px;
+}
+dialog:has(.version-options) footer {
+  margin-top: 20px;
 }

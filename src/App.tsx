@@ -1,16 +1,13 @@
 import { useEffect, useState, useRef } from "react";
-import { TriangleAlert } from "lucide-react";
-import { LiveActions, LiveBatch } from "./views/LiveActions";
+import { ProductCard } from "./views/ProductCard";
+import { LiveBatch } from "./views/LiveActions";
 import { Downloads } from "./views/Downloads";
 import { ProductNav } from "./views/ProductNav";
 import { Shell, useNavigation } from "./Shell";
 import { Button } from "./components/ui/button";
-import { GameCard, GameSettings, mb, type GamePrompt } from "./views/GameCard";
-import { ReviewDialog } from "./views/Confirmation";
-import { PluginCard } from "./PluginCard";
 import { LauncherUpdates } from "./LauncherUpdates";
 import { watchCatalog, request as sendControl } from "./bridge/client";
-import { catalogPage, canChangeRelease } from "./bridge/catalog";
+import { catalogPage } from "./bridge/catalog";
 import {
   dispatchLive,
   enqueue,
@@ -30,9 +27,6 @@ export function App() {
   const [busy, working] = useState("Opening library…");
   const [error, fail] = useState("");
   const [warning, warn] = useState("");
-  const [prompt, ask] = useState<(GamePrompt & { review?: string }) | null>(
-    null,
-  );
   const [updating, updateStatus] = useState("");
   const [transfer, track] = useState("");
   const [outcome, report] = useState("");
@@ -40,7 +34,7 @@ export function App() {
   const activating = useRef(false);
 
   async function run(request: GameCommand | PluginCommand, label: string) {
-    if (running.current || activating.current) return;
+    if (running.current || activating.current) return false;
     running.current = true;
     working(label);
     const plugin = request.action.startsWith("plugin");
@@ -70,12 +64,14 @@ export function App() {
           throw new Error("Refresh the catalog and review this release again.");
         await enqueue(product.id, tag, request.digest, product.review);
         report("");
-        return;
+        return true;
       }
       await dispatchLive(request);
+      return true;
     } catch (e) {
       (plugin ? warn : fail)(String(e));
       if (installing) report("Installation stopped. " + String(e));
+      return false;
     } finally {
       if (installing) track("");
       running.current = false;
@@ -176,23 +172,8 @@ export function App() {
       (op) =>
         op.productId === id && !["complete", "cancelled"].includes(op.phase),
     );
-  const actions = (id: string) => {
-    const product = catalog?.products.find((p) => p.id === id);
-    if (!product?.review) return;
-    return (
-      <LiveActions
-        product={product}
-        disabled={!!busy || !!updating}
-        downloads={() => nav.downloads(false)}
-        operation={catalog?.operations.find(
-          (o) =>
-            o.productId === id && !["complete", "cancelled"].includes(o.phase),
-        )}
-      />
-    );
-  };
   const detail = catalog?.products.find((p) => p.id === nav.id);
-  const products = new Map(catalog?.products.map((p) => [p.id, p]));
+
   const library = nav.page === "Library";
   const page =
     catalog &&
@@ -209,66 +190,13 @@ export function App() {
     );
   const visible = (title: string) =>
     title.toLowerCase().includes(query.trim().toLowerCase());
-  const games = (
-    page
-      ? page.products.flatMap((p) => (p.source === "games" ? [p.details] : []))
-      : []
-  ).filter((g) =>
-    detail
-      ? detail.id === "games:" + g.id
-      : filter !== "Plugins" && (!library || g.installed) && visible(g.title),
-  );
-  const allPlugins = catalog
-    ? catalog.products.flatMap((p) =>
-        p.source === "plugins" ? [p.details] : [],
-      )
-    : [];
-  const shown = (
-    page
-      ? page.products.flatMap((p) =>
-          p.source === "plugins" ? [p.details] : [],
-        )
-      : allPlugins
-  ).filter((p) =>
-    detail
-      ? detail.id === "plugins:" + p.id
-      : filter !== "Games" && (!library || p.state.active) && visible(p.title),
-  );
-  const prompted = prompt && products.get(`games:${prompt.game.id}`);
-  const canConfirm =
-    prompt &&
-    prompted?.source === "games" &&
-    prompt.review === prompted.review &&
-    prompted.installed === prompt.game.installed &&
-    (prompt.target
-      ? prompted.details.versions.some(
-          (v) =>
-            v.tag === prompt.target?.tag && v.digest === prompt.target.digest,
-        ) && canChangeRelease(prompted, prompt.target.tag, "install")
-      : prompted.actions.includes("uninstall"));
-  function confirm() {
-    if (!prompt) return;
-    const { game, target } = prompt;
-
-    ask(null);
-    if (target)
-      void run(
-        {
-          action: "install",
-          id: game.id,
-          tag: target.tag,
-          digest: target.digest,
-          consent: true,
-        },
-        "Downloading and verifying " + game.title + "…",
-      );
-    else if (game.installed)
-      void run(
-        { action: "uninstall", id: game.id, tag: game.installed },
-        "Removing " + game.title + "…",
-      );
-  }
-
+  const shown =
+    page?.products.filter((p) =>
+      detail
+        ? detail.id === p.id
+        : (filter === "All" || filter.toLowerCase() === p.source) &&
+          visible(p.name),
+    ) ?? [];
   return (
     <Shell
       nav={nav}
@@ -279,7 +207,7 @@ export function App() {
       toolbar={
         <>
           <LauncherUpdates
-            busy={!!updating || !!busy || !!prompt}
+            busy={!!updating || !!busy}
             working={(label) => {
               activating.current = !!label;
               updateStatus(label);
@@ -289,8 +217,9 @@ export function App() {
           />
           {catalog && (
             <LiveBatch
+              hidden={nav.page === "Settings"}
               catalog={catalog}
-              disabled={!!updating || !!busy || !!prompt}
+              disabled={!!updating || !!busy}
               downloads={() => nav.downloads(false)}
             />
           )}
@@ -367,36 +296,6 @@ export function App() {
               ))}
             </div>
           </section>
-          {catalog?.products.map(
-            (p) =>
-              p.source === "games" &&
-              p.installed && (
-                <section key={p.id} className="setting">
-                  <div>
-                    <h2>
-                      {p.name} · {p.installed}
-                    </h2>
-                    <GameSettings
-                      game={p.details}
-                      send={run}
-                      disabled={
-                        !!busy ||
-                        !!updating ||
-                        pending(p.id)?.phase === "replacing"
-                      }
-                    />
-                  </div>
-                </section>
-              ),
-          )}
-          {allPlugins.map((p) => (
-            <section className="setting" key={p.id}>
-              <div className="min-w-0">
-                <h2>{p.title} · VST3</h2>
-                <p className="break-all">{p.path}</p>
-              </div>
-            </section>
-          ))}
         </div>
       }
     >
@@ -447,7 +346,7 @@ export function App() {
         </div>
       )}
 
-      {!busy && !games.length && !shown.length && (
+      {!busy && !shown.length && (
         <p>
           {query || scope !== "All products" || filter !== "All"
             ? "No matching products."
@@ -457,85 +356,22 @@ export function App() {
         </p>
       )}
       <div className={detail ? "catalog-detail" : "preview-grid"}>
-        {games.map((g) => (
-          <GameCard
-            key={"games:" + g.id}
-            detail={!!detail}
-            open={() => nav.open("games:" + g.id)}
-            product={products.get(`games:${g.id}`)}
-            actions={actions("games:" + g.id)}
-            game={g}
-            busy={!!updating || !!busy}
-            pending={pending("games:" + g.id)?.phase}
-            ask={(q) =>
-              ask({ ...q, review: products.get(`games:${g.id}`)?.review })
-            }
-            send={run}
-          />
-        ))}
-        {shown.map((p) => (
-          <PluginCard
-            key={JSON.stringify(["plugins", p.id, !!detail])}
-            detail={!!detail}
-            open={() => nav.open("plugins:" + p.id)}
-            product={products.get(`plugins:${p.id}`)}
-            actions={actions("plugins:" + p.id)}
-            plugin={p}
-            busy={!!updating || !!busy || !!pending("plugins:" + p.id)}
-            send={run}
-          />
-        ))}
+        {shown.map(
+          (product) =>
+            product.source !== "fixtures" && (
+              <ProductCard
+                key={product.id}
+                detail={!!detail}
+                open={() => nav.open(product.id)}
+                product={product}
+                busy={!!updating || !!busy}
+                operation={pending(product.id)}
+                downloads={() => nav.downloads(false)}
+                send={run}
+              />
+            ),
+        )}
       </div>
-      {prompt && (
-        <ReviewDialog
-          close={() => ask(null)}
-          action={
-            <Button
-              disabled={!!updating || !!busy || !canConfirm}
-              onClick={confirm}
-            >
-              {prompt.target ? "Accept and continue" : "Uninstall"}
-            </Button>
-          }
-        >
-          <h2 id="install-title">
-            {prompt.label} {prompt.game.title}{" "}
-            {prompt.target?.tag ?? prompt.game.installed}?
-          </h2>
-          {!canConfirm && (
-            <p role="alert">
-              This release changed. Cancel and review it again.
-            </p>
-          )}
-          {prompt.target ? (
-            <>
-              <p className="text-amber-200 flex gap-2 items-center">
-                <TriangleAlert size={18} />
-                Unsigned {prompt.target.beta ? "prerelease" : "game"}
-              </p>
-              <p>
-                The catalog verifies the download. The operating system may warn
-                or block launch. Only continue if you trust this build.
-              </p>
-              <p>
-                {mb(prompt.target.size)} download · {mb(prompt.target.disk)}{" "}
-                installed
-              </p>
-              {prompt.game.installed && (
-                <p>
-                  Back up your saves before switching versions. They may be
-                  incompatible.
-                </p>
-              )}
-            </>
-          ) : (
-            <p>
-              Remove the installed game files from this library. Saves outside
-              the game folder will stay on this device.
-            </p>
-          )}
-        </ReviewDialog>
-      )}
     </Shell>
   );
 }

@@ -93,10 +93,13 @@ it("keeps the same catalog and updater through detail, confirmation and a live t
   expect(screen.queryByText("Installation completed.")).toBeNull();
   await user.click(screen.getByText("Settings"));
   expect(screen.getByText("MG Launcher 0.1.0-preview.7")).toBeVisible();
-  expect(screen.getByText("Plugins/Filter.vst3")).toBeVisible();
+  expect(screen.queryByText("Plugins/Filter.vst3")).toBeNull();
+  expect(screen.queryByText(/Update all/)).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.getByRole("heading", { name: "Catalog" })).toBeVisible();
   await user.click(screen.getByText("Library"));
   expect(screen.queryByText("Filter")).toBeNull();
-  expect(screen.getByText("Archive")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Archive" })).toBeVisible();
   expect(screen.getByText("A new release")).toBeVisible();
   expect(commands.filter((c) => c === "checkLauncher")).toHaveLength(1);
   expect(commands.filter((c) => c === "pluginSnapshot")).toHaveLength(1);
@@ -143,6 +146,10 @@ it("invalidates consent when a catalog event replaces the selected archive", asy
   const user = userEvent.setup();
   const snapshot = {
     ...structuredClone(examples.live),
+    products: structuredClone(examples.live.products).map((p) => ({
+      ...p,
+      review: "signed",
+    })),
     launcherVersion: "0.1.0-preview.7",
   };
   let channel!: { onmessage: (event: unknown) => void };
@@ -319,10 +326,19 @@ it.each(["queued", "paused", "failed", "replacing"])(
     ]);
     render(<App />);
     const pilot = within(
-      (await screen.findByText("Pilot")).closest("article")!,
+      (await screen.findByRole("button", { name: "Pilot" })).closest(
+        "article",
+      )!,
     );
-    expect(pilot.getByText("Update")).toBeDisabled();
-    expect(pilot.getByText("Uninstall")).toBeDisabled();
+    expect(pilot.queryByRole("button", { name: "Update" })).toBeNull();
+    expect(
+      pilot.getByRole("button", { name: "Downloads · " + phase }),
+    ).toBeEnabled();
+    const user = userEvent.setup();
+    await user.click(pilot.getByRole("button", { name: "Pilot settings" }));
+    expect(pilot.getByRole("button", { name: "Uninstall" })).toBeDisabled();
+    expect(pilot.getByRole("combobox")).toBeDisabled();
+    await user.click(pilot.getByRole("button", { name: "Done" }));
     const play = pilot.getByText("Play");
     if (phase === "replacing") expect(play).toBeDisabled();
     else {
