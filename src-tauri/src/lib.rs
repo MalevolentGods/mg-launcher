@@ -25,6 +25,12 @@ pub fn run() {
         windows_version::OsVersion::current().build >= 22000,
         "MG Launcher requires Windows 11 or later"
     );
+    let context = tauri::generate_context!();
+    #[cfg(feature = "preview")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("{}", context.package_info().version);
+        return;
+    }
     let builder = tauri::Builder::default();
     #[cfg(feature = "fixtures")]
     let builder = builder
@@ -142,7 +148,7 @@ pub fn run() {
             review::mark("window");
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Unable to start MG Launcher");
 }
 fn local(url: &tauri::Url) -> bool {

@@ -2,7 +2,7 @@
 
 Use [the latest release](https://github.com/MalevolentGods/mg-launcher/releases) for Apple Silicon on macOS 14 or later or Windows 11 x64 with WebView2. Follow the [download verification instructions](https://github.com/MalevolentGods/mg-catalog#verifying-preview-downloads). The Mac app has an ad hoc signature. Neither package has verified publisher signing. Follow your device policies if installation is blocked.
 
-On macOS, extract the ZIP and put **MG Launcher Preview.app** in Applications. Keep the original bundle name so updates can replace it. On Windows, use the per-user setup program and launch from Start. The name and version still include “Preview” for upgrade compatibility. Everyone gets the same catalog, features and launcher updates.
+On macOS, extract the ZIP and put **MG Launcher Preview.app** in Applications. Keep the original bundle name so updates can replace it. On Windows, use the per-user setup program and launch from Start. The app name still includes “Preview” so existing installations can upgrade in place. Everyone gets the same catalog, features and launcher updates.
 
 ## Find and install products
 
@@ -16,11 +16,15 @@ Choose the version, select **Install** and review the unsigned build warning. On
 
 Close the game or plugin host before changing installed files. Use **Show folder** to inspect the installation and **Verify** to check it. When a local package is available, **Repair** can restore missing files. Changed or extra files block repair. Preserve personal files before resolving a conflict. If recovery pauses, close any application using the files and choose **Retry recovery** in Downloads, even if the product has disappeared from the catalog.
 
+If an update or uninstall reports an unexpected game folder, move the folder shown in the message outside the installation and retry. You can still play a verified game if the extra folder is empty.
+
 ## Updates and rollback
 
 Back up saves, projects and presets before changing versions. Older builds may not read newer data. Select an older published release for an online rollback. **Restore … offline** uses a retained local backup and can work after a release disappears. If the installed game is damaged, offline restore keeps the old files in a separate recovery folder and shows its path. Older installations may have no saved archive. Play and uninstall remain available for verified installed games.
 
 **Update all** includes eligible stable updates across filters. Review each selection and check individual results in Downloads. **Skip** excludes that build from batch and automatic updates. Choose **Allow** to include it again.
+
+To keep a game current, select **Automatically update stable releases** on its card or in Settings. If an automatic update is deferred, check the message on the game card. Rolling back or restoring a game selects **Pin installed version**. Clear that setting when you're ready to update again.
 
 ## VST3 plugins
 

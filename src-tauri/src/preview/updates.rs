@@ -54,13 +54,12 @@ fn accepted(raw: &[u8], offer: &str, client: &Updater) -> Result<tauri_plugin_up
 
 async fn preflight(library: &Library) -> Result<()> {
     let db = library.db.lock().await;
-    if db
-        .prepare(
-            "SELECT 1 FROM mg_game_cleanup
-        UNION ALL SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON j.operation=o.id
-        WHERE o.phase='prepared' AND (j.state IS NULL OR j.state='replacing')",
-        )?
-        .exists([])?
+    // Live maintenance and replacements can have journals too. Use the
+    // same distinction as Downloads, then wait for active readers below.
+    if manager::queue::Queue::Live(&db)
+        .snapshot()?
+        .iter()
+        .any(|op| op["phase"] == "recovering")
     {
         return Err("Complete recovery before updating the launcher.".into());
     }
@@ -177,6 +176,64 @@ mod tests {
             .is_err()
         );
         assert!(serde_json::from_value::<Action>(json!({"action":"updateLauncher"})).is_err());
+    }
+
+    #[tokio::test]
+    async fn activation_waits_for_live_work_and_rechecks_for_recovery() -> Result<()> {
+        for (action, interrupted) in [
+            ("verify", false),
+            ("repair", false),
+            ("restore", false),
+            ("update", false),
+            ("update", true),
+        ] {
+            let tmp = tempfile::tempdir()?;
+            let lib = Library::new(tmp.path().into())?;
+            let reader = lib.barrier.read().await;
+            let id = {
+                let db = lib.db.lock().await;
+                let tx = db.unchecked_transaction()?;
+                let id = manager::queue::begin(&tx, "games:test", "Test", action)?;
+                tx.execute("UPDATE mg_operations SET guidance=NULL WHERE id=?", [&id])?;
+                if action == "update" {
+                    tx.execute("INSERT INTO mg_jobs(operation,request,selection,binding,expires,state,total)
+                        VALUES(?,'req','{}','x',1,'replacing',4)", [&id])?;
+                }
+                if matches!(action, "restore" | "update") {
+                    tx.execute(
+                        "INSERT INTO mg_game_cleanup VALUES('test',?,'v1',x'01','1','1')",
+                        [&id],
+                    )?;
+                }
+                tx.commit()?;
+                id
+            };
+            let finish = async {
+                // The waiting writer must prevent new work before we finish.
+                assert!(lib.barrier.try_read().is_err());
+                let db = lib.db.lock().await;
+                let tx = db.unchecked_transaction()?;
+                if interrupted {
+                    tx.execute(
+                        "UPDATE mg_operations SET guidance='Interrupted' WHERE id=?",
+                        [&id],
+                    )?;
+                } else {
+                    tx.execute("DELETE FROM mg_game_cleanup WHERE operation=?", [&id])?;
+                    manager::queue::finish(&tx, &id, true)?;
+                }
+                tx.commit()?;
+                drop(reader);
+                Result::Ok(())
+            };
+            let (result, finished) = tokio::join!(biased; quiesce(&lib), finish);
+            finished?;
+            assert_eq!(result.is_err(), interrupted, "{action}");
+            if interrupted {
+                assert!(preflight(&lib).await.is_err());
+            }
+        }
+        Ok(())
     }
 
     #[tokio::test]
@@ -380,9 +437,9 @@ mod tests {
         let key = fs::read_to_string(dir.join("mock.key.pub"))?;
         assert_ne!(config["plugins"]["updater"]["pubkey"], key.trim());
         config["plugins"]["updater"]["pubkey"] = json!(key.trim());
-        for n in [8, 9] {
+        for (previous, version) in [("0.1.0-preview.7", "0.2.0"), ("0.2.0", "0.2.1")] {
             let mut context = mock_context(noop_assets());
-            context.package_info_mut().version = format!("0.1.0-preview.{}", n - 1).parse()?;
+            context.package_info_mut().version = previous.parse()?;
             context.config_mut().plugins = serde_json::from_value(config["plugins"].clone())?;
             let app = mock_builder()
                 .plugin(tauri_plugin_updater::Builder::new().build())
@@ -393,9 +450,8 @@ mod tests {
                 .executable_path(&bin)
                 .endpoints(vec![FEED.parse()?])?
                 .build()?;
-            let version = format!("0.1.0-preview.{n}");
-            let bytes = fs::read(dir.join(format!("{n}.tar.gz")))?;
-            let sig = fs::read_to_string(dir.join(format!("{n}.tar.gz.sig")))?;
+            let bytes = fs::read(dir.join(format!("{version}.tar.gz")))?;
+            let sig = fs::read_to_string(dir.join(format!("{version}.tar.gz.sig")))?;
             let manifest = json!({"version":version,"platforms":{(TARGET):{"url":format!("https://github.com/MalevolentGods/mg-launcher/releases/download/v{version}/{FILE}"),"signature":sig.trim()}}});
             let offer = client
                 .restore_update(manifest)?
@@ -411,9 +467,7 @@ mod tests {
             );
             assert_eq!(
                 catalog::sha(&fs::read(&bin)?),
-                catalog::sha(&fs::read(
-                    dir.join(n.to_string()).join(bundle).join(executable)
-                )?)
+                catalog::sha(&fs::read(dir.join(version).join(bundle).join(executable))?)
             );
             assert_eq!(
                 fs::read_dir(scratch.path())?
@@ -425,7 +479,7 @@ mod tests {
             let lib = Library::new(root.clone())?;
             let db = lib.db.try_lock()?;
             assert!(super::super::enabled(&db, "aegean-cities")?);
-            if n == 8 {
+            if version == "0.2.0" {
                 db.execute(
                     "INSERT INTO mg_preferences(product,favorite) VALUES('games:aegean-cities',1)",
                     [],

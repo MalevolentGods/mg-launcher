@@ -1,4 +1,4 @@
-"""Assemble and sign the two built developer previews on the release Mac."""
+"""Assemble and sign the two launcher builds on the release Mac."""
 import base64
 import datetime
 import hashlib

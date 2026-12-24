@@ -102,6 +102,7 @@ export type Game = {
   versions: Build[];
   enabled: boolean;
   policy?: { auto: boolean; pin: boolean };
+  note?: string;
 };
 export type Version = {
   digest: string;

@@ -12,6 +12,7 @@ import time
 
 sys.dont_write_bytecode = True
 import package
+from bump import release_tag
 
 SOURCE = package.SOURCE
 CATALOG = package.CATALOG
@@ -39,13 +40,13 @@ def wait_for_build(tag, commit):
                             "--interval", "30", "--compact")
                 return run_id
         time.sleep(5)
-    raise SystemExit("No preview workflow for this tag and commit")
+    raise SystemExit("No release workflow for this tag and commit")
 
 
 def prepare(out, tag, keys, notes):
     commit = output("git", "rev-parse", tag + "^{commit}")
     if commit != output("git", "rev-parse", "HEAD") or output("git", "diff", "HEAD", "--name-only"):
-        raise SystemExit("Build from a clean checkout of the preview tag")
+        raise SystemExit("Build from a clean checkout of the release tag")
     run_id = wait_for_build(tag, commit)
     with tempfile.TemporaryDirectory() as d:
         package.run("gh", "run", "download", run_id, "-R", SOURCE, "--dir", d,
@@ -104,11 +105,13 @@ def verify(out, prior, notes):
 
 
 def publish_files(out, tag, repo, files, title, body):
-    releases = json.loads(output("gh", "release", "list", "-R", repo, "--json", "tagName",
+    releases = json.loads(output("gh", "release", "list", "-R", repo, "--json", "tagName,isPrerelease,isDraft",
                                  "--limit", "100"))
-    if not any(item["tagName"] == tag for item in releases):
-        guard = ["--verify-tag"] if repo == SOURCE else []
-        package.run("gh", "release", "create", tag, "-R", repo, "--prerelease", *guard,
+    existing = next((item for item in releases if item["tagName"] == tag), None)
+    if existing and (existing["isPrerelease"] or existing["isDraft"]):
+        raise SystemExit(f"Expected a published regular release for {tag}")
+    if not existing:
+        package.run("gh", "release", "create", tag, "-R", repo, "--latest", "--verify-tag",
                     "--title", title, "--notes", body, *(out / name for name in files))
     for name in files:
         url = f"https://github.com/{repo}/releases/download/{tag}/{name}"
@@ -120,9 +123,11 @@ def publish_files(out, tag, repo, files, title, body):
 
 def publish(out, tag, current, notes):
     version = tag[1:]
+    if release_tag(version) != tag:
+        raise SystemExit("Invalid release tag")
     body = f"""{notes}
 
-**From Preview 2 or later** choose **Check for launcher updates**, then **Update and restart**.
+**Updating an existing installation** — Choose **Check for launcher updates**, then **Update and restart**.
 Older installations may need to repeat this step after upgrading to Preview 5.
 After restart, confirm the launcher reports {version} and your library and preferences are intact.
 
@@ -133,14 +138,7 @@ with WebView2, run the Setup.exe and launch from Start. Preview 1 requires manua
 [Verify the downloads](https://github.com/{CATALOG}#verifying-preview-downloads).
 These builds lack Apple notarization and a Windows publisher certificate. Follow your device policies.
 """
-    title = f"MG Launcher {version.split('-')[0]} · Developer Preview {tag.split('.')[-1]}"
-    publish_files(out, tag, SOURCE, ASSETS, title, body)
-    if package.needs_mirror(version):
-        link = f"https://github.com/{SOURCE}/releases/tag/{tag}"
-        mirror = (f"For manual installation, verification and release notes, use "
-                  f"[MG Launcher {version}]({link}). These two identical payloads keep "
-                  "in-app upgrades working for Preview 2 through Preview 4.")
-        publish_files(out, tag, CATALOG, UPDATE_FILES.values(), f"Compatibility update for {version}", mirror)
+    publish_files(out, tag, SOURCE, ASSETS, f"MG Launcher {version}", body)
     # Advertise the modern feed last so interrupted rollouts can resume.
     for name in reversed(current):
         raw = (out / name).read_bytes()
@@ -180,11 +178,11 @@ def main():
         package.run("git", "fetch", "origin", "main")
         if output("git", "rev-parse", "HEAD") != output("git", "rev-parse", "origin/main"):
             raise SystemExit("Sync main before bumping")
-        package.run("cz", "bump", "--increment", "PATCH", "--yes")
-        tag = "v" + json.loads(Path("src-tauri/tauri.preview.conf.json").read_text())["version"]
+        package.run("cz", "bump", "--yes")
+        tag = release_tag(json.loads(Path("src-tauri/tauri.preview.conf.json").read_text())["version"])
         package.run("git", "push", "--atomic", "origin", "main", "refs/tags/" + tag)
         os.execv(sys.executable, [sys.executable, __file__, "--resume", *sys.argv[1:]])
-    tag = "v" + package.VERSION
+    tag = release_tag(package.VERSION)
     out = package.ROOT / "artifacts" / tag
     current = {name: json.loads(output("gh", "api", f"{DOCS}/{name}"))
                for name in notices(package.VERSION)}

@@ -243,6 +243,9 @@ impl Library {
                     return Err("Skipped build changed. Review again.".into());
                 }
                 db.execute("INSERT INTO mg_preferences(product,declined) VALUES(?,?) ON CONFLICT(product) DO UPDATE SET declined=excluded.declined",params![product,matches!(action,Action::Decline).then_some(digest)])?;
+                if source == "games" {
+                    self.changes.lock().await.game_notes.remove(id);
+                }
                 return Ok(json!(true));
             }
             _ => {}
@@ -255,7 +258,8 @@ impl Library {
         }
         let restore = matches!(action, Action::Restore);
         let (name, work) = if source == "plugins" {
-            plugins::maintenance_work(&db, &self.root, id, &action, &digest)?
+            plugins::maintenance_work(&db, &self.root, id, &action, &digest)
+                .inspect_err(|_| self.invalidate_plugins())?
         } else {
             game_work(&db, &self.root, id, &action, &digest)?
         };
@@ -283,11 +287,14 @@ impl Library {
         drop(db);
         self.changed().await;
         let result = async {
-            let prepared = tokio::task::spawn_blocking(work).await??;
+            let prepared = tokio::task::spawn_blocking(work).await;
             let db = self.db.lock().await;
+            // A failed verify can discover external changes and a failed
+            // repair can have restored some files before it stopped.
             if source == "plugins" {
                 self.invalidate_plugins();
             }
+            let prepared = prepared??;
             // Review covers the signed feed, installed digest/receipt and policy.
             if jobs::review(&db, &product)? != review {
                 return Err("Product changed during maintenance.".into());
