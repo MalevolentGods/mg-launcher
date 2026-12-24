@@ -1,33 +1,10 @@
-# MG Launcher developer preview
+# MG Launcher release procedure
 
-[Download the latest preview](https://github.com/MalevolentGods/mg-launcher/releases) and follow the [verification instructions](https://github.com/MalevolentGods/mg-catalog#verifying-preview-downloads). This preview supports Apple Silicon on macOS 14 or later and Windows 11 x64 with WebView2. The Mac bundle has an ad hoc signature. Neither platform has verified publisher signing. Follow device policies if launch is blocked.
+See the [user guide](../user-guide.md) for installation, updates, plugin management and recovery. Preview 1 requires a manual upgrade. Keep the original app name, identifier, per-user installer, updater keys and library directory.
 
-## Update the launcher
+Before publishing the consolidated launcher, run the [isolation and upgrade checks](../development.md#consolidated-launcher). Compare an upgraded profile with a clean install on each OS. Check navigation, action availability, signed offers, shortcuts and a single library after restart. Verify that paused transfers resume by ID and that a busy host defers replacement. Review paired screenshots before replacing baselines. Use the staging option until qualification is complete.
 
-Preview 1 needs one manual upgrade. Quit the old app first. On macOS, extract the ZIP and replace MG Launcher Preview.app in Applications. Keep its original name. On Windows, use the per-user setup executable and launch the installed copy from Start. The old portable executable stays at Preview 1.
-
-Starting with Preview 2, the launcher checks at startup, every six hours, and on demand through **Check for launcher updates**. A new release shows notes and offers **Update and restart** or **Later**. An explicit check shows a dismissed offer again. The app rechecks the signed notice and requires the exact offer the user accepted. A changed offer, old version, active game operation or invalid signature prevents activation. Automatic discovery does not enable unattended installation.
-
-## Product availability by OS
-
-Discover shows every registered game and VST3 plugin. The launcher selects the newest eligible version for this machine. For example, if 1.2.0 ships only for Windows, macOS can still offer 1.1.0. A compatible prerelease remains available through the existing opt-in control.
-
-When no compatible build exists, the card turns gray and names the operating system. If the last compatible release disappears, you can still play and uninstall a verified game or remove a managed plugin through **Manage**. If the launcher cannot verify the installed files, it leaves them in place. A failed refresh keeps the last verified catalog and shows a warning.
-
-## Try the catalog
-
-1. In Discover, select the earlier Heavy Ordnance version. Choose Install and review the unsigned build prompt. Open Library and choose Play. Quit the game before switching versions.
-2. Choose Update. After it finishes, select the older version and choose Roll back. Both actions require network access. Back up saves first. Older versions may be unable to read newer saves.
-3. Enable prereleases for Aegean Cities. The preference persists for that game alone. Approve each unsigned build separately. Star Smuggler initially has one version.
-4. Restart the launcher offline. Check that Library still offers Play. Uninstall removes the managed game folder. A changed or extra file blocks removal, so keep personal files outside this folder.
-
-## Manage VST3 plugins in Preview 4
-
-In **Discover → Plugins**, choose a compatible version and review **Installation details**. Close hosts and scanners before changing a plugin. Installations use `~/Library/Audio/Plug-Ins/VST3` or `%LOCALAPPDATA%\Programs\Common\VST3`. Restart or rescan the host after a change. In Ableton Live, enable the VST3 custom folder in Settings → Plug-Ins if needed and select that per-user folder.
-
-**Adopt** gives the launcher permission to manage a matching copy in place, including future removal. Review the path and version. If a local build differs or a second copy conflicts, preserve your files and resolve the conflict before retrying. System copies stay unmanaged.
-
-Use **Library → Plugins → Manage** to pin a version, opt into automatic updates, restore the previous version offline or uninstall. Rollback pins the restored version. Back up your projects and presets before switching versions. Prerelease visibility is a separate choice per plugin. Automatic updates require a stable, compatible package with a maintainer-reviewed full pass in OpenStudio on Mac or Ableton Live on Windows for that exact platform and archive hash. Smoke tests and pending results never qualify.
+## VST3 release checks
 
 The [signed plugin feed](https://malevolentgods.github.io/mg-catalog/plugins.json) has its own cache and sequence. Keep the game and launcher feeds independent. Each release workflow pins the [VST3 action](https://github.com/MalevolentGods/mg-catalog/tree/main/vst3) and uses a dedicated repository signing key. Record reviewed results in `host-results.json` in mg-catalog. Keep private host logs and projects out of the repository. Use `holds.json` to block a specific package without interrupting the other platform.
 

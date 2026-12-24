@@ -1,0 +1,263 @@
+{
+  "live": {
+    "revision": 4,
+    "feeds": [
+      {
+        "source": "games",
+        "sequence": "12",
+        "status": "cached",
+        "warning": null,
+        "lastSuccess": null,
+        "retryAt": null
+      },
+      {
+        "source": "plugins",
+        "sequence": "7",
+        "status": "cached",
+        "warning": "Plugin refresh failed. Showing cached builds.",
+        "lastSuccess": null,
+        "retryAt": null
+      }
+    ],
+    "folder": null,
+    "operations": [],
+    "products": [
+      {
+        "source": "games",
+        "id": "games:shared",
+        "name": "Pilot",
+        "category": "game",
+        "installed": "v1.0.0",
+        "actions": ["prereleases", "launch", "pin", "automatic", "uninstall"],
+        "reason": null,
+        "releases": [
+          {
+            "reference": "beta",
+            "version": "v3.0.0-beta",
+            "action": null,
+            "reason": "Prerelease opt-in required"
+          },
+          {
+            "reference": "stable",
+            "version": "v2.0.0",
+            "action": "update",
+            "reason": null
+          },
+          {
+            "reference": "current",
+            "version": "v1.0.0",
+            "action": null,
+            "reason": null
+          }
+        ],
+        "details": {
+          "id": "shared",
+          "title": "Pilot",
+          "genre": "Adventure",
+          "description": "Explore",
+          "os": "macOS",
+          "installed": "v1.0.0",
+          "enabled": false,
+          "versions": [
+            {
+              "tag": "v3.0.0-beta",
+              "beta": true,
+              "digest": "preview",
+              "size": 400,
+              "disk": 700
+            },
+            {
+              "tag": "v2.0.0",
+              "beta": false,
+              "digest": "new",
+              "size": 300,
+              "disk": 600
+            },
+            {
+              "tag": "v1.0.0",
+              "beta": false,
+              "digest": "old",
+              "size": 200,
+              "disk": 500
+            }
+          ]
+        }
+      },
+      {
+        "source": "games",
+        "id": "games:withdrawn",
+        "name": "Archive",
+        "category": "game",
+        "installed": "v1.0.0",
+        "actions": ["launch", "pin", "automatic", "uninstall"],
+        "reason": "No compatible build",
+        "releases": [],
+        "details": {
+          "id": "withdrawn",
+          "title": "Archive",
+          "genre": "Puzzle",
+          "description": "",
+          "os": "macOS",
+          "installed": "v1.0.0",
+          "enabled": false,
+          "versions": []
+        }
+      },
+      {
+        "source": "plugins",
+        "id": "plugins:shared",
+        "name": "Filter",
+        "category": "plugin",
+        "installed": null,
+        "actions": [],
+        "reason": "No compatible build",
+        "releases": [
+          {
+            "reference": "held",
+            "version": "v2.0.0",
+            "action": null,
+            "reason": "Host crash"
+          }
+        ],
+        "details": {
+          "id": "shared",
+          "title": "Filter",
+          "genre": "Effect",
+          "description": "",
+          "os": "macOS",
+          "installed": null,
+          "host": "OpenStudio",
+          "path": "Plugins/Filter.vst3",
+          "state": {
+            "active": "",
+            "beta": false,
+            "auto": false,
+            "pin": false,
+            "backup": ""
+          },
+          "adopt": null,
+          "conflict": "",
+          "note": "",
+          "versions": [
+            {
+              "tag": "v2.0.0",
+              "beta": false,
+              "digest": "new",
+              "size": 300,
+              "disk": 600,
+              "compatible": false,
+              "minimum": "14",
+              "results": [],
+              "approved": false,
+              "hold": "Host crash"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "fixture": {
+    "revision": 9,
+    "folder": "Library",
+    "feeds": [
+      {
+        "source": "fixtures",
+        "sequence": "3",
+        "status": "offline",
+        "warning": "Offline · Installed apps still work. Reconnect for updates.",
+        "lastSuccess": 123,
+        "retryAt": null
+      }
+    ],
+    "operations": [
+      {
+        "id": "first",
+        "productId": "fixtures:fixture-score",
+        "name": "Score",
+        "action": "update",
+        "phase": "paused",
+        "actions": ["resume", "cancel"],
+        "bytes": 4,
+        "total": 10,
+        "position": 1
+      }
+    ],
+    "products": [
+      {
+        "source": "fixtures",
+        "id": "fixtures:fixture-score",
+        "name": "Score",
+        "category": "game",
+        "installed": "1.0.0",
+        "actions": ["favorite", "pin", "automatic", "launch"],
+        "reason": "Operation in progress",
+        "releases": [
+          {
+            "reference": "update",
+            "version": "2.0.0",
+            "action": null,
+            "reason": "Operation in progress"
+          }
+        ],
+        "details": {
+          "id": "fixture-score",
+          "name": "Score",
+          "category": "game",
+          "description": "Test game",
+          "version": "2.0.0",
+          "installed": "1.0.0",
+          "update": true,
+          "health": "ready",
+          "favorite": true,
+          "revision": 5,
+          "notes": "Update"
+        }
+      },
+      {
+        "source": "fixtures",
+        "id": "fixtures:fixture-utility",
+        "name": "Utility",
+        "category": "application",
+        "installed": "2.0.0",
+        "actions": ["favorite", "pin", "automatic", "verify", "uninstall"],
+        "reason": "Damaged installation",
+        "releases": [
+          {
+            "reference": "backup",
+            "version": "1.0.0",
+            "action": "restore",
+            "reason": null
+          },
+          {
+            "reference": "latest",
+            "version": "2.0.0",
+            "action": null,
+            "reason": "Catalog unavailable"
+          },
+          {
+            "reference": "history",
+            "version": "1.0.0",
+            "action": null,
+            "reason": "Catalog unavailable"
+          }
+        ],
+        "details": {
+          "id": "fixture-utility",
+          "name": "Utility",
+          "category": "application",
+          "description": "Test app",
+          "version": "2.0.0",
+          "installed": "2.0.0",
+          "health": "damaged",
+          "favorite": false,
+          "revision": 1,
+          "notes": "",
+          "pin": "2.0.0",
+          "repairable": true,
+          "backup": "1.0.0",
+          "history": [{ "releaseId": 10, "version": "1.0.0" }]
+        }
+      }
+    ]
+  }
+}

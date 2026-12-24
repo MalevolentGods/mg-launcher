@@ -27,7 +27,8 @@ struct Catalog {
 }
 #[derive(Deserialize)]
 struct Game {
-    connect: Option<String>,
+    #[serde(default)]
+    connect: Value,
     id: String,
     repo: String,
     name: String,
@@ -76,46 +77,6 @@ fn check_targets(targets: impl Iterator<Item = catalog::Target>) -> Result<()> {
         return Err("Release has no builds".into());
     }
     Ok(())
-}
-
-fn connect_endpoint(data: &Catalog) -> Option<String> {
-    let url = data
-        .games
-        .iter()
-        .find(|g| g.id == "dans-grove")?
-        .connect
-        .as_deref()?;
-    let host = url.strip_prefix("wss://")?;
-    if !host.contains('.')
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-    {
-        return None;
-    }
-    Some(url.to_owned())
-}
-
-async fn account(url: &str, body: Value) -> Result<Value> {
-    let target = format!(
-        "https://{}/account",
-        url.strip_prefix("wss://").ok_or("Invalid MG server")?
-    );
-    let response = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
-        .build()?
-        .post(target)
-        .header("content-type", "application/json")
-        .body(body.to_string())
-        .send()
-        .await?
-        .error_for_status()?;
-    let value: Value = serde_json::from_slice(&response.bytes().await?)?;
-    if let Some(error) = value["error"].as_str() {
-        return Err(error.to_owned().into());
-    }
-    Ok(value)
 }
 
 fn verify(bytes: &[u8]) -> Result<Catalog> {
@@ -178,25 +139,17 @@ impl Game {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "camelCase")]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
-    Account {
-        operation: String,
-        email: String,
-        password: String,
-        code: String,
+    Refresh {},
+    GameSetting {
+        id: String,
+        setting: GameSetting,
+        enabled: bool,
     },
-    Snapshot,
-    Refresh,
     Opt {
         id: String,
         enabled: bool,
-    },
-    Install {
-        id: String,
-        tag: String,
-        digest: String,
-        consent: bool,
     },
     Play {
         id: String,
@@ -206,45 +159,131 @@ pub enum Request {
         tag: String,
     },
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GameSetting {
+    Auto,
+    Pin,
+}
+mod connect;
+mod games;
+mod jobs;
+mod maintenance;
+use std::sync::{Arc, Weak};
+use tokio::sync::{Mutex, RwLock, Semaphore};
+mod storage;
 pub struct Library {
-    session: tokio::sync::Mutex<Option<(String, String)>>,
+    online: std::sync::Mutex<connect::State>,
+    #[cfg(test)]
+    rehearsal: Option<jobs::Rehearsal>,
+    plugin_cache: Mutex<Option<(String, Value)>>,
+    plugin_epoch: std::sync::atomic::AtomicU64,
+    activation: Mutex<()>,
+    barrier: RwLock<()>,
+    slots: Semaphore,
+    writers: Mutex<std::collections::HashMap<String, Weak<Mutex<()>>>>,
     root: PathBuf,
     db: tokio::sync::Mutex<Connection>,
-    _lock: File,
+    _lock: storage::Lock,
+    changes: tokio::sync::Mutex<Changes>,
 }
 impl Library {
     pub fn new(root: PathBuf) -> Result<Self> {
         fs::create_dir_all(&root)?;
         let root = root.canonicalize()?;
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(root.join("library.lock"))?;
-        lock.try_lock()?;
-        let db = Connection::open(root.join("library.sqlite"))?;
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, snapshot BLOB);
-    CREATE TABLE IF NOT EXISTS opts (id TEXT PRIMARY KEY, beta INTEGER);
-    CREATE TABLE IF NOT EXISTS installed (id TEXT PRIMARY KEY, tag TEXT, receipt BLOB);",
-        )?;
-        Ok(Self {
-            session: tokio::sync::Mutex::new(None),
+        let (db, lock) = storage::open(&root)?;
+        jobs::restart(&db, &root)?;
+        let library = Self {
+            online: Default::default(),
+            #[cfg(test)]
+            rehearsal: None,
+            plugin_cache: Default::default(),
+            plugin_epoch: Default::default(),
+            activation: Default::default(),
+            barrier: Default::default(),
+            slots: Semaphore::new(manager::queue::TRANSFER_SLOTS as usize),
+            writers: Default::default(),
             root,
             db: tokio::sync::Mutex::new(db),
             _lock: lock,
-        })
+            changes: Default::default(),
+        };
+        {
+            let db = library.db.try_lock()?;
+            let pending = db
+                .prepare("SELECT product FROM mg_game_cleanup")?
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for id in pending {
+                // Keep blocked journals intact and unrelated products usable.
+                let _ = library.recover_game(&db, &id);
+            }
+        }
+        Ok(library)
     }
     async fn handle(&self, req: Request) -> Result<Value> {
-        let db = &mut *self
-            .db
-            .try_lock()
-            .map_err(|_| "Another operation is in progress")?;
+        let mut buf = vec![];
+        if matches!(req, Request::Refresh {}) {
+            download(URL, 24 << 20, &mut buf).await?;
+        }
+        let guard = self.db.lock().await;
+        let db = &*guard;
+        if let Request::Uninstall{id,..}|Request::Play{id}|Request::GameSetting{id,..}|Request::Opt{id,..}=&req
+            && db.prepare("SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON j.operation=o.id WHERE product=? AND phase='prepared' AND (state='replacing' OR j.operation IS NULL)")?.exists([format!("games:{id}")])? {
+            return Err("Game replacement pending. Reopen the launcher to recover.".into());
+        }
+        let (raw, mut data) = Self::cached(db)?;
+        match req {
+            Request::Refresh {} => {
+                let next = verify(&buf)?;
+                if next.sequence < data.sequence || (next.sequence == data.sequence && raw != buf) {
+                    return Err("Catalog rollback rejected".into());
+                }
+                let tx = db.unchecked_transaction()?;
+                tx.execute("REPLACE INTO feed VALUES (1,?)", [&buf])?;
+                maintenance::refreshed(&tx, 1)?;
+                tx.commit()?;
+                self.online.lock().unwrap().bind(connect::endpoint(&next));
+                data = next;
+            }
+            Request::GameSetting {
+                id,
+                setting,
+                enabled,
+            } => {
+                games::set_policy(db, &id, setting, enabled)?;
+                jobs::collect(db, &self.root)?;
+            }
+            Request::Opt { id, enabled } => {
+                data.game(&id)?;
+                db.execute("REPLACE INTO opts VALUES (?,?)", params![id, enabled])?;
+            }
+            Request::Play { id } => {
+                let b = installed(db, &id)?.ok_or("Install the game first")?;
+                let bundle = self.check(&b)?;
+                let mut child = platform::launch::launch(&bundle, b.entry.as_ref().unwrap())?;
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
+            Request::Uninstall { id, tag } => {
+                self.recover_game(db, &id)?;
+                let b = installed(db, &id)?.ok_or("No installed game")?;
+                if current(db, &id)?.as_deref() != Some(&tag) {
+                    return Err("Installed version changed".into());
+                }
+                self.check(&b)?;
+                self.remove_game(db, &id, &b)?;
+            }
+        }
+        Self::describe(db, data)
+    }
+    fn cached(db: &Connection) -> Result<(Vec<u8>, Catalog)> {
         let raw: Vec<u8> = db
             .query_row("SELECT snapshot FROM feed WHERE id=1", [], |r| r.get(0))
             .optional()?
             .unwrap_or_default();
-        let mut data = if raw.is_empty() {
+        let data = if raw.is_empty() {
             Catalog {
                 sequence: 0,
                 games: vec![],
@@ -252,148 +291,23 @@ impl Library {
         } else {
             verify(&raw)?
         };
-        let mut session = self.session.lock().await;
-        let endpoint = connect_endpoint(&data);
-        let mut sent = false;
-        match req {
-            Request::Account {
-                operation,
-                email,
-                password,
-                code,
-            } => {
-                if operation == "logout" {
-                    if let Some((url, token)) = session.take() {
-                        let _ = account(&url, json!({"action":"logout","session":token})).await;
-                    }
-                } else {
-                    let url = endpoint
-                        .as_deref()
-                        .ok_or("Refresh the MG Connect catalog")?;
-                    if !matches!(operation.as_str(), "register" | "login" | "reset") {
-                        return Err("Unknown account action".into());
-                    }
-                    let reply = account(
-                        url,
-                        json!({"action":operation,"email":email,"password":password,"code":code}),
-                    )
-                    .await?;
-                    sent = reply["sent"] == true;
-                    if !sent {
-                        let token = reply["session"].as_str().ok_or("Sign-in failed")?;
-                        *session = Some((url.to_owned(), token.to_owned()));
-                    }
-                }
-            }
-            Request::Refresh => {
-                let mut buf = vec![];
-                download(URL, 24 << 20, &mut buf).await?;
-                let next = verify(&buf)?;
-                if next.sequence < data.sequence || (next.sequence == data.sequence && raw != buf) {
-                    return Err("Catalog rollback rejected".into());
-                }
-                db.execute("REPLACE INTO feed VALUES (1,?)", [&buf])?;
-                data = next;
-            }
-            Request::Snapshot => {}
-            Request::Opt { id, enabled } => {
-                data.game(&id)?;
-                db.execute("REPLACE INTO opts VALUES (?,?)", params![id, enabled])?;
-            }
-            Request::Install {
-                id,
-                tag,
-                digest,
-                consent,
-            } => {
-                let game = data.game(&id)?;
-                let r = game.release(&tag)?;
-                let b = r.build()?;
-                if !meets_minimum(b)
-                    || !consent
-                    || digest != b.archive_sha256
-                    || (r.beta && !enabled(db, &id)?)
-                {
-                    return Err("Review this build before installing".into());
-                }
-                let prior = installed(db, &id)?;
-                let dest = self.root.join(&digest);
-                if dest.try_exists()? {
-                    return Err("Package folder already exists. Check the library folder.".into());
-                }
-                let mut file = tempfile::tempfile_in(&self.root)?;
-                let url = format!(
-                    "https://github.com/{}/releases/download/{}/{}",
-                    game.repo, tag, b.parts[0].asset_name
-                );
-                download(&url, b.archive_bytes, &mut file).await?;
-                if file.metadata()?.len() != b.archive_bytes || hash(&mut file)? != digest {
-                    return Err("Package checksum mismatch".into());
-                }
-                let (stage, _) = extract(&mut file, b, &self.root)?;
-                let entry = stage
-                    .path()
-                    .join(&b.root_name)
-                    .join(b.entry.as_ref().unwrap());
-                if !platform::trust::architecture(&fs::read(&entry)?) {
-                    return Err("Incompatible game binary".into());
-                }
-                // Keep the exact signed inventory bytes for later verification.
-                save_inventory(&mut file, stage.path())?;
-                if let Some(old) = &prior {
-                    self.check(old)?;
-                }
-                fs::rename(stage.path(), &dest)?;
-                if let Err(e) = db.execute(
-                    "REPLACE INTO installed VALUES (?,?,?)",
-                    params![id, tag, raw],
-                ) {
-                    fs::remove_dir_all(dest)?;
-                    return Err(e.into());
-                }
-                if let Some(old) = prior {
-                    fs::remove_dir_all(self.root.join(old.archive_sha256))?;
-                }
-            }
-            Request::Play { id } => {
-                let b = installed(db, &id)?.ok_or("Install the game first")?;
-                let bundle = self.check(&b)?;
-                let mut grant = String::new();
-                let service = endpoint.as_deref().filter(|_| id == "dans-grove");
-                if let (Some(url), Some((bound, token))) = (service, session.as_ref())
-                    && url == bound
-                    && let Ok(reply) =
-                        account(url, json!({"action":"grant","game":id,"session":token})).await
-                {
-                    grant = reply["token"].as_str().unwrap_or_default().to_owned();
-                }
-                let mut child = platform::launch::launch_connected(
-                    &bundle,
-                    b.entry.as_ref().unwrap(),
-                    service.map(|url| (url, grant.as_str())),
-                )?;
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-            }
-            Request::Uninstall { id, tag } => {
-                let b = installed(db, &id)?.ok_or("No installed game")?;
-                if current(db, &id)?.as_deref() != Some(&tag) {
-                    return Err("Installed version changed".into());
-                }
-                self.check(&b)?;
-                fs::remove_dir_all(self.root.join(b.archive_sha256))?;
-                db.execute("DELETE FROM installed WHERE id=?", [id])?;
-            }
-        }
-        let available = connect_endpoint(&data);
-        if session
-            .as_ref()
-            .is_some_and(|(url, _)| Some(url) != available.as_ref())
-        {
-            *session = None;
-        }
+        Ok((raw, data))
+    }
+    fn describe(db: &Connection, mut data: Catalog) -> Result<Value> {
+        let online = connect::endpoint(&data).is_some();
         let mut games = vec![];
+        let mut q = db.prepare("SELECT id,receipt FROM installed")?;
+        for row in q.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })? {
+            let (id, receipt) = row?;
+            if !data.games.iter().any(|g| g.id == id)
+                && let Some(mut game) = verify(&receipt)?.games.into_iter().find(|g| g.id == id)
+            {
+                game.versions.clear();
+                data.games.push(game);
+            }
+        }
         for g in data.games {
             let mut versions = vec![];
             for r in &g.versions {
@@ -405,15 +319,19 @@ impl Library {
             }
             games.push(
                 json!({"id":g.id,"title":g.name,"description":g.description,"genre":g.genre,
-       "os":OS_NAME,"installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
+       "connect":online && g.id==connect::GAME && connect::eligible(current(db,&g.id)?.as_deref()),
+       "os":OS_NAME,"policy":games::policy(db,&g.id)?,"installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
             );
         }
-        Ok(
-            json!({"games":games,"sequence":data.sequence,"connect":available.is_some(),"signedIn":session.is_some(),"sent":sent}),
-        )
+        Ok(json!({"games":games,"sequence":data.sequence}))
     }
     fn check(&self, b: &Build) -> Result<PathBuf> {
-        let dir = self.root.join(&b.archive_sha256);
+        Self::check_game(&self.root, b)
+    }
+    fn check_game(root: &Path, b: &Build) -> Result<PathBuf> {
+        Self::check_game_at(root.join(&b.archive_sha256), b)
+    }
+    fn check_game_at(dir: PathBuf, b: &Build) -> Result<PathBuf> {
         let bundle = dir.join(&b.root_name);
         let exe = bundle.join(b.entry.as_ref().unwrap());
         platform::launch::ensure_idle(&[exe.canonicalize()?])
@@ -422,7 +340,19 @@ impl Library {
         if catalog::sha(&raw) != b.inventory_sha256 || dir.canonicalize()? != dir {
             return Err("Invalid installed inventory".into());
         }
-        let list: Inventory = serde_json::from_slice(&raw)?;
+        Self::verify_tree(&dir, b, &raw, false)?;
+        Ok(bundle)
+    }
+    fn verify_tree(
+        dir: &Path,
+        b: &Build,
+        raw: &[u8],
+        partial: bool,
+    ) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+        if catalog::sha(raw) != b.inventory_sha256 {
+            return Err("Invalid cleanup inventory".into());
+        }
+        let list: Inventory = serde_json::from_slice(raw)?;
         let mut expected = std::collections::HashMap::new();
         expected.insert(dir.join("inventory.json"), b.inventory_sha256.clone());
         for item in list.entries {
@@ -431,26 +361,39 @@ impl Library {
                 item.sha256.ok_or("Unexpected package entry")?,
             );
         }
-        let mut stack = vec![dir];
+        let parents: std::collections::HashSet<_> = expected
+            .keys()
+            .flat_map(|p| p.ancestors().skip(1))
+            .map(Path::to_owned)
+            .collect();
+        let mut files = vec![];
+        let mut folders = vec![];
+        let mut stack = vec![dir.to_owned()];
         while let Some(folder) = stack.pop() {
+            folders.push(folder.clone());
             for child in folder.read_dir()? {
                 let path = child?.path();
-                if path.canonicalize()? != path {
+                if path.symlink_metadata()?.is_symlink() || path.canonicalize()? != path {
                     return Err("Linked files in game directory".into());
                 }
                 if path.is_dir() {
+                    if partial && !parents.contains(&path) {
+                        return Err("Additional game directory".into());
+                    }
                     stack.push(path);
                 } else if !path.is_file()
                     || expected.remove(&path) != Some(hash(&mut File::open(&path)?)?)
                 {
                     return Err("Game folder contains changed or additional files. Back them up before continuing.".into());
+                } else {
+                    files.push(path);
                 }
             }
         }
-        if !expected.is_empty() {
+        if !partial && !expected.is_empty() {
             return Err("Missing game files".into());
         }
-        Ok(bundle)
+        Ok((files, folders))
     }
 }
 fn hash(f: &mut File) -> Result<String> {
@@ -491,45 +434,486 @@ fn installed(db: &Connection, id: &str) -> Result<Option<Build>> {
         verify(&bytes)?.game(id)?.release(&tag)?.build()?.clone(),
     ))
 }
+#[derive(Debug)]
+struct DownloadError(provider::http::Failure);
+impl std::fmt::Display for DownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Download failed ({:?})", self.0)
+    }
+}
+impl std::error::Error for DownloadError {}
+
+fn refresh_failed(
+    db: &Connection,
+    id: i64,
+    error: &(dyn std::error::Error + 'static),
+) -> Result<()> {
+    let server = match error.downcast_ref::<DownloadError>() {
+        Some(DownloadError(provider::http::Failure::Throttled(seconds))) => *seconds,
+        _ => 0,
+    };
+    let failures: u32 = db
+        .query_row("SELECT failures FROM mg_feeds WHERE id=?", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .unwrap_or_default();
+    let delay = (60u64 << failures.min(9)).min(6 * 3600).max(server);
+    let retry = jobs::now().saturating_add(delay.min(i64::MAX as u64) as i64);
+    db.execute("INSERT INTO mg_feeds(id,retry,failures) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET retry=max(coalesce(retry,0),excluded.retry),failures=min(9,failures+1)",params![id,retry])?;
+    Ok(())
+}
+
 async fn download(url: &str, limit: u64, out: &mut (dyn std::io::Write + Send)) -> Result<()> {
     let net = Http::new(HOST).map_err(|_| "Network unavailable")?;
     net.transfer(url.parse()?, limit, &AtomicBool::new(false), out)
         .await
-        .map_err(|e| format!("Download failed ({e:?})"))?;
+        .map_err(DownloadError)?;
     Ok(())
 }
 mod plugins;
 mod updates;
 
+use crate::protocol::{Event, Events, Kind};
+use tauri::ipc::Channel;
+
+#[derive(Default)]
+struct Changes {
+    revision: u64,
+    events: Events,
+    game_warning: Option<String>,
+    plugin_warning: Option<String>,
+    batch_ids: Vec<String>,
+    plugin_notes: std::collections::HashMap<String, String>,
+}
+
+impl Changes {
+    fn invalidate(&mut self) {
+        self.revision += 1;
+        self.events
+            .emit(|| self.revision, Kind::LibraryChanged, Value::Null);
+    }
+}
+
+impl Library {
+    async fn control(&self, id: String, action: &str) -> Result<Option<jobs::Attempt>> {
+        let db = self.db.lock().await;
+        if action == "retry"
+            && let Some(row) = manager::queue::Queue::Live(&db)
+                .snapshot()?
+                .into_iter()
+                .find(|r| r["id"] == id && r["phase"] == "recovering")
+        {
+            let product = row["productId"]
+                .as_str()
+                .ok_or("Missing recovery product")?;
+            self.recover_product(&db, product)?;
+            return Ok(None);
+        }
+        jobs::control(&db, &self.root, id, action)
+    }
+
+    pub(super) fn recover_product(&self, db: &Connection, product: &str) -> Result<()> {
+        if let Some(id) = product.strip_prefix("games:") {
+            self.recover_game(db, id)?;
+        } else if let Some(id) = product.strip_prefix("plugins:") {
+            self.invalidate_plugins();
+            plugins::retry_recovery(db, &self.root, id)?;
+        } else {
+            return Err("Unknown recovery product".into());
+        }
+        jobs::collect(db, &self.root)
+    }
+
+    async fn catalog_snapshot(&self) -> Value {
+        let (db, mut plugins) = self.plugin_snapshot().await;
+        let games = Self::cached(&db)
+            .and_then(|(_, data)| Self::describe(&db, data))
+            .map_err(|e| e.to_string());
+        let changes = self.changes.lock().await;
+        if let Ok(data) = &mut plugins
+            && let Some(rows) = data["plugins"].as_array_mut()
+        {
+            for row in rows {
+                if let Some(note) = row["id"]
+                    .as_str()
+                    .and_then(|id| changes.plugin_notes.get(id))
+                {
+                    row["note"] = json!(note);
+                }
+            }
+        }
+        let mut view = crate::catalog_view::live(changes.revision, games, plugins);
+        match manager::queue::Queue::Live(&db).snapshot() {
+            Ok(items) => view.operations = items,
+            Err(_) => view.feeds[0].warning = Some("Operation history unavailable".into()),
+        }
+        for feed in &mut view.feeds {
+            if let Ok((last, retry)) = db.query_row(
+                "SELECT success,retry FROM mg_feeds WHERE id=?",
+                [if feed.source == "games" { 1 } else { 2 }],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ) {
+                feed.last_success = last;
+                feed.retry_at = retry;
+            }
+            if feed.warning.is_none() {
+                feed.warning = if feed.source == "games" {
+                    changes.game_warning.clone()
+                } else {
+                    changes.plugin_warning.clone()
+                };
+            }
+        }
+        let mut snapshot = json!(view);
+        // Batch receipts must outlive the ten-entry Downloads history.
+        if !changes.batch_ids.is_empty() {
+            let mut outcomes = serde_json::Map::new();
+            if let Ok(mut q) = db.prepare("SELECT phase FROM mg_operations WHERE id=?") {
+                for id in &changes.batch_ids {
+                    if let Ok(phase) = q.query_row([id], |r| r.get::<_, String>(0)) {
+                        outcomes.insert(id.clone(), json!(phase));
+                    }
+                }
+            }
+            snapshot["batchOutcomes"] = Value::Object(outcomes);
+        }
+        if let Some(products) = snapshot["products"].as_array_mut() {
+            for p in products {
+                if let Some(id) = p["id"].as_str()
+                    && let Ok(review) = jobs::review(&db, id)
+                {
+                    p["review"] = json!(review);
+                    if let Err(e) = maintenance::decorate(&db, p) {
+                        p["reason"] = json!(e.to_string());
+                    }
+                }
+            }
+        }
+        snapshot
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "command", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Read {
+    CatalogSnapshot {},
+    Maintain {
+        product: String,
+        action: maintenance::Action,
+        digest: String,
+        review: String,
+    },
+    Batch {
+        entries: Vec<jobs::BatchEntry>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Enqueue {
+        request_id: uuid::Uuid,
+        product: String,
+        tag: String,
+        digest: String,
+        review: String,
+        consent: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    Control {
+        operation_id: uuid::Uuid,
+        action: String,
+    },
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Message {
+    Connect(connect::Action),
+    Read(Read),
     Plugins(plugins::Action),
     Launcher(updates::Action),
     Games(Request),
 }
 
-#[tauri::command]
-pub async fn dispatch(
-    window: tauri::WebviewWindow,
-    library: tauri::State<'_, Library>,
-    request: Message,
-) -> std::result::Result<Value, String> {
+fn caller(window: &tauri::WebviewWindow) -> std::result::Result<(), String> {
     if window.label() != "main" || !window.url().is_ok_and(|u| crate::local(&u)) {
         return Err("Access denied".into());
     }
-    match request {
-        Message::Plugins(action) => plugins::dispatch(&library, action).await,
-        Message::Games(req) => library.handle(req).await,
-        Message::Launcher(action) => updates::handle(&window, &library, action).await,
-    }
-    .map_err(|e| e.to_string())
+    Ok(())
 }
 
+#[tauri::command]
+pub async fn subscribe(
+    window: tauri::WebviewWindow,
+    library: tauri::State<'_, Arc<Library>>,
+    channel: Channel<Event<Value>>,
+) -> std::result::Result<(), String> {
+    caller(&window)?;
+    let mut changes = library.changes.lock().await;
+    changes.events.subscribe(channel);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn dispatch(
+    window: tauri::WebviewWindow,
+    library: tauri::State<'_, Arc<Library>>,
+    request: Message,
+) -> std::result::Result<Value, String> {
+    caller(&window)?;
+    if let Message::Connect(action) = request {
+        return library.connect(action).await.map_err(|e| e.to_string());
+    }
+    if let Message::Launcher(action) = request {
+        return updates::handle(&window, &library, action)
+            .await
+            .map_err(|e| e.to_string());
+    }
+    if matches!(request, Message::Read(Read::CatalogSnapshot {})) {
+        use tauri::Manager;
+        let mut response = library.catalog_snapshot().await;
+        response["launcherVersion"] = json!(window.app_handle().package_info().version.to_string());
+        return Ok(response);
+    }
+    let _guard = library
+        .barrier
+        .try_read()
+        .map_err(|_| "Launcher activation in progress")?;
+    let game_refresh = matches!(request, Message::Games(Request::Refresh {}));
+    let plugin_refresh = matches!(request, Message::Plugins(plugins::Action::Refresh {}));
+    let changed = !matches!(request, Message::Games(Request::Play { .. }));
+    let result = match request {
+        Message::Read(Read::CatalogSnapshot {}) => unreachable!(),
+        Message::Read(Read::Maintain {
+            product,
+            action,
+            digest,
+            review,
+        }) => library.maintain(product, action, digest, review).await,
+        Message::Read(Read::Batch { entries }) => jobs::batch(&library, entries).await,
+        Message::Plugins(action) => plugins::dispatch(&library, action).await,
+        Message::Games(req) => {
+            let result = library.handle(req).await;
+            if game_refresh && result.is_ok() {
+                let db = library.db.lock().await;
+                if let Ok((_, data)) = Library::cached(&db) {
+                    for game in data.games {
+                        if let Ok(Some(selection)) = games::automatic(&db, &game)
+                            && let Ok((_, Some(job))) = jobs::enqueue(
+                                &db,
+                                &library.root,
+                                uuid::Uuid::new_v4(),
+                                &selection,
+                                None,
+                            )
+                        {
+                            library.schedule(job);
+                        }
+                    }
+                }
+            }
+            result
+        }
+        Message::Launcher(_) | Message::Connect(_) => unreachable!(),
+        Message::Read(Read::Control {
+            operation_id,
+            action,
+        }) => {
+            let job = library
+                .control(operation_id.to_string(), &action)
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(job) = job {
+                library.schedule(job);
+            }
+            Ok(json!({"operationId":operation_id}))
+        }
+        Message::Read(Read::Enqueue {
+            request_id,
+            product,
+            tag,
+            digest,
+            review,
+            consent,
+        }) => {
+            if !consent {
+                return Err("Review the release before installing".into());
+            }
+            let selection = jobs::Selection {
+                product,
+                tag,
+                digest,
+                automatic: false,
+                batch: false,
+            };
+            let (id, job) = jobs::confirm(&library, request_id, &selection, &review)
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(job) = job {
+                library.schedule(job);
+            }
+            Ok(json!({"operationId":id}))
+        }
+    };
+    if (game_refresh || plugin_refresh)
+        && let Err(error) = &result
+    {
+        refresh_failed(
+            &*library.db.lock().await,
+            if game_refresh { 1 } else { 2 },
+            error.as_ref(),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let result = result.map_err(|e| e.to_string());
+    if changed {
+        let mut changes = library.changes.lock().await;
+        if game_refresh {
+            changes.game_warning = result.as_ref().err().cloned();
+        }
+        if plugin_refresh {
+            changes.plugin_warning = match &result {
+                Ok(data) => data["warning"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+                Err(e) => Some(e.clone()),
+            };
+        }
+        if let Ok(data) = &result
+            && let Some(rows) = data["plugins"].as_array()
+        {
+            changes.plugin_notes = rows
+                .iter()
+                .filter_map(|row| {
+                    let note = row["note"].as_str().filter(|s| !s.is_empty())?;
+                    Some((row["id"].as_str()?.to_owned(), note.to_owned()))
+                })
+                .collect();
+        }
+        changes.invalidate();
+    }
+    result
+}
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn portable(target: catalog::Target) -> Value {
+    #[test]
+    fn retries_back_off_independently_and_reset_on_success() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let lib = Library::new(tmp.path().into())?;
+        let db = lib.db.try_lock()?;
+        let retry = |id: i64| {
+            db.query_row("SELECT retry FROM mg_feeds WHERE id=?", [id], |r| {
+                r.get::<_, Option<i64>>(0)
+            })
+        };
+        let offline = DownloadError(provider::http::Failure::Offline);
+        let start = jobs::now();
+        refresh_failed(&db, 1, &offline)?;
+        assert!(retry(1)?.unwrap() >= start + 60);
+        refresh_failed(&db, 1, &offline)?;
+        assert!(retry(1)?.unwrap() >= start + 120);
+        for _ in 0..15 {
+            refresh_failed(&db, 1, &offline)?;
+        }
+        assert!((start + 21600..=jobs::now() + 21600).contains(&retry(1)?.unwrap()));
+        refresh_failed(
+            &db,
+            2,
+            &DownloadError(provider::http::Failure::Throttled(86400)),
+        )?;
+        refresh_failed(&db, 2, &offline)?;
+        assert!(retry(2)?.unwrap() >= start + 86400);
+        let tx = db.unchecked_transaction()?;
+        maintenance::refreshed(&tx, 1)?;
+        tx.commit()?;
+        assert_eq!(retry(1)?, None);
+        refresh_failed(&db, 1, &offline)?;
+        assert!(retry(1)?.unwrap() <= jobs::now() + 60);
+        Ok(())
+    }
+    #[test]
+    fn live_commands_require_the_reviewed_queue_for_installs() {
+        for request in [
+            json!({"action":"snapshot"}),
+            json!({"action":"install","id":"pilot","tag":"v1","digest":"x","consent":true}),
+        ] {
+            assert!(serde_json::from_value::<Message>(request).is_err());
+        }
+        for request in [
+            json!({"action":"refresh"}),
+            json!({"action":"pluginSnapshot"}),
+            json!({"action":"pluginRefresh"}),
+            json!({"action":"pluginChange","id":"gain","operation":"adopt","digest":"x"}),
+            json!({"action":"pluginSetting","id":"gain","setting":"pin","enabled":true}),
+            json!({"action":"checkLauncher"}),
+            json!({"command":"enqueue","product":"games:pilot","tag":"v1","digest":"x","requestId":uuid::Uuid::new_v4(),"review":"r","consent":true}),
+        ] {
+            assert!(
+                serde_json::from_value::<Message>(request.clone()).is_ok(),
+                "{request}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn catalog_reads_never_initialize_or_recover_plugins() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let lib = Library::new(
+            tmp.path()
+                .join("Library/Application Support/app/developer-v1"),
+        )?;
+        let db = lib.db.lock().await;
+        db.execute_batch("PRAGMA query_only=ON;")?;
+        drop(db);
+        let empty = lib.catalog_snapshot().await;
+        assert_eq!(empty["products"], json!([]));
+        assert_eq!(empty["feeds"][1]["status"], "unchecked");
+        let db = lib.db.lock().await;
+        db.execute_batch(
+            "PRAGMA query_only=OFF;
+            CREATE TABLE vst_state(id TEXT PRIMARY KEY,data TEXT);
+            CREATE TABLE vst_pending(id TEXT PRIMARY KEY,target TEXT);",
+        )?;
+        let signed = include_bytes!("../../tests/fixtures/plugins-signed.json");
+        db.execute("INSERT INTO feed VALUES (2,?)", [signed.as_slice()])?;
+        db.execute("INSERT INTO feed VALUES (1,x'00')", [])?;
+        // Mark every plugin pending so even status checks avoid the host's DAW paths.
+        let env: Envelope = serde_json::from_slice(signed)?;
+        let data: Value = serde_json::from_slice(&env.authenticate(
+            "mg.preview.plugins.v1",
+            &public_key(include_str!("preview.pub").trim())?,
+            catalog::envelope::ROOT,
+        )?)?;
+        for p in data["plugins"].as_array().unwrap() {
+            db.execute(
+                "INSERT INTO vst_pending VALUES (?, 'pending')",
+                [p["id"].as_str().unwrap()],
+            )?;
+        }
+        db.execute_batch("PRAGMA query_only=ON;")?;
+        let changes = db.total_changes();
+        drop(db);
+        let (view, ()) = tokio::join!(biased;lib.catalog_snapshot(), async {
+            assert!(lib.db.try_lock().is_ok(),"plugin verification must release the database");
+        });
+        assert_eq!(view["feeds"][0]["status"], "error");
+        assert_eq!(view["feeds"][1]["status"], "cached");
+        let rows = view["products"].as_array().unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|p| {
+            p["reason"] == "Recovery pending"
+                && p["releases"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|r| r["action"].is_null())
+        }));
+        assert_eq!(lib.catalog_snapshot().await, view);
+        assert_eq!(lib.db.lock().await.total_changes(), changes);
+        Ok(())
+    }
+
+    pub(super) fn portable(target: catalog::Target) -> Value {
         let mac = target == catalog::Target::Mac;
         let digest = "a".repeat(64);
         json!({"target":target,"minOS":"1.0","rootName":if mac {"Pilot.app"} else {"Pilot"},
@@ -547,6 +931,7 @@ mod tests {
             "platformVersions":[{"tag":"v1.2.0","beta":false,"builds":[windows]},
                                 {"tag":"v1.3.0-beta","beta":false,"builds":[mac]}]});
         let mut empty = game.clone();
+        empty["connect"] = json!(false);
         empty["id"] = json!("empty");
         empty["versions"] = json!([]);
         empty["platformVersions"] = json!([]);
@@ -593,7 +978,7 @@ mod tests {
         let mut lib = Library::new(tmp.path().to_owned())?;
         let save = tmp.path().join("test-player.save");
         fs::write(&save, b"player data")?;
-        let snap = lib.handle(Refresh).await?;
+        let snap = lib.handle(Refresh {}).await?;
         let raw: Vec<u8> = lib
             .db
             .lock()
@@ -609,7 +994,12 @@ mod tests {
             },
         );
         assert!(verify(&serde_json::to_vec(&forged)?).is_err());
+        let view = lib.catalog_snapshot().await;
         let games = snap["games"].as_array().unwrap();
+        assert_eq!(view["products"].as_array().unwrap().len(), games.len());
+        for (i, game) in games.iter().enumerate() {
+            assert_eq!(&view["products"][i]["details"], game);
+        }
         let pilots = ["heavy-ordnance", "star-smuggler", "aegean-cities"];
         for id in pilots {
             assert!(games.iter().any(|game| game["id"] == id));
@@ -623,15 +1013,15 @@ mod tests {
             for v in versions.iter().take(2).rev().chain(versions.get(1)) {
                 let tag = v["tag"].as_str().unwrap().to_owned();
                 let digest = v["digest"].as_str().unwrap().to_owned();
-                let install = |consent| Install {
-                    id: id.clone(),
+                let selection = jobs::Selection {
+                    product: format!("games:{id}"),
                     tag: tag.clone(),
-                    digest: digest.clone(),
-                    consent,
+                    digest,
+                    automatic: false,
+                    batch: false,
                 };
-                assert!(lib.handle(install(false)).await.is_err());
                 if v["beta"] == true && !enabled(&*lib.db.lock().await, &id)? {
-                    assert!(lib.handle(install(true)).await.is_err());
+                    assert!(selection.plan(&*lib.db.lock().await, &lib.root).is_err());
                     lib.handle(Opt {
                         id: id.clone(),
                         enabled: true,
@@ -639,16 +1029,19 @@ mod tests {
                     .await?;
                 }
                 println!("Installing {id} {tag}");
-                lib.handle(install(true)).await?;
+                let reviewed = jobs::review(&*lib.db.lock().await, &selection.product)?;
+                let (_, job) =
+                    jobs::confirm(&lib, uuid::Uuid::new_v4(), &selection, &reviewed).await?;
+                lib.run_job(job.unwrap()).await?;
                 drop(lib);
                 lib = Library::new(tmp.path().to_owned())?;
-                let reopened = lib.handle(Snapshot).await?;
+                let reopened = lib.catalog_snapshot().await;
                 assert!(
-                    reopened["games"]
+                    reopened["products"]
                         .as_array()
                         .unwrap()
                         .iter()
-                        .any(|g| g["id"] == id && g["installed"] == tag)
+                        .any(|g| g["id"] == selection.product && g["installed"] == tag)
                 );
                 assert_eq!(fs::read(&save)?, b"player data");
                 let build = installed(&*lib.db.lock().await, &id)?.unwrap();
@@ -730,7 +1123,7 @@ mod tests {
         drop(lib);
         let lib = Library::new(tmp.path().to_owned())?;
         assert_eq!(
-            lib.handle(Snapshot).await?["games"]
+            lib.catalog_snapshot().await["products"]
                 .as_array()
                 .unwrap()
                 .len(),

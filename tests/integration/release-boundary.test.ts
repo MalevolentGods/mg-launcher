@@ -46,14 +46,23 @@ test("fixture identity, public keys and local webview permissions stay separate"
     7,
   );
   assert.ok(!JSON.stringify(main).includes(catalogKey));
-  assert.match(
-    read("src/fixtures.rs"),
-    /cfg\(not\(debug_assertions\)\)[\s\S]*compile_error!/,
-  );
-  assert.match(
-    read("src/lib.rs"),
-    /cfg\(feature = "fixtures"\)\]\s+pub mod commands/,
-  );
+  const live = JSON.parse(read("tauri.preview.conf.json"));
+  assert.equal(live.identifier, "com.malevolentgods.launcher.preview");
+  assert.equal(live.productName, "MG Launcher Preview");
+  assert.equal(live.app, undefined);
+  assert.equal(live.bundle.active, true);
+  assert.equal(live.bundle.windows.nsis.installMode, "currentUser");
+  assert.equal(live.plugins.updater.requireSignedVersion, true);
+  assert.notEqual(live.plugins.updater.pubkey, updater.pubkey);
+  assert.notEqual(live.identifier, synthetic.identifier);
+  assert.notEqual(live.identifier, main.identifier);
+  assert.equal(live.build, undefined);
+  assert.equal(main.build.frontendDist, "../dist");
+  assert.equal(synthetic.build.frontendDist, "../artifacts/fixture-ui");
+  const version = readFileSync(".cz.toml", "utf8").match(
+    /^version = "(\d+\.\d+)\.(\d+)"$/m,
+  )!;
+  assert.equal(live.version, version[1] + ".0-preview." + version[2]);
 });
 
 test("distribution rehearsals are read-only and tied to one checkout", () => {

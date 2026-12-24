@@ -8,10 +8,44 @@ pub fn launch(bundle: &Path, entry: &str) -> io::Result<Child> {
     launch_connected(bundle, entry, None)
 }
 
+fn configure(child: &mut Command, connect: Option<(&str, Option<&str>)>) {
+    child
+        .env_remove("MG_CONNECT_URL")
+        .env_remove("MG_CONNECT_GRANT");
+    if let Some((url, grant)) = connect {
+        child.env("MG_CONNECT_URL", url);
+        if let Some(token) = grant {
+            child.env("MG_CONNECT_GRANT", token);
+        }
+    }
+}
+
+#[test]
+fn local_launch_clears_inherited_connect_settings() {
+    let mut child = Command::new("fixture");
+    let endpoint = "wss://connect.example";
+    for (mode, expected) in [
+        (Some((endpoint, Some("fixture"))), (true, true)),
+        (None, (false, false)),
+        (Some((endpoint, None)), (true, false)),
+    ] {
+        configure(&mut child, mode);
+        let present = |name: &str| {
+            child
+                .get_envs()
+                .any(|(key, value)| key == name && value.is_some())
+        };
+        assert_eq!(
+            (present("MG_CONNECT_URL"), present("MG_CONNECT_GRANT")),
+            expected
+        );
+    }
+}
+
 pub fn launch_connected(
     bundle: &Path,
     entry: &str,
-    connect: Option<(&str, &str)>,
+    connect: Option<(&str, Option<&str>)>,
 ) -> io::Result<Child> {
     let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
     if !bundle.is_absolute() || !catalog::build::relative(entry) {
@@ -32,14 +66,7 @@ pub fn launch_connected(
     }
     ensure_idle(std::slice::from_ref(&path))?;
     let mut child = Command::new(&path);
-    child
-        .env_remove("MG_CONNECT_URL")
-        .env_remove("MG_CONNECT_GRANT");
-    if let Some((url, grant)) = connect {
-        child
-            .env("MG_CONNECT_URL", url)
-            .env("MG_CONNECT_GRANT", grant);
-    }
+    configure(&mut child, connect);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

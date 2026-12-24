@@ -1,51 +1,13 @@
-import { useRef, useState } from "react";
+import { canChangeRelease } from "./bridge/catalog";
+import type { CatalogProduct } from "./bridge/models";
+import { useState } from "react";
 import { Button } from "./components/ui/button";
 import { SlidersHorizontal } from "lucide-react";
 
-type Version = {
-  digest: string;
-  tag: string;
-  beta: boolean;
-  approved: boolean;
-  minimum: string;
-  hold?: string;
-  compatible: boolean;
-  size: number;
-  disk: number;
-  results: {
-    host: string;
-    hostVersion: string;
-    scope: string;
-    outcome: string;
-    os: string;
-  }[];
-};
-export type Plugin = {
-  os: string;
-  installed: string | null;
-  id: string;
-  title: string;
-  genre: string;
-  description: string;
-  host: string;
-  path: string;
-  state: {
-    active: string;
-    beta: boolean;
-    pin: boolean;
-    auto: boolean;
-    backup: string;
-  };
-  versions: Version[];
-  adopt: string | null;
-  conflict: string;
-  note: string;
-};
-export type PluginCommand =
-  | { action: "pluginSnapshot" | "pluginRefresh" }
-  | { action: "pluginSetting"; id: string; setting: string; enabled: boolean }
-  | { action: "pluginChange"; id: string; operation: string; digest: string };
-
+import type { Plugin, Version } from "./bridge/models";
+export type { Plugin } from "./bridge/models";
+import type { PluginCommand } from "./bridge/live";
+import { ReviewDialog } from "./views/Confirmation";
 function Signal({ id }: { id: string }) {
   const colors: Record<string, string> = {
     lattice: "#c3fb64",
@@ -118,26 +80,35 @@ function Signal({ id }: { id: string }) {
 export function PluginCard({
   plugin: p,
   busy,
+  open,
+  product,
+  detail = false,
+  actions,
   send,
 }: {
   plugin: Plugin;
   busy: boolean;
+  open?: () => void;
+  product?: CatalogProduct;
+  detail?: boolean;
+  actions?: React.ReactNode;
   send: (cmd: PluginCommand, label: string) => Promise<void>;
 }) {
-  const [expanded, expand] = useState(false);
+  const [expanded, expand] = useState(detail);
   const [choice, select] = useState("");
   const [prompt, ask] = useState<{
     operation: string;
+    review?: string;
     label: string;
     v: Pick<Version, "digest" | "tag">;
   }>();
-  const dialog = useRef<HTMLDialogElement>(null);
+
   const s = p.state;
   const byDigest = (key: string | null) =>
     p.versions.find((v) => v.digest === key);
   const unavailable = !p.versions.some((v) => v.compatible);
   const installed = byDigest(s.active),
-    backup = byDigest(s.backup),
+    backup = byDigest(s.backup) ?? p.offlineBackup,
     adopt = byDigest(p.adopt);
   const managed =
     installed ?? (p.installed ? { tag: p.installed, digest: s.active } : null);
@@ -190,10 +161,11 @@ export function PluginCard({
               ? "outline"
               : "default"
         }
-        disabled={!enabled || disabled}
+        disabled={
+          !enabled || disabled || !canChangeRelease(product, v.tag, operation)
+        }
         onClick={() => {
-          ask({ operation, label, v });
-          dialog.current?.showModal();
+          ask({ operation, label, v, review: product?.review });
         }}
       >
         {label}
@@ -206,7 +178,23 @@ export function PluginCard({
       <Signal id={p.id} />
       <div className="p-5 flex flex-col grow gap-3">
         <div className="eyebrow text-primary">VST3 · {p.genre}</div>
-        <h2 className="text-2xl font-bold">{p.title}</h2>
+        {detail ? (
+          <h1>{p.title}</h1>
+        ) : (
+          <h2 className="text-2xl font-bold">
+            {open ? (
+              <button
+                className="hover:underline text-left"
+                data-details={"plugins:" + p.id}
+                onClick={open}
+              >
+                {p.title}
+              </button>
+            ) : (
+              p.title
+            )}
+          </h2>
+        )}
         <p className="text-sm text-zinc-300 grow">{p.description}</p>
         {managed && (
           <p className="text-sm">
@@ -341,14 +329,18 @@ export function PluginCard({
                 ? "In Live, open Settings → Plug-Ins. If needed, select the containing VST3 folder as the VST3 custom folder and rescan."
                 : "Restart or rescan VST3 plugins in OpenStudio or REAPER after changes."}
             </p>
-            {!unavailable && managed && (
+            {managed && (
               <>
-                {toggle("pin", "Pin " + managed.tag)}
-                {toggle("auto", "Automatic updates")}
-                <p className="text-xs text-zinc-400">
-                  Automatic updates require a stable build verified in {p.host}.
-                  Pins pause updates.
-                </p>
+                {!unavailable && (
+                  <>
+                    {toggle("pin", "Pin " + managed.tag)}
+                    {toggle("auto", "Automatic updates")}
+                    <p className="text-xs text-zinc-400">
+                      Automatic updates require a stable build verified in{" "}
+                      {p.host}. Pins pause updates.
+                    </p>
+                  </>
+                )}
                 {backup &&
                   change(
                     "restore",
@@ -362,50 +354,56 @@ export function PluginCard({
           </>
         )}
       </div>
-      <dialog ref={dialog} aria-label={p.title + " confirmation"}>
-        {prompt && (
-          <>
-            <h2 className="text-xl font-bold">
-              {prompt.label} · {p.title} {prompt.v.tag}
-            </h2>
-            <p className="mt-3 break-all text-sm">{p.path}</p>
-            <p className="mt-3">
-              {prompt.operation === "adopt"
-                ? "Let MG Launcher manage this existing copy, including updates and removal. The files will stay in place."
-                : prompt.operation === "remove"
-                  ? "Remove the verified plugin and its local backup. User presets stay in place."
-                  : "Unsigned developer build. Close your DAW and scanners before continuing. Back up projects and presets before switching versions."}
-            </p>
-            {(prompt.operation === "restore" ||
-              prompt.label === "Roll back") && (
-              <p>The restored version will be pinned.</p>
-            )}
-            <div className="mt-5 flex justify-end gap-3">
-              <Button variant="outline" onClick={() => dialog.current?.close()}>
-                Cancel
-              </Button>
-              <Button
-                disabled={!enabled}
-                onClick={() => {
-                  dialog.current?.close();
-                  select("");
-                  void send(
-                    {
-                      action: "pluginChange",
-                      id: p.id,
-                      operation: prompt.operation,
-                      digest: prompt.v.digest,
-                    },
-                    "Verifying " + p.title + "…",
-                  );
-                }}
-              >
-                Confirm {prompt.label.toLowerCase()}
-              </Button>
-            </div>
-          </>
-        )}
-      </dialog>
+      {prompt && (
+        <ReviewDialog
+          close={() => ask(undefined)}
+          action={
+            <Button
+              disabled={
+                !enabled ||
+                prompt.review !== product?.review ||
+                !canChangeRelease(product, prompt.v.tag, prompt.operation) ||
+                ![
+                  ...p.versions.map((v) => v.digest),
+                  s.active,
+                  s.backup,
+                ].includes(prompt.v.digest)
+              }
+              onClick={() => {
+                ask(undefined);
+                select("");
+                void send(
+                  {
+                    action: "pluginChange",
+                    id: p.id,
+                    operation: prompt.operation,
+                    digest: prompt.v.digest,
+                  },
+                  "Verifying " + p.title + "…",
+                );
+              }}
+            >
+              Confirm {prompt.label.toLowerCase()}
+            </Button>
+          }
+        >
+          <h2 id="install-title" className="text-xl font-bold">
+            {prompt.label} · {p.title} {prompt.v.tag}
+          </h2>
+          <p className="mt-3 break-all text-sm">{p.path}</p>
+          <p className="mt-3">
+            {prompt.operation === "adopt"
+              ? "Let MG Launcher manage this existing copy, including updates and removal. The files will stay in place."
+              : prompt.operation === "remove"
+                ? "Remove the verified plugin and its local backup. User presets stay in place."
+                : "Unsigned build. Close your DAW and scanners before continuing. Back up projects and presets before switching versions."}
+          </p>
+          {(prompt.operation === "restore" || prompt.label === "Roll back") && (
+            <p>The restored version will be pinned.</p>
+          )}
+        </ReviewDialog>
+      )}
+      {actions && <div className="px-5 pb-4">{actions}</div>}
     </article>
   );
 }

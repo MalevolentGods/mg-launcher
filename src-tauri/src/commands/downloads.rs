@@ -2,11 +2,6 @@ use super::*;
 use manager::{queue, transfer};
 
 use std::time::Instant;
-impl Session {
-    pub(super) fn valid_attempt(&self, op: Uuid, attempt: i64, phase: &str) -> Result<bool> {
-        Ok(self.db.conn().prepare("SELECT 1 FROM queue_state q JOIN operations o ON q.operation=o.id WHERE id=? AND attempt=? AND phase=?")?.exists(params![op.to_string(),attempt,phase])?)
-    }
-}
 impl Desktop {
     pub(super) async fn control(&self, op: Uuid, action: Control) -> Reply {
         if matches!(action, Control::Retry) {
@@ -60,16 +55,8 @@ impl Desktop {
         }
         if matches!(action, Control::Pause | Control::Cancel) {
             let cancel = matches!(action, Control::Cancel);
-            s.db.conn()
-                .execute(
-                    "UPDATE operations SET phase=? WHERE id=?",
-                    params![if cancel { "cancelled" } else { "paused" }, key],
-                )
-                .map_err(Error::from)?;
+            s.db.interrupt(&key, &phase, cancel)?;
             if cancel {
-                s.db.conn()
-                    .execute("DELETE FROM transfers WHERE operation=?", [key])
-                    .map_err(Error::from)?;
                 transfer::collect(&s.db)?;
             }
             s.emit();
@@ -103,35 +90,36 @@ impl Desktop {
         attempt: i64,
         b: &catalog::build::Build,
     ) -> std::result::Result<transfer::Archive, Failure> {
-        // A stalled socket must release its queue slot on pause or cancellation.
-        let watch = async {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                if !self
+        queue::watch_transfer(
+            self.stream_parts(op, attempt, b, provider::resume::isolated),
+            || async {
+                Ok(self
                     .session
                     .lock()
                     .await
-                    .valid_attempt(op, attempt, "downloading")?
-                {
-                    return Err(fail(Code::Interrupted));
-                }
-            }
-        };
-        tokio::select! {
-            result=self.stream_parts(op,attempt,b)=>result,
-            stopped=watch=>stopped,
-        }
+                    .db
+                    .valid_attempt(op, attempt, "downloading")?)
+            },
+            || fail(Code::Interrupted),
+        )
+        .await
     }
     async fn stream_parts(
         &self,
         op: Uuid,
         attempt: i64,
         b: &catalog::build::Build,
+        source: impl AsyncFn(
+            &catalog::build::Part,
+            u64,
+            Option<&str>,
+        )
+            -> std::result::Result<provider::resume::Stream, provider::http::Failure>,
     ) -> std::result::Result<transfer::Archive, Failure> {
         let key = op.to_string();
         let mut data = {
             let s = self.session.lock().await;
-            if !s.valid_attempt(op, attempt, "downloading")? {
+            if !s.db.valid_attempt(op, attempt, "downloading")? {
                 return Err(fail(Code::Interrupted));
             }
             transfer::Partial::open(&s.db, &key, b)?
@@ -139,35 +127,29 @@ impl Desktop {
         let mut buffered = Vec::new();
         let mut last = None::<Instant>;
         while let Some(part) = data.current() {
-            let mut stream =
-                match provider::resume::isolated(part, data.offset(), data.validator.as_deref())
-                    .await
-                {
-                    Ok(stream) => stream,
-                    Err(provider::http::Failure::Throttled(delay)) => {
-                        let mut s = self.session.lock().await;
-                        if s.valid_attempt(op, attempt, "downloading")? {
-                            s.db.conn()
-                                .execute(
-                                    "UPDATE queue_state SET next_try=? WHERE operation=?",
-                                    params![
-                                        now().saturating_add(delay.clamp(1, 86400)) as i64,
-                                        key
-                                    ],
-                                )
-                                .map_err(Error::from)?;
-                            s.emit();
-                        }
-                        return Err(fail(Code::Throttled));
+            let mut stream = match source(part, data.offset(), data.validator.as_deref()).await {
+                Ok(stream) => stream,
+                Err(provider::http::Failure::Throttled(delay)) => {
+                    let mut s = self.session.lock().await;
+                    if s.db.valid_attempt(op, attempt, "downloading")? {
+                        s.db.conn()
+                            .execute(
+                                "UPDATE queue_state SET next_try=? WHERE operation=?",
+                                params![now().saturating_add(delay.clamp(1, 86400)) as i64, key],
+                            )
+                            .map_err(Error::from)?;
+                        s.emit();
                     }
-                    Err(provider::http::Failure::Denied) => {
-                        return Err(fail(Code::IntegrityFailure));
-                    }
-                    Err(_) => return Err(fail(Code::Offline)),
-                };
+                    return Err(fail(Code::Throttled));
+                }
+                Err(provider::http::Failure::Denied) => {
+                    return Err(fail(Code::IntegrityFailure));
+                }
+                Err(_) => return Err(fail(Code::Offline)),
+            };
             if stream.offset == 0 && data.offset() != 0 {
                 let mut s = self.session.lock().await;
-                if !s.valid_attempt(op, attempt, "downloading")? {
+                if !s.db.valid_attempt(op, attempt, "downloading")? {
                     return Err(fail(Code::Interrupted));
                 }
                 data.restart(&s.db)?;
@@ -192,7 +174,7 @@ impl Desktop {
                     continue;
                 }
                 let mut s = self.session.lock().await;
-                if !s.valid_attempt(op, attempt, "downloading")? {
+                if !s.db.valid_attempt(op, attempt, "downloading")? {
                     return Err(fail(Code::Interrupted));
                 }
                 data.append(&s.db, &buffered, stream.etag.as_deref())

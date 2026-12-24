@@ -11,16 +11,20 @@ const HOST_NAME: &str = if cfg!(windows) {
 };
 
 #[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "camelCase")]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
-    PluginSnapshot,
-    PluginRefresh,
-    PluginChange {
+    #[serde(rename = "pluginSnapshot")]
+    Snapshot {},
+    #[serde(rename = "pluginRefresh")]
+    Refresh {},
+    #[serde(rename = "pluginChange")]
+    Change {
         id: String,
         operation: String,
         digest: String,
     },
-    PluginSetting {
+    #[serde(rename = "pluginSetting")]
+    Setting {
         id: String,
         setting: String,
         enabled: bool,
@@ -220,14 +224,23 @@ fn save(db: &Connection, id: &str, s: &State) -> Result<()> {
     )?;
     Ok(())
 }
+fn pending_target(db: &Connection, id: &str) -> Result<String> {
+    Ok(db
+        .query_row("SELECT target FROM vst_pending WHERE id=?", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .unwrap_or_default())
+}
 // Like game receipts, retain the signed snapshot rather than trusting a
-// serialized local path or inventory. Only active and backup builds need it.
+// serialized local path or inventory. Keep the pending target until recovery finishes.
 fn remember(db: &Connection, p: &Plugin, s: &State) -> Result<()> {
+    let target = pending_target(db, &p.id)?;
     db.execute(
-        "DELETE FROM vst_receipts WHERE id=? AND digest NOT IN (?,?)",
-        params![p.id, s.active, s.backup],
+        "DELETE FROM vst_receipts WHERE id=? AND digest NOT IN (?,?,?)",
+        params![p.id, s.active, s.backup, target],
     )?;
-    for digest in [&s.active, &s.backup] {
+    for digest in [&s.active, &s.backup, &target] {
         if !digest.is_empty() && p.lookup(digest).is_ok() {
             db.execute(
                 "INSERT OR IGNORE INTO vst_receipts SELECT ?,?,snapshot FROM feed WHERE id=2",
@@ -239,7 +252,13 @@ fn remember(db: &Connection, p: &Plugin, s: &State) -> Result<()> {
 }
 
 fn load_receipts(db: &Connection, p: &mut Plugin, s: &State) -> Result<()> {
-    for digest in [&s.active, &s.backup] {
+    if !db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='vst_receipts'")?
+        .exists([])?
+    {
+        return Ok(());
+    }
+    for digest in [&s.active, &s.backup, &pending_target(db, &p.id)?] {
         if digest.is_empty() || p.lookup(digest).is_ok() {
             continue;
         }
@@ -344,7 +363,14 @@ fn check(path: &Path, r: &ReleaseInfo) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(test)]
+thread_local! {pub(super) static HOST_BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };}
+
 fn idle(path: Option<&Path>) -> Result<()> {
+    #[cfg(test)]
+    if HOST_BUSY.get() {
+        return Err("Close your DAW and plugin scanners, then retry.".into());
+    }
     platform::vst3::idle(path).map_err(|_| {
         "Close your DAW and plugin scanners, then retry. The plugin may be in use.".into()
     })
@@ -432,6 +458,22 @@ impl Paths {
 
 /// Save the intended move before touching a DAW folder. An interrupted
 /// replacement rolls back on the next safe check. Unknown files never move.
+fn reversed(db: &Connection, id: &str) -> Result<()> {
+    let tx = db.unchecked_transaction()?;
+    tx.execute("DELETE FROM vst_pending WHERE id=?", [id])?;
+    let pending: Option<String> = tx
+        .query_row(
+            "SELECT id FROM mg_operations WHERE product=? AND phase='prepared'",
+            [format!("plugins:{id}")],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(op) = pending {
+        manager::queue::finish(&tx, &op, false)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
 fn recover(db: &Connection, paths: &Paths, p: &Plugin, s: &State) -> Result<()> {
     let Some(next) = db
         .query_row("SELECT target FROM vst_pending WHERE id=?", [&p.id], |r| {
@@ -454,8 +496,7 @@ fn recover(db: &Connection, paths: &Paths, p: &Plugin, s: &State) -> Result<()> 
         if let Some(r) = old
             && check(&dest, r).is_ok()
         {
-            db.execute("DELETE FROM vst_pending WHERE id=?", [&p.id])?;
-            return Ok(());
+            return reversed(db, &p.id);
         }
         let r = p.local(&next)?;
         check(&dest, r)?;
@@ -472,8 +513,7 @@ fn recover(db: &Connection, paths: &Paths, p: &Plugin, s: &State) -> Result<()> 
         store.check()?;
         move_exclusive(&backup, &dest)?;
     }
-    db.execute("DELETE FROM vst_pending WHERE id=?", [&p.id])?;
-    Ok(())
+    reversed(db, &p.id)
 }
 fn discard(paths: &Paths, r: &ReleaseInfo) -> Result<()> {
     let path = paths.backup(r);
@@ -487,13 +527,14 @@ fn discard(paths: &Paths, r: &ReleaseInfo) -> Result<()> {
     }
     Ok(())
 }
-async fn change(
-    db: &mut Connection,
+fn commit_change(
+    db: &Connection,
     paths: &Paths,
     p: &Plugin,
     s: &mut State,
     op: &str,
     digest: &str,
+    transfer: Option<(&str, Option<&Path>)>,
 ) -> Result<()> {
     let dest = paths.dest(p);
     paths.conflicts(p)?;
@@ -516,7 +557,11 @@ async fn change(
         updated.pin = false;
         None
     } else {
-        let r = p.lookup(digest)?;
+        let r = if op == "restore" {
+            p.local(digest)?
+        } else {
+            p.lookup(digest)?
+        };
         if !r.compatible() || (r.beta && !s.beta && op != "restore") || digest == s.active {
             return Err("Ineligible plugin version".into());
         }
@@ -529,9 +574,13 @@ async fn change(
                 return Err("Already managed".into());
             }
             check(&dest, r)?;
+            paths.conflicts(p)?;
+            idle(Some(&r.binary(&dest)))?;
             let tx = db.unchecked_transaction()?;
+            let job = manager::queue::begin(&tx, &format!("plugins:{}", p.id), &p.name, op)?;
             remember(&tx, p, &updated)?;
             save(&tx, &p.id, &updated)?;
+            manager::queue::finish(&tx, &job, true)?;
             tx.commit()?;
             *s = updated;
             return Ok(());
@@ -562,17 +611,11 @@ async fn change(
                 return Err("Missing local backup".into());
             }
             let b = &r.native().package;
-            let url = format!(
-                "https://github.com/{}/releases/download/{}/{}",
-                p.repo, r.tag, b.parts[0].asset_name
-            );
-            let mut f = tempfile::tempfile_in(store.check()?)?;
-            download(&url, b.archive_bytes, &mut f).await?;
-            if f.metadata()?.len() != b.archive_bytes || hash(&mut f)? != digest {
-                return Err("Plugin checksum mismatch".into());
-            }
-            let (tmp, _) = extract(&mut f, b, store.check()?)?;
-            let src = tmp.path().join(&b.root_name);
+            let stage = transfer
+                .and_then(|(_, stage)| stage)
+                .ok_or("Missing verified package")?;
+            let src = stage.join(&b.root_name);
+            store.check()?;
             check(&src, r)?;
             move_exclusive(&src, &slot)?;
         }
@@ -583,10 +626,19 @@ async fn change(
         check(&dest, r)?
     }
     idle(old.map(|r| r.binary(&dest)).as_deref())?;
-    db.execute(
+    let tx = db.unchecked_transaction()?;
+    let job = if let Some((id, _)) = transfer {
+        jobs::replacing(&tx, id)?;
+        id.to_owned()
+    } else {
+        manager::queue::begin(&tx, &format!("plugins:{}", p.id), &p.name, op)?
+    };
+    tx.execute(
         "INSERT INTO vst_pending VALUES (?,?)",
         params![p.id, updated.active],
     )?;
+    remember(&tx, p, s)?;
+    tx.commit()?;
     let result = (|| -> Result<()> {
         user.check()?;
         store.check()?;
@@ -605,6 +657,25 @@ async fn change(
         remember(&tx, p, &updated)?;
         save(&tx, &p.id, &updated)?;
         tx.execute("DELETE FROM vst_pending WHERE id=?", [&p.id])?;
+        let product = format!("plugins:{}", p.id);
+        if let Some(r) = next {
+            if transfer.is_some() {
+                let raw: Vec<u8> =
+                    tx.query_row("SELECT snapshot FROM feed WHERE id=2", [], |row| row.get(0))?;
+                maintenance::retain(
+                    &tx,
+                    &product,
+                    r.digest(),
+                    Some(&s.active),
+                    &r.tag,
+                    &raw,
+                    &job,
+                )?;
+            }
+        } else {
+            tx.execute("DELETE FROM mg_saved WHERE product=?", [product])?;
+        }
+        manager::queue::finish(&tx, &job, true)?;
         tx.commit()?;
         Ok(())
     })();
@@ -654,9 +725,12 @@ fn automatic<'a>(p: &'a Plugin, s: &State) -> Option<&'a ReleaseInfo> {
         .iter()
         .find(|r| r.version() > current.version() && r.compatible() && r.approved())
 }
-async fn refresh(db: &mut Connection, old: &[u8]) -> Result<Feed> {
+pub(super) async fn fetch_feed() -> Result<Vec<u8>> {
     let mut bytes = vec![];
     download(FEED, 24 << 20, &mut bytes).await?;
+    Ok(bytes)
+}
+fn refresh(db: &Connection, old: &[u8], bytes: Vec<u8>) -> Result<Feed> {
     let new = verify_feed(&bytes)?;
     let tx = db.unchecked_transaction()?;
     if !old.is_empty() {
@@ -670,10 +744,17 @@ async fn refresh(db: &mut Connection, old: &[u8]) -> Result<Feed> {
         }
     }
     tx.execute("REPLACE INTO feed VALUES (2,?)", [bytes])?;
+    maintenance::refreshed(&tx, 2)?;
     tx.commit()?;
     Ok(new)
 }
-async fn handle(db: &mut Connection, paths: &Paths, action: Action) -> Result<Value> {
+fn apply(
+    db: &Connection,
+    paths: &Paths,
+    action: Action,
+    fetched: Option<Result<Vec<u8>>>,
+    automatic_jobs: &mut Vec<jobs::Selection>,
+) -> Result<Value> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS vst_state(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS vst_receipts(id TEXT, digest TEXT, snapshot BLOB NOT NULL, PRIMARY KEY(id,digest));
@@ -685,18 +766,17 @@ async fn handle(db: &mut Connection, paths: &Paths, action: Action) -> Result<Va
         .unwrap_or_default();
     let mut warning = String::new();
     let mut fresh = false;
-    let data = if matches!(action, Action::PluginRefresh)
-        || matches!(&action,Action::PluginChange{operation,..} if operation=="install"||operation=="adopt")
-    {
-        match refresh(db, &raw).await {
+    let data = if let Some(result) = fetched {
+        match result.and_then(|bytes| refresh(db, &raw, bytes)) {
             Ok(d) => {
-                fresh = matches!(action, Action::PluginRefresh);
+                fresh = matches!(action, Action::Refresh {});
                 Some(d)
             }
             Err(e) => {
-                if matches!(action, Action::PluginChange { .. }) {
+                if matches!(action, Action::Change { .. }) {
                     return Err(format!("Refresh required before installing. {e}").into());
                 }
+                refresh_failed(db, 2, e.as_ref())?;
                 warning = format!("Plugin refresh failed. Showing cached builds. {e}");
                 None
             }
@@ -709,7 +789,8 @@ async fn handle(db: &mut Connection, paths: &Paths, action: Action) -> Result<Va
         None if raw.is_empty() => Feed::default(),
         None => verify_feed(&raw)?,
     };
-    if let Action::PluginChange { id, .. } | Action::PluginSetting { id, .. } = &action
+    include_local(db, &mut data)?;
+    if let Action::Change { id, .. } | Action::Setting { id, .. } = &action
         && !data.plugins.iter().any(|p| p.id == *id)
     {
         return Err("Plugin unavailable. Refresh the catalog.".into());
@@ -719,10 +800,18 @@ async fn handle(db: &mut Connection, paths: &Paths, action: Action) -> Result<Va
         let mut s = state(db, &p.id)?;
         load_receipts(db, p, &s)?;
         let recovery = recover(db, paths, p, &s);
-        let mut note = String::new();
+        if matches!(&action,Action::Change{id,..}|Action::Setting{id,..} if *id==p.id)
+            && let Err(e) = &recovery
+        {
+            return Err(e.to_string().into());
+        }
+        if matches!(&action,Action::Setting{id,..}|Action::Change{id,..} if *id==p.id)
+            && db.prepare("SELECT 1 FROM mg_operations WHERE product=? AND phase='prepared' AND action IN ('verify','repair')")?.exists([format!("plugins:{}",p.id)])? {
+            return Err("Finish plugin maintenance first.".into())
+        }
         if recovery.is_ok() {
             match &action {
-                Action::PluginSetting {
+                Action::Setting {
                     id,
                     setting,
                     enabled,
@@ -735,63 +824,473 @@ async fn handle(db: &mut Connection, paths: &Paths, action: Action) -> Result<Va
                     }
                     save(db, id, &s)?;
                 }
-                Action::PluginChange {
+                Action::Change {
                     id,
                     operation,
                     digest,
                 } if *id == p.id => {
-                    if !matches!(
-                        operation.as_str(),
-                        "remove" | "install" | "restore" | "adopt"
-                    ) {
+                    if !matches!(operation.as_str(), "remove" | "restore" | "adopt") {
                         return Err("Invalid action".into());
                     }
-                    change(db, paths, p, &mut s, operation, digest).await?;
+                    commit_change(db, paths, p, &mut s, operation, digest, None)?;
                 }
                 _ if fresh => {
-                    if let Some(r) = automatic(p, &s)
-                        && let Err(e) = change(db, paths, p, &mut s, "auto", r.digest()).await
-                    {
-                        note = format!("Update deferred. {e}")
+                    if let Some(r) = automatic(p, &s) {
+                        automatic_jobs.push(jobs::Selection {
+                            product: format!("plugins:{}", p.id),
+                            tag: r.tag.clone(),
+                            digest: r.digest().into(),
+                            automatic: true,
+                            batch: false,
+                        });
                     }
                 }
                 _ => {}
             }
         }
-        let (adopt, conflict) = match recovery.and_then(|_| {
-            if s.active.is_empty() && p.versions.is_empty() {
-                Ok(None)
-            } else {
-                status(paths, p, &s)
-            }
-        }) {
-            Ok(a) => (a, String::new()),
-            Err(e) => (None, e.to_string()),
-        };
-        let versions: Vec<_> = p
-            .versions
-            .iter()
-            .map(|r| {
-                let a = r.native();
-                json!({"tag":r.tag,"digest":r.digest(),"beta":r.beta,"size":a.package.archive_bytes,
-        "disk":a.package.unpacked_bytes,"minimum":a.package.min_os,"compatible":r.compatible(),
-        "hold":a.hold,"approved":r.approved(),"results":a.results})
-            })
-            .collect();
-        let installed = p.local(&s.active).ok().map(|r| &r.tag);
-        rows.push(json!({"os":OS_NAME,"installed":installed,"id":p.id,"title":p.name,"genre":p.genre,"description":p.description,"repo":p.repo,"path":paths.dest(p),
-        "state":s,"versions":versions,"adopt":adopt,"conflict":conflict,"note":note,"host":HOST_NAME}));
+        // The UI reads verified rows via plugin_snapshot outside the database lock.
+        rows.push(json!({"id":p.id,"note":""}));
     }
     Ok(json!({"plugins":rows,"warning":warning,"sequence":data.sequence}))
 }
-pub async fn dispatch(library: &Library, action: Action) -> Result<Value> {
-    let mut db = library.db.lock().await;
-    handle(&mut db, &Paths::new(&library.root)?, action).await
+fn describe(paths: &Paths, p: &Plugin, s: &State, recovery: Result<()>, note: &str) -> Value {
+    let (adopt, conflict) = match recovery.and_then(|_| {
+        if s.active.is_empty() && p.versions.is_empty() {
+            Ok(None)
+        } else {
+            status(paths, p, s)
+        }
+    }) {
+        Ok(a) => (a, String::new()),
+        Err(e) => (None, e.to_string()),
+    };
+    let versions: Vec<_> = p
+        .versions
+        .iter()
+        .map(|r| {
+            let a = r.native();
+            json!({"tag":r.tag,"digest":r.digest(),"beta":r.beta,"size":a.package.archive_bytes,
+        "disk":a.package.unpacked_bytes,"minimum":a.package.min_os,"compatible":r.compatible(),
+        "hold":a.hold,"approved":r.approved(),"results":a.results})
+        })
+        .collect();
+    let installed = p.local(&s.active).ok().map(|r| &r.tag);
+    json!({"os":OS_NAME,"installed":installed,"id":p.id,"title":p.name,"genre":p.genre,"description":p.description,"repo":p.repo,"path":paths.dest(p),
+        "offlineBackup":p.local(&s.backup).ok().map(|r|json!({"digest":r.digest(),"tag":r.tag,"compatible":r.compatible()})),
+        "state":s,"versions":versions,"adopt":adopt,"conflict":conflict,"note":note,"host":HOST_NAME})
+}
+
+struct Projection {
+    sequence: u64,
+    rows: Vec<(Plugin, State, bool)>,
+}
+impl Projection {
+    fn render(self, paths: &Paths) -> Value {
+        let rows: Vec<_> = self
+            .rows
+            .into_iter()
+            .map(|(p, s, pending)| {
+                let readiness = if pending {
+                    Err("Recovery pending".into())
+                } else {
+                    Ok(())
+                };
+                describe(paths, &p, &s, readiness, "")
+            })
+            .collect();
+        json!({"plugins":rows,"sequence":self.sequence})
+    }
+}
+
+#[cfg(test)]
+pub(super) fn read_catalog(db: &Connection, root: &Path) -> Result<Value> {
+    Ok(projection(db)?.render(&Paths::new(root)?))
+}
+
+// Snapshot only database inputs here. Verification of installed files can take seconds.
+fn projection(db: &Connection) -> Result<Projection> {
+    let raw: Option<Vec<u8>> = db
+        .query_row("SELECT snapshot FROM feed WHERE id=2", [], |r| r.get(0))
+        .optional()?;
+    let mut data = match raw {
+        Some(bytes) => verify_feed(&bytes)?,
+        None => Feed::default(),
+    };
+    include_local(db, &mut data)?;
+    let mut rows = vec![];
+    for mut p in data.plugins {
+        let s = state(db, &p.id)?;
+        load_receipts(db, &mut p, &s)?;
+        let pending = db
+            .prepare("SELECT 1 FROM vst_pending WHERE id=?")?
+            .exists([&p.id])?;
+        rows.push((p, s, pending));
+    }
+    Ok(Projection {
+        rows,
+        sequence: data.sequence,
+    })
+}
+
+impl Library {
+    // Called under the database lock for local plugin changes. Feed changes
+    // also invalidate the cache, including refreshes from batch confirmation.
+    pub(super) fn invalidate_plugins(&self) {
+        self.plugin_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn plugin_key(&self, db: &Connection) -> Result<String> {
+        let feed: Option<Vec<u8>> = db
+            .query_row("SELECT snapshot FROM feed WHERE id=2", [], |r| r.get(0))
+            .optional()?;
+        Ok(format!(
+            "{}:{}",
+            self.plugin_epoch.load(std::sync::atomic::Ordering::Relaxed),
+            catalog::sha(feed.as_deref().unwrap_or_default())
+        ))
+    }
+    pub(super) async fn plugin_snapshot(
+        &self,
+    ) -> (
+        tokio::sync::MutexGuard<'_, Connection>,
+        std::result::Result<Value, String>,
+    ) {
+        // Serialize cache fills only. Queue checkpoints never take this lock.
+        let mut cache = self.plugin_cache.lock().await;
+        loop {
+            let db = self.db.lock().await;
+            let key = match self.plugin_key(&db) {
+                Ok(k) => k,
+                Err(e) => return (db, Err(e.to_string())),
+            };
+            if let Some((saved, value)) = &*cache
+                && saved == &key
+            {
+                return (db, Ok(value.clone()));
+            }
+            let input = match projection(&db) {
+                Ok(v) => v,
+                Err(e) => return (db, Err(e.to_string())),
+            };
+            drop(db);
+            let root = self.root.clone();
+            let rendered = tokio::task::spawn_blocking(move || {
+                Paths::new(&root).map(|paths| input.render(&paths))
+            })
+            .await;
+            let db = self.db.lock().await;
+            if self.plugin_key(&db).ok().as_ref() != Some(&key) {
+                continue;
+            }
+            match rendered {
+                Ok(Ok(value)) => {
+                    *cache = Some((key, value.clone()));
+                    return (db, Ok(value));
+                }
+                Ok(Err(e)) => return (db, Err(e.to_string())),
+                Err(e) => return (db, Err(e.to_string())),
+            }
+        }
+    }
+}
+
+fn product(db: &Connection, id: &str) -> Result<(Plugin, State)> {
+    let raw: Option<Vec<u8>> = db
+        .query_row("SELECT snapshot FROM feed WHERE id=2", [], |r| r.get(0))
+        .optional()?;
+    let mut data = match raw {
+        Some(bytes) => verify_feed(&bytes)?,
+        None => Feed::default(),
+    };
+    include_local(db, &mut data)?;
+    let mut p = data
+        .plugins
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("Unknown plugin")?;
+    let s = state(db, id)?;
+    load_receipts(db, &mut p, &s)?;
+    Ok((p, s))
+}
+pub(super) fn plan(
+    db: &Connection,
+    root: &Path,
+    id: &str,
+    selection: &jobs::Selection,
+) -> Result<jobs::Plan> {
+    let paths = Paths::new(root)?;
+    let (p, s) = product(db, id)?;
+    let r = p.lookup(&selection.digest)?;
+    if selection.batch
+        && (r.beta
+            || !r.approved()
+            || p.versions
+                .iter()
+                .find(|v| !v.beta && v.compatible() && v.approved())
+                .is_none_or(|v| v.digest() != r.digest()))
+    {
+        return Err("Review this plugin separately.".into());
+    }
+    if r.tag != selection.tag
+        || !r.compatible()
+        || s.pin
+        || (r.beta && !s.beta)
+        || s.active == selection.digest
+        || (selection.automatic
+            && automatic(&p, &s).map(ReleaseInfo::digest) != Some(selection.digest.as_str()))
+        || db
+            .prepare("SELECT 1 FROM vst_pending WHERE id=?")?
+            .exists([id])?
+    {
+        return Err("Plugin eligibility changed. Review the current release.".into());
+    }
+    let local = exists(&paths.backup(r))?;
+    if local {
+        check(&paths.backup(r), r)?;
+    }
+    Ok(jobs::Plan {
+        name: p.name.clone(),
+        action: if selection.automatic {
+            "auto"
+        } else if s.active.is_empty() {
+            "install"
+        } else if let Ok(old) = p.lookup(&s.active) {
+            if old.version() > r.version() {
+                "rollback"
+            } else {
+                "update"
+            }
+        } else {
+            "switch"
+        }
+        .into(),
+        repo: p.repo.clone(),
+        tag: r.tag.clone(),
+        build: r.native().package.clone(),
+        destination: paths.dest(&p),
+        local,
+    })
+}
+pub(super) fn activate(
+    db: &Connection,
+    root: &Path,
+    selection: &jobs::Selection,
+    job: &str,
+    stage: Option<&Path>,
+) -> Result<()> {
+    let id = selection
+        .product
+        .strip_prefix("plugins:")
+        .ok_or("Unknown plugin")?;
+    let (p, mut s) = product(db, id)?;
+    let op = if selection.automatic {
+        "auto"
+    } else {
+        "install"
+    };
+    commit_change(
+        db,
+        &Paths::new(root)?,
+        &p,
+        &mut s,
+        op,
+        &selection.digest,
+        Some((job, stage)),
+    )
+}
+pub(super) fn update_feed(db: &Connection, bytes: Vec<u8>) -> Result<()> {
+    let old: Vec<u8> = db
+        .query_row("SELECT snapshot FROM feed WHERE id=2", [], |r| r.get(0))
+        .optional()?
+        .unwrap_or_default();
+    refresh(db, &old, bytes)?;
+    Ok(())
+}
+pub async fn dispatch(library: &std::sync::Arc<Library>, action: Action) -> Result<Value> {
+    let paths = Paths::new(&library.root)?;
+    let fetched = if matches!(action, Action::Refresh {})
+        || matches!(&action,Action::Change{operation,..} if operation=="adopt")
+    {
+        Some(fetch_feed().await)
+    } else {
+        None
+    };
+    let mut automatic_jobs = vec![];
+    let db = library.db.lock().await;
+    library.invalidate_plugins();
+    let mut result = apply(&db, &paths, action, fetched, &mut automatic_jobs)?;
+    jobs::collect(&db, &library.root)?;
+    for s in automatic_jobs {
+        match jobs::enqueue(&db, &library.root, uuid::Uuid::new_v4(), &s, None) {
+            Ok((_, Some(job))) => library.schedule(job),
+            Err(e) => {
+                if let Some(row) = result["plugins"].as_array_mut().and_then(|rows| {
+                    rows.iter_mut()
+                        .find(|row| row["id"] == s.product.trim_start_matches("plugins:"))
+                }) {
+                    row["note"] = json!(format!("Update deferred. {e}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(result)
+}
+
+fn include_local(db: &Connection, feed: &mut Feed) -> Result<()> {
+    if !db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='vst_receipts'")?
+        .exists([])?
+    {
+        return Ok(());
+    }
+    let mut q = db.prepare("SELECT id,digest,snapshot FROM vst_receipts")?;
+    let mut rows = q.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        if feed.plugins.iter().any(|p| p.id == id) {
+            continue;
+        }
+        let s = state(db, &id)?;
+        let digest = row.get::<_, String>(1)?;
+        if digest != s.active && digest != pending_target(db, &id)? {
+            continue;
+        }
+        if let Some(mut p) = verify_feed(&row.get::<_, Vec<u8>>(2)?)?
+            .plugins
+            .into_iter()
+            .find(|p| p.id == id && p.lookup(&digest).is_ok())
+        {
+            p.versions.clear();
+            feed.plugins.push(p);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn retry_recovery(db: &Connection, root: &Path, id: &str) -> Result<()> {
+    let (p, s) = product(db, id)?;
+    recover(db, &Paths::new(root)?, &p, &s)
+}
+
+pub(super) fn maintenance_work(
+    db: &Connection,
+    root: &Path,
+    id: &str,
+    action: &maintenance::Action,
+    digest: &str,
+) -> Result<(String, maintenance::Work)> {
+    let paths = Paths::new(root)?;
+    let (p, s) = product(db, id)?;
+    if digest != s.active
+        || digest.is_empty()
+        || db
+            .prepare("SELECT 1 FROM vst_pending WHERE id=?")?
+            .exists([id])?
+    {
+        return Err("Plugin changed or recovery pending".into());
+    }
+    let r = p.local(digest)?;
+    let dest = paths.dest(&p);
+    let show = matches!(action, maintenance::Action::Reveal);
+    let repair = matches!(action, maintenance::Action::Repair);
+    if !repair && !show && !matches!(action, maintenance::Action::Verify) {
+        return Err("Use the plugin restore review".into());
+    }
+    let archive = repair
+        .then(|| maintenance::archive_path(db, root, &format!("plugins:{id}"), &r.native().package))
+        .transpose()?;
+    let root = root.to_owned();
+    Ok((
+        p.name.clone(),
+        Box::new(move || {
+            let r = p.local(&s.active)?;
+            let binary = r.binary(&dest);
+            if show {
+                maintenance::reveal(if binary == dest { &paths.user } else { &dest })?;
+                return Ok(None);
+            }
+            paths.conflicts(&p)?;
+            if let Some(path) = archive {
+                if !r.compatible() {
+                    return Err("Plugin build on hold or incompatible".into());
+                }
+                let b = &r.native().package;
+                let mut f = maintenance::archive(&path, b)?;
+                let (stage, _) = extract(&mut f, b, &root)?;
+                let src = stage.path().join(&b.root_name);
+                check(&src, r)?;
+                let user = checked_dir(&paths.user)?;
+                paths.conflicts(&p)?;
+                idle(exists(&binary)?.then_some(binary.as_path()))?;
+                user.check()?;
+                maintenance::fill_missing(&dest, &src)?;
+            }
+            check(&dest, r)?;
+            Ok(None)
+        }),
+    ))
+}
+
+pub(super) fn check_batch(db: &Connection, root: &Path, id: &str) -> Result<()> {
+    let (p, s) = product(db, id)?;
+    let paths = Paths::new(root)?;
+    paths.conflicts(&p)?;
+    let old = p.local(&s.active)?;
+    check(&paths.dest(&p), old)?;
+    idle(Some(&old.binary(&paths.dest(&p))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    async fn handle(db: &Connection, paths: &Paths, action: Action) -> Result<Value> {
+        let fetched = if matches!(action, Action::Refresh {}) {
+            Some(fetch_feed().await)
+        } else {
+            None
+        };
+        let result = apply(db, paths, action, fetched, &mut vec![])?;
+        let mut snapshot = projection(db)?.render(paths);
+        snapshot["warning"] = result["warning"].clone();
+        Ok(snapshot)
+    }
+    async fn change(
+        db: &Connection,
+        paths: &Paths,
+        p: &Plugin,
+        s: &mut State,
+        op: &str,
+        digest: &str,
+    ) -> Result<()> {
+        if op == "install" {
+            let r = p.lookup(digest)?;
+            if !r.compatible() {
+                return Err("Blocked".into());
+            }
+            if !exists(&paths.backup(r))? {
+                let b = &r.native().package;
+                let mut file = tempfile::tempfile_in(checked_dir(&paths.store)?.check()?)?;
+                download(
+                    &format!(
+                        "https://github.com/{}/releases/download/{}/{}",
+                        p.repo, r.tag, b.parts[0].asset_name
+                    ),
+                    b.archive_bytes,
+                    &mut file,
+                )
+                .await?;
+                if hash(&mut file)? != digest {
+                    return Err("Invalid download".into());
+                }
+                let (stage, _) = extract(&mut file, b, &paths.store)?;
+                let src = stage.path().join(&b.root_name);
+                check(&src, r)?;
+                move_exclusive(&src, &paths.backup(r))?;
+            }
+        }
+        commit_change(db, paths, p, s, op, digest, None)
+    }
     const SIGNED: &[u8] = include_bytes!("../../../tests/fixtures/plugins-signed.json");
 
     #[test]
@@ -826,6 +1325,34 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn pending_target_survives_whole_product_withdrawal() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let lib = Library::new(tmp.path().join("profile"))?;
+        let db = lib.db.try_lock()?;
+        apply(
+            &db,
+            &Paths::new(&lib.root)?,
+            Action::Snapshot {},
+            None,
+            &mut vec![],
+        )?;
+        db.execute("INSERT INTO feed VALUES(2,?)", [SIGNED])?;
+        let p = verify_feed(SIGNED)?.plugins.remove(0);
+        let digest = p.versions[0].digest();
+        let tx = db.unchecked_transaction()?;
+        tx.execute("INSERT INTO vst_pending VALUES(?,?)", params![p.id, digest])?;
+        remember(&tx, &p, &State::default())?;
+        tx.commit()?;
+        db.execute("DELETE FROM feed", [])?;
+        let (local, _) = product(&db, &p.id)?;
+        assert_eq!(local.local(digest)?.digest(), digest);
+        assert!(local.lookup(digest).is_err());
+        db.execute("UPDATE vst_receipts SET snapshot=x'00'", [])?;
+        assert!(product(&db, &p.id).is_err());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn withdrawn_receipts_are_local_only_and_must_authenticate() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -836,7 +1363,7 @@ mod tests {
             store: tmp.path().join("backup"),
         };
         let db = &mut *lib.db.lock().await;
-        handle(db, &paths, Action::PluginSnapshot).await?;
+        handle(db, &paths, Action::Snapshot {}).await?;
         db.execute("INSERT INTO feed VALUES(2,?)", [SIGNED])?;
         let mut p = verify_feed(SIGNED)?.plugins.remove(0);
         let s = State {
@@ -923,7 +1450,7 @@ mod tests {
         paths.system = root.join("system");
         fs::create_dir(&paths.system)?;
         let db = &mut *lib.db.lock().await;
-        let snapshot = handle(db, &paths, Action::PluginRefresh).await?;
+        let snapshot = handle(db, &paths, Action::Refresh {}).await?;
         assert_eq!(snapshot["warning"], "");
         let mut raw: Vec<u8> =
             db.query_row("SELECT snapshot FROM feed WHERE id=2", [], |r| r.get(0))?;

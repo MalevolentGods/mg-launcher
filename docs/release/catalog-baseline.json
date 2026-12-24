@@ -1,0 +1,46 @@
+{
+  "darwin": {
+    "architecture": "arm64",
+    "galleryStarted": "2026-12-20T22:24:15.009Z",
+    "screenshots": 52,
+    "verifiedProductOperations": 27,
+    "galleryDigest": "1ffed22097e666581c20617bcd74f4ba3951d82fa904e6f9f3d6e225f6ce09ac",
+    "journeyStarted": "2026-12-20T20:04:11.924Z",
+    "journeyFiles": {
+      "fixture-score": {
+        "executable": "40f23dfc0d34239ca4db3ce6714bbda1aa71d820eae8dedaee05e0037ab917b2",
+        "preserved": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+      },
+      "fixture-utility": {
+        "executable": "2f3f2456196ecfaa9d312bdb6ed2eed856eb27e0eec113bbf04805fecc6b2fef",
+        "preserved": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+      },
+      "fixture-gain": {
+        "executable": "149b4efa59c66709d5fde5bdfd75f245e4fb1c7380357ebf56a302f43d07419e",
+        "preserved": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+      }
+    }
+  },
+  "win32": {
+    "architecture": "x64",
+    "galleryStarted": "2026-12-20T21:46:40.902Z",
+    "screenshots": 52,
+    "verifiedProductOperations": 27,
+    "galleryDigest": "608958ec835b937518d71619ee342dbe8938f6d9c1bff1e4f00502f1ad41ad2f",
+    "journeyStarted": "2026-12-20T20:04:54.923Z",
+    "journeyFiles": {
+      "fixture-score": {
+        "executable": "91b7eac2ba5b71a1347f75c50c0c6369078a9cebf480b9490d2e42941623771a",
+        "preserved": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+      },
+      "fixture-utility": {
+        "executable": "ff6135304d92d5325c0a32268723120c97ea5ae4450a39ee627d7bf811aa8055",
+        "preserved": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+      },
+      "fixture-gain": {
+        "executable": "5a5fd66ab0c45c053908746a70ea643ec90e589d23927f4f9df8b861bbeae452",
+        "preserved": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+      }
+    }
+  }
+}

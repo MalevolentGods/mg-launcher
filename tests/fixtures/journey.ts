@@ -27,7 +27,9 @@ async function run(phase: string) {
         ? "lifecycle::lifecycle"
         : phase === "audio"
           ? "audio_archives"
-          : "journey",
+          : phase === "cache"
+            ? "catalog_snapshot_from_signed_cache"
+            : "journey",
       "--",
       "--ignored",
       "--nocapture",
@@ -53,6 +55,7 @@ async function run(phase: string) {
     throw Error("Journey failed during " + phase);
 }
 let extended = false;
+await run("cache");
 await run("start");
 const { server, state } = await serve(1432, packages());
 try {

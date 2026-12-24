@@ -4,6 +4,8 @@
 )))]
 compile_error!("MG Launcher requires Apple Silicon macOS or Windows x64 MSVC");
 
+#[cfg(any(feature = "fixtures", feature = "preview", test))]
+mod catalog_view;
 #[cfg(feature = "fixtures")]
 pub mod commands;
 #[cfg(feature = "fixtures")]
@@ -34,7 +36,10 @@ pub fn run() {
     #[cfg(feature = "preview")]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![preview::dispatch]);
+        .invoke_handler(tauri::generate_handler![
+            preview::dispatch,
+            preview::subscribe
+        ]);
     builder
         .setup(|app| {
             #[cfg(feature = "desktop-test")]
@@ -126,13 +131,11 @@ pub fn run() {
             #[cfg(feature = "preview")]
             let builder = {
                 use tauri::Manager;
-                app.manage(
+                app.manage(std::sync::Arc::new(
                     preview::Library::new(app.path().app_local_data_dir()?.join("developer-v1"))
                         .map_err(std::io::Error::other)?,
-                );
+                ));
                 builder
-                    .title("MG Launcher · Developer Preview")
-                    .initialization_script("window.mgPreview = true")
             };
             builder.build()?;
             #[cfg(feature = "desktop-test")]

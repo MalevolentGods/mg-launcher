@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { it, expect, vi } from "vitest";
-import { App } from "../../src/App";
+import { FixtureLibrary } from "../../src/FixtureLibrary";
 const products = ["Score", "Utility", "Gain"].map((name, i) => ({
   id: "fixture-" + name.toLowerCase(),
   name,
@@ -41,7 +41,7 @@ function setup(unsupported = false, elevation: unknown = false) {
         components: ["portable"],
       };
   });
-  render(<App send={api} />);
+  render(<FixtureLibrary send={api} />);
   return { user: userEvent.setup(), api };
 }
 it("discovers, favorites and intersects library filters", async () => {

@@ -8,6 +8,7 @@ mod updater;
 mod versions;
 use crate::{fixtures, protocol::*};
 use catalog::Snapshot as Catalog;
+use manager::queue::{Queue, TRANSFER_SLOTS};
 use manager::{
     authorize::{Authority, Binding},
     library::{self, Feed},
@@ -32,7 +33,15 @@ use tauri::{State, WebviewWindow, ipc::Channel};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 use versions::Intent;
-const TRANSFER_SLOTS: u32 = 2;
+fn operation_name(id: &str) -> String {
+    match id {
+        "fixture-score" => "Score",
+        "fixture-utility" => "Utility",
+        "fixture-gain" => "Gain",
+        other => other,
+    }
+    .to_owned()
+}
 const OWNER: &str = "development";
 const FEED: Feed = Feed {
     key_id: "catalog",
@@ -92,8 +101,7 @@ struct Session {
     offer: Option<(Uuid, String)>,
     authority: Authority,
     intents: std::collections::HashMap<Uuid, Intent>,
-    sequence: u64,
-    channel: Option<Channel<Event<Value>>>,
+    events: Events,
 }
 impl Desktop {
     pub(crate) fn with_updater(mut self, updater: tauri_plugin_updater::Updater) -> Self {
@@ -154,18 +162,7 @@ impl Desktop {
                 }
             }
         }
-        let pending=db.conn().prepare("SELECT id FROM operations WHERE phase IN ('prepared','replacing','checking','committed','recovering')")?.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        for op in pending {
-            let id: String =
-                db.conn()
-                    .query_row("SELECT product FROM operations WHERE id=?", [&op], |r| {
-                        r.get(0)
-                    })?;
-            let _ = versions::recover(&mut db, &profile, &op, &id);
-        }
-        db.conn().execute("DELETE FROM transfers WHERE operation IN (SELECT id FROM operations WHERE phase IN ('complete','cancelled'))",[])?;
-        db.conn().execute("UPDATE operations SET phase='paused',error='interrupted',guidance=coalesce(guidance,'Interrupted. Resume to recheck the selection and saved bytes.') WHERE phase IN ('queued','downloading','verifying','staging')",[])?;
-        manager::transfer::collect(&db)?;
+        db.restart_queue(&profile, versions::recover)?;
         Ok(Self {
             updater: None,
             session: Mutex::new(Session {
@@ -177,8 +174,7 @@ impl Desktop {
                 offer: None,
                 authority: Authority::default(),
                 intents: Default::default(),
-                sequence: 0,
-                channel: None,
+                events: Events::default(),
             }),
             refreshing: AtomicBool::new(false),
             slots: tokio::sync::Semaphore::new(TRANSFER_SLOTS as usize),
@@ -282,7 +278,7 @@ impl Desktop {
                 }
                 let items = library::items(&s.db, cached.as_ref(), os())?;
                 match request {
-                    Request::Snapshot {} => {
+                    Request::Snapshot {} | Request::CatalogSnapshot {} => {
                         #[cfg(feature = "desktop-test")]
                         crate::review::mark("items");
                         let retry_at: Option<i64> =
@@ -313,9 +309,26 @@ impl Desktop {
                         } else {
                             last
                         };
-                        Ok(
-                            json!({"profile":"Isolated test profile","retryAt":retry_at,"revision":revision,"status":status,"lastSuccess":last,"products":products,"folder":folder,"operations":manager::queue::snapshot(&s.db)?}),
-                        )
+                        let snapshot = json!({"profile":"Isolated test profile","retryAt":retry_at,"revision":revision,"status":status,"lastSuccess":last,"products":products,"folder":folder,"operations":Queue::Managed(&s.db,operation_name).snapshot()?});
+                        if matches!(request, Request::CatalogSnapshot {}) {
+                            let sequence = cached.as_ref().map(|s| s.root.data.sequence);
+                            let release_id = |id: &str, version: &str| {
+                                cached
+                                    .as_ref()?
+                                    .releases
+                                    .iter()
+                                    .find(|r| {
+                                        r.descriptor.product_id == id
+                                            && r.descriptor.version == version
+                                    })
+                                    .map(|r| r.listing.release_id)
+                            };
+                            Ok(json!(crate::catalog_view::fixture(
+                                snapshot, sequence, release_id
+                            )))
+                        } else {
+                            Ok(snapshot)
+                        }
                     }
                     Request::Details { product_id } => Ok(s.describe(
                         cached.as_ref(),
@@ -451,33 +464,23 @@ impl Session {
         self.notify(Kind::LibraryChanged, Value::Null);
     }
     fn progress(&mut self) {
-        if let Ok(items) = manager::queue::snapshot(&self.db) {
+        if let Ok(items) = Queue::Managed(&self.db, operation_name).snapshot() {
             self.notify(Kind::OperationChanged, Value::Array(items));
         }
     }
     fn notify(&mut self, kind: Kind, payload: Value) {
-        Self::send(&self.db, &mut self.sequence, &self.channel, kind, payload);
+        Self::send(&self.db, &mut self.events, kind, payload);
     }
-    fn send(
-        db: &Store,
-        sequence: &mut u64,
-        channel: &Option<Channel<Event<Value>>>,
-        kind: Kind,
-        payload: Value,
-    ) {
-        if let Some(channel) = channel {
-            *sequence += 1;
-            let revision = db
-                .conn()
-                .query_row("SELECT revision FROM library", [], |r| r.get::<_, i64>(0))
-                .unwrap_or_default() as u64;
-            let _ = channel.send(Event {
-                sequence: *sequence,
-                revision,
-                kind,
-                payload,
-            });
-        }
+    fn send(db: &Store, events: &mut Events, kind: Kind, payload: Value) {
+        events.emit(
+            || {
+                db.conn()
+                    .query_row("SELECT revision FROM library", [], |r| r.get::<_, i64>(0))
+                    .unwrap_or_default() as u64
+            },
+            kind,
+            payload,
+        );
     }
     fn pick(&mut self, path: &Path) -> Result<Value> {
         let r = Root::portable(path)?;
@@ -593,7 +596,13 @@ pub async fn dispatch(
     request: Request,
 ) -> Reply {
     caller(&window)?;
-    desktop.handle(request).await
+    let catalog = matches!(request, Request::CatalogSnapshot {});
+    let mut response = desktop.handle(request).await?;
+    if catalog {
+        use tauri::Manager;
+        response["launcherVersion"] = json!(window.app_handle().package_info().version.to_string());
+    }
+    Ok(response)
 }
 #[tauri::command]
 pub async fn subscribe(
@@ -603,8 +612,7 @@ pub async fn subscribe(
 ) -> std::result::Result<(), Failure> {
     caller(&window)?;
     let mut s = desktop.session.lock().await;
-    s.sequence = 0;
-    s.channel = Some(channel);
+    s.events.subscribe(channel);
     Ok(())
 }
 
@@ -636,6 +644,44 @@ mod tests {
         d.refreshing.store(false, Ordering::SeqCst);
         assert_eq!(call(&d, apply).await.unwrap(), "simulated");
     }
+    #[tokio::test]
+    #[ignore = "requires local fixture archives, no service needed"]
+    async fn catalog_snapshot_from_signed_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let desktop = Desktop::open(tmp.path().canonicalize().unwrap()).unwrap();
+        let read = json!({"command":"catalogSnapshot"});
+        let empty = call(&desktop, read.clone()).await.unwrap();
+        assert_eq!(empty["products"], json!([]));
+        let raw = fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../artifacts/fixtures/catalog-3.json"),
+        )
+        .unwrap();
+        {
+            let mut s = desktop.session.lock().await;
+            FEED.promote(&mut s.db, &raw, &[], None, 100).unwrap();
+        }
+        let pref = json!({"command":"setPreference","productId":"fixture-score","revision":0,"change":{"type":"favorite","value":true}});
+        call(&desktop, pref.clone()).await.unwrap();
+        assert!(call(&desktop, pref).await.is_err());
+        desktop
+            .session
+            .lock()
+            .await
+            .db
+            .conn()
+            .execute_batch("PRAGMA query_only=ON")
+            .unwrap();
+        let legacy = call(&desktop, json!({"command":"snapshot"})).await.unwrap();
+        let view = call(&desktop, read.clone()).await.unwrap();
+        assert_eq!(view["revision"], legacy["revision"]);
+        assert_eq!(view["products"].as_array().unwrap().len(), 3);
+        for (i, row) in legacy["products"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(&view["products"][i]["details"], row);
+            assert_eq!(view["products"][i]["releases"][0]["action"], "install");
+        }
+        assert_eq!(call(&desktop, read).await.unwrap(), view);
+    }
+
     #[tokio::test]
     #[ignore = "run with the isolated fixture journey"]
     async fn journey() {
@@ -697,6 +743,30 @@ mod tests {
                 assert!(snap["lastSuccess"].is_number());
                 assert_eq!(snap["status"], "offline");
                 assert_eq!(snap["products"][0]["favorite"], true);
+                let view = call(&desktop, json!({"command":"catalogSnapshot"}))
+                    .await
+                    .unwrap();
+                assert_eq!(view["revision"], snap["revision"]);
+                assert_eq!(view["feeds"][0]["status"], "offline");
+                assert_eq!(
+                    view["products"].as_array().unwrap().len(),
+                    snap["products"].as_array().unwrap().len()
+                );
+                for (i, row) in snap["products"].as_array().unwrap().iter().enumerate() {
+                    assert_eq!(&view["products"][i]["details"], row);
+                }
+                assert_eq!(
+                    call(&desktop, json!({"command":"snapshot"})).await.unwrap(),
+                    snap
+                );
+                let stale=call(&desktop,json!({"command":"setPreference","productId":"fixture-score","revision":0,"change":{"type":"favorite","value":false}})).await;
+                assert!(stale.is_err());
+                assert_eq!(
+                    call(&desktop, json!({"command":"catalogSnapshot"}))
+                        .await
+                        .unwrap(),
+                    view
+                );
                 for (id, name) in [("fixture-score", "Score"), ("fixture-utility", "Utility")] {
                     call(
                         &desktop,

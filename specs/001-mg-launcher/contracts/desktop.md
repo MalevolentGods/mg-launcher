@@ -1,5 +1,11 @@
 # Desktop interaction contract v1
 
+## Distribution and test scope
+
+The packaged launcher and local development app share Discover, Library, Downloads and Settings. The native catalog snapshot supplies qualified product IDs, available actions and operation IDs. Confirmation submits the reviewed tag, digest, request ID and consent through the queue. Batch approval covers each selected build. The native layer checks the signed catalog and installed state again. Launcher updates use their own signed offer.
+
+The isolated fixture build exercises components, applications and configurable locations. Live games and VST3 releases currently use single archives and native destinations. Only show controls supported by the package. Keep test roots and automation outside the distributed build.
+
 ## User journeys
 
 | View | State and actions |

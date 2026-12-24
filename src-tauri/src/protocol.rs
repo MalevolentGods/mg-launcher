@@ -56,6 +56,7 @@ pub struct Selection {
 )]
 pub enum Request {
     Snapshot {},
+    CatalogSnapshot {},
     Refresh {},
     Details {
         product_id: Id,
@@ -151,4 +152,29 @@ pub struct Failure {
     pub retry_at: Option<i64>,
     pub message: &'static str,
     pub next_action: Option<&'static str>,
+}
+
+#[cfg(any(feature = "fixtures", feature = "preview"))]
+#[derive(Default)]
+pub struct Events {
+    sequence: u64,
+    channel: Option<tauri::ipc::Channel<Event<serde_json::Value>>>,
+}
+#[cfg(any(feature = "fixtures", feature = "preview"))]
+impl Events {
+    pub fn subscribe(&mut self, channel: tauri::ipc::Channel<Event<serde_json::Value>>) {
+        self.sequence = 0;
+        self.channel = Some(channel);
+    }
+    pub fn emit(&mut self, revision: impl FnOnce() -> u64, kind: Kind, payload: serde_json::Value) {
+        if let Some(channel) = &self.channel {
+            self.sequence += 1;
+            let _ = channel.send(Event {
+                sequence: self.sequence,
+                revision: revision(),
+                kind,
+                payload,
+            });
+        }
+    }
 }

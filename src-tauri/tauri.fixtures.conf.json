@@ -9,5 +9,10 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IGZpeHR1cmUgb25seQpSV1JOUjFWUVJFRlVSVVVJb0hxcFFYQi9QckxibE1pSmVvQ3l3UmwwZHJiZUlUckNjOTk5aHNULw==",
       "requireSignedVersion": true
     }
+  },
+  "build": {
+    "beforeDevCommand": "npm run dev -- --mode fixtures",
+    "beforeBuildCommand": "npm run build:fixture-ui",
+    "frontendDist": "../artifacts/fixture-ui"
   }
 }
