@@ -260,6 +260,7 @@ export function GameCard({
           </h2>
         )}
         <p className="text-sm text-zinc-300 grow">{g.description}</p>
+        {g.note && <p role="status">{g.note}</p>}
         {(!unavailable || g.installed) && (
           <div className="text-sm">
             {g.installed

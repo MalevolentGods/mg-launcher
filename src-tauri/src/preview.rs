@@ -247,6 +247,7 @@ impl Library {
             } => {
                 games::set_policy(db, &id, setting, enabled)?;
                 jobs::collect(db, &self.root)?;
+                self.changes.lock().await.game_notes.remove(&id);
             }
             Request::Opt { id, enabled } => {
                 data.game(&id)?;
@@ -266,11 +267,12 @@ impl Library {
                 if current(db, &id)?.as_deref() != Some(&tag) {
                     return Err("Installed version changed".into());
                 }
-                self.check(&b)?;
+                Self::check_outgoing(&self.root, &b)?;
                 self.remove_game(db, &id, &b)?;
+                self.changes.lock().await.game_notes.remove(&id);
             }
         }
-        Self::describe(db, data)
+        Self::describe(&guard, data)
     }
     fn cached(db: &Connection) -> Result<(Vec<u8>, Catalog)> {
         let raw: Vec<u8> = db
@@ -321,9 +323,20 @@ impl Library {
         Self::check_game(&self.root, b)
     }
     fn check_game(root: &Path, b: &Build) -> Result<PathBuf> {
-        Self::check_game_at(root.join(&b.archive_sha256), b)
+        Ok(Self::check_game_at(root.join(&b.archive_sha256), b)?.0)
     }
-    fn check_game_at(dir: PathBuf, b: &Build) -> Result<PathBuf> {
+    fn check_outgoing(root: &Path, b: &Build) -> Result<()> {
+        let (_, tree) = Self::check_game_at(root.join(&b.archive_sha256), b)?;
+        if let Some(path) = tree.extra {
+            return Err(format!(
+                "Unexpected game folder at {}. Move it outside the installation and retry.",
+                path.display()
+            )
+            .into());
+        }
+        Ok(())
+    }
+    fn check_game_at(dir: PathBuf, b: &Build) -> Result<(PathBuf, VerifiedTree)> {
         let bundle = dir.join(&b.root_name);
         let exe = bundle.join(b.entry.as_ref().unwrap());
         platform::launch::ensure_idle(&[exe.canonicalize()?])
@@ -332,15 +345,10 @@ impl Library {
         if catalog::sha(&raw) != b.inventory_sha256 || dir.canonicalize()? != dir {
             return Err("Invalid installed inventory".into());
         }
-        Self::verify_tree(&dir, b, &raw, false)?;
-        Ok(bundle)
+        let tree = Self::verify_tree(&dir, b, &raw, false)?;
+        Ok((bundle, tree))
     }
-    fn verify_tree(
-        dir: &Path,
-        b: &Build,
-        raw: &[u8],
-        partial: bool,
-    ) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    fn verify_tree(dir: &Path, b: &Build, raw: &[u8], partial: bool) -> Result<VerifiedTree> {
         if catalog::sha(raw) != b.inventory_sha256 {
             return Err("Invalid cleanup inventory".into());
         }
@@ -358,36 +366,52 @@ impl Library {
             .flat_map(|p| p.ancestors().skip(1))
             .map(Path::to_owned)
             .collect();
-        let mut files = vec![];
-        let mut folders = vec![];
+        let mut tree = VerifiedTree::default();
         let mut stack = vec![dir.to_owned()];
         while let Some(folder) = stack.pop() {
-            folders.push(folder.clone());
+            tree.folders.push(folder.clone());
             for child in folder.read_dir()? {
                 let path = child?.path();
                 if path.symlink_metadata()?.is_symlink() || path.canonicalize()? != path {
-                    return Err("Linked files in game directory".into());
+                    return Err(format!(
+                        "Unexpected link at {}. Move it outside the installation and retry.",
+                        path.display()
+                    )
+                    .into());
                 }
                 if path.is_dir() {
-                    if partial && !parents.contains(&path) {
-                        return Err("Additional game directory".into());
+                    if tree.extra.is_none() && !parents.contains(&path) {
+                        // Still walk the subtree. Only empty extra folders are benign.
+                        tree.extra = Some(path.clone());
                     }
                     stack.push(path);
                 } else if !path.is_file()
                     || expected.remove(&path) != Some(hash(&mut File::open(&path)?)?)
                 {
-                    return Err("Game folder contains changed or additional files. Back them up before continuing.".into());
+                    return Err(format!(
+                        "Changed or additional game file at {}. Back it up before continuing.",
+                        path.display()
+                    )
+                    .into());
                 } else {
-                    files.push(path);
+                    tree.files.push(path);
                 }
             }
         }
         if !partial && !expected.is_empty() {
             return Err("Missing game files".into());
         }
-        Ok((files, folders))
+        Ok(tree)
     }
 }
+
+#[derive(Default)]
+struct VerifiedTree {
+    files: Vec<PathBuf>,
+    folders: Vec<PathBuf>,
+    extra: Option<PathBuf>,
+}
+
 fn hash(f: &mut File) -> Result<String> {
     use sha2::{Digest, Sha256};
     use std::io::Seek;
@@ -415,16 +439,21 @@ fn enabled(db: &Connection, id: &str) -> Result<bool> {
         .optional()?
         .unwrap_or(false))
 }
-fn installed(db: &Connection, id: &str) -> Result<Option<Build>> {
-    let Some(tag) = current(db, id)? else {
+fn installed_game(db: &Connection, id: &str) -> Result<Option<(Version, Build)>> {
+    let Some((tag, bytes)) = db
+        .query_row("SELECT tag,receipt FROM installed WHERE id=?", [id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })
+        .optional()?
+    else {
         return Ok(None);
     };
-    let bytes: Vec<u8> = db.query_row("SELECT receipt FROM installed WHERE id=?", [id], |r| {
-        r.get(0)
-    })?;
-    Ok(Some(
-        verify(&bytes)?.game(id)?.release(&tag)?.build()?.clone(),
-    ))
+    let receipt = verify(&bytes)?;
+    let release = receipt.game(id)?.release(&tag)?;
+    Ok(Some((release.version()?, release.build()?.clone())))
+}
+fn installed(db: &Connection, id: &str) -> Result<Option<Build>> {
+    Ok(installed_game(db, id)?.map(|(_, build)| build))
 }
 #[derive(Debug)]
 struct DownloadError(provider::http::Failure);
@@ -476,6 +505,7 @@ struct Changes {
     game_warning: Option<String>,
     plugin_warning: Option<String>,
     batch_ids: Vec<String>,
+    game_notes: std::collections::HashMap<String, String>,
     plugin_notes: std::collections::HashMap<String, String>,
 }
 
@@ -519,18 +549,20 @@ impl Library {
 
     async fn catalog_snapshot(&self) -> Value {
         let (db, mut plugins) = self.plugin_snapshot().await;
-        let games = Self::cached(&db)
+        let mut games = Self::cached(&db)
             .and_then(|(_, data)| Self::describe(&db, data))
             .map_err(|e| e.to_string());
         let changes = self.changes.lock().await;
-        if let Ok(data) = &mut plugins
-            && let Some(rows) = data["plugins"].as_array_mut()
-        {
+        for (source, result, notes) in [
+            ("games", &mut games, &changes.game_notes),
+            ("plugins", &mut plugins, &changes.plugin_notes),
+        ] {
+            let Ok(data) = result else { continue };
+            let Some(rows) = data[source].as_array_mut() else {
+                continue;
+            };
             for row in rows {
-                if let Some(note) = row["id"]
-                    .as_str()
-                    .and_then(|id| changes.plugin_notes.get(id))
-                {
+                if let Some(note) = row["id"].as_str().and_then(|id| notes.get(id)) {
                     row["note"] = json!(note);
                 }
             }
@@ -681,24 +713,10 @@ pub async fn dispatch(
         Message::Games(req) => {
             let result = library.handle(req).await;
             if game_refresh && result.is_ok() {
-                let db = library.db.lock().await;
-                if let Ok((_, data)) = Library::cached(&db) {
-                    for game in data.games {
-                        if let Ok(Some(selection)) = games::automatic(&db, &game)
-                            && let Ok((_, Some(job))) = jobs::enqueue(
-                                &db,
-                                &library.root,
-                                uuid::Uuid::new_v4(),
-                                &selection,
-                                None,
-                            )
-                        {
-                            library.schedule(job);
-                        }
-                    }
-                }
+                library.schedule_game_updates().await.and(result)
+            } else {
+                result
             }
-            result
         }
         Message::Launcher(_) => unreachable!(),
         Message::Read(Read::Control {
