@@ -111,6 +111,12 @@ pub async fn handle(
 ) -> Result<Value> {
     let app = window.app_handle();
     let current = app.package_info().version.to_string();
+    // Tauri stores the runtime version as parsed semver. Keep the original
+    // release identity auditable and compare it before accepting any update.
+    let release: Value = serde_json::from_str(include_str!("../../tauri.preview.conf.json"))?;
+    if release["version"] != current || release["identifier"] != app.config().identifier {
+        return Err("Launcher release identity mismatch".into());
+    }
     let client = app
         .updater_builder()
         .target(TARGET)
