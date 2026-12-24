@@ -126,11 +126,13 @@ it("keeps prerelease choice separate from install consent and version selection"
   expect(call).toHaveBeenCalledWith("dispatch", {
     request: { action: "opt", id: game.id, enabled: true },
   });
-  await user.selectOptions(
-    screen.getByRole("combobox", { name: /Cities version/ }),
-    "v1.1.1",
-  );
   const dialog = within(screen.getByRole("dialog"));
+  // The picker appears after the catalog confirms the opt-in.
+  const picker = await dialog.findByRole("combobox", {
+    name: /Cities version/,
+  });
+  await user.selectOptions(picker, "v1.1.1");
+  expect(picker).toHaveValue("v1.1.1");
   expect(dialog.getByText(/Unsigned/)).toBeVisible();
   await user.click(dialog.getByText("Cancel"));
   expect(call).not.toHaveBeenCalledWith("dispatch", {
@@ -156,7 +158,7 @@ it("keeps prerelease choice separate from install consent and version selection"
     },
   });
   await user.selectOptions(screen.getByLabelText("Library filter"), "Updates");
-  expect(screen.getByText("Update")).toBeVisible();
+  expect(await screen.findByText("Update")).toBeVisible();
   expect(screen.getByText("Play")).toBeVisible();
   await user.click(
     screen.getByRole("button", { name: "Aegean Cities settings" }),
