@@ -1,7 +1,7 @@
 {
   "identifier": "com.malevolentgods.launcher.preview",
   "productName": "MG Launcher Preview",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "bundle": {
     "active": true,
     "targets": "all",
