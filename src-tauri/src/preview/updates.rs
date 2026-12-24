@@ -52,7 +52,24 @@ fn accepted(raw: &[u8], offer: &str, client: &Updater) -> Result<tauri_plugin_up
     read(raw, client)?.ok_or_else(|| "This update is no longer available.".into())
 }
 
+async fn preflight(library: &Library) -> Result<()> {
+    let db = library.db.lock().await;
+    if db
+        .prepare(
+            "SELECT 1 FROM mg_game_cleanup
+        UNION ALL SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON j.operation=o.id
+        WHERE o.phase='prepared' AND (j.state IS NULL OR j.state='replacing')",
+        )?
+        .exists([])?
+    {
+        return Err("Complete recovery before updating the launcher.".into());
+    }
+    Ok(())
+}
+
 async fn quiesce(library: &Library) -> Result<tokio::sync::RwLockWriteGuard<'_, ()>> {
+    // Recovery may have become necessary during the download.
+    preflight(library).await?;
     // Queue the writer before waking socket watchers. Tokio blocks new
     // readers while the writer waits for verification and replacement.
     let write = library.barrier.write();
@@ -129,6 +146,7 @@ pub async fn handle(
                     "Run the application from its original MG Launcher Preview.app bundle.".into(),
                 );
             }
+            preflight(library).await?;
             let mut bytes = vec![];
             download(update.download_url.as_str(), 128 << 20, &mut bytes).await?;
             update.verify(&bytes)?;
@@ -194,6 +212,18 @@ mod tests {
             manager::queue::begin(&tx, "games:other", "Other", "uninstall")?;
             tx.commit()?;
         }
+        lib.db
+            .lock()
+            .await
+            .execute("UPDATE mg_jobs SET state='downloading'", [])?;
+        assert!(preflight(&lib).await.is_err());
+        assert!(
+            lib.db
+                .lock()
+                .await
+                .prepare("SELECT 1 FROM mg_jobs WHERE state='downloading'")?
+                .exists([])?
+        );
         assert!(quiesce(&lib).await.is_err());
         assert!(lib.barrier.try_read().is_ok());
         Ok(())

@@ -100,6 +100,7 @@ export type Game = {
   installed: string | null;
   versions: Build[];
   enabled: boolean;
+  policy?: { auto: boolean; pin: boolean };
 };
 export type Version = {
   digest: string;

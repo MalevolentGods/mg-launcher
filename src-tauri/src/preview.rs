@@ -140,9 +140,28 @@ impl Game {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
     Refresh {},
-    Opt { id: String, enabled: bool },
-    Play { id: String },
-    Uninstall { id: String, tag: String },
+    GameSetting {
+        id: String,
+        setting: GameSetting,
+        enabled: bool,
+    },
+    Opt {
+        id: String,
+        enabled: bool,
+    },
+    Play {
+        id: String,
+    },
+    Uninstall {
+        id: String,
+        tag: String,
+    },
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GameSetting {
+    Auto,
+    Pin,
 }
 mod games;
 mod jobs;
@@ -153,6 +172,8 @@ mod storage;
 pub struct Library {
     #[cfg(test)]
     rehearsal: Option<jobs::Rehearsal>,
+    plugin_cache: Mutex<Option<(String, Value)>>,
+    plugin_epoch: std::sync::atomic::AtomicU64,
     activation: Mutex<()>,
     barrier: RwLock<()>,
     slots: Semaphore,
@@ -171,6 +192,8 @@ impl Library {
         let library = Self {
             #[cfg(test)]
             rehearsal: None,
+            plugin_cache: Default::default(),
+            plugin_epoch: Default::default(),
             activation: Default::default(),
             barrier: Default::default(),
             slots: Semaphore::new(manager::queue::TRANSFER_SLOTS as usize),
@@ -200,7 +223,7 @@ impl Library {
         }
         let guard = self.db.lock().await;
         let db = &*guard;
-        if let Request::Uninstall{id,..}|Request::Play{id}|Request::Opt{id,..}=&req
+        if let Request::Uninstall{id,..}|Request::Play{id}|Request::GameSetting{id,..}|Request::Opt{id,..}=&req
             && db.prepare("SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON j.operation=o.id WHERE product=? AND phase='prepared' AND (state='replacing' OR j.operation IS NULL)")?.exists([format!("games:{id}")])? {
             return Err("Game replacement pending. Reopen the launcher to recover.".into());
         }
@@ -216,6 +239,14 @@ impl Library {
                 maintenance::refreshed(&tx, 1)?;
                 tx.commit()?;
                 data = next;
+            }
+            Request::GameSetting {
+                id,
+                setting,
+                enabled,
+            } => {
+                games::set_policy(db, &id, setting, enabled)?;
+                jobs::collect(db, &self.root)?;
             }
             Request::Opt { id, enabled } => {
                 data.game(&id)?;
@@ -281,7 +312,7 @@ impl Library {
             }
             games.push(
                 json!({"id":g.id,"title":g.name,"description":g.description,"genre":g.genre,
-       "os":OS_NAME,"installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
+       "os":OS_NAME,"policy":games::policy(db,&g.id)?,"installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
             );
         }
         Ok(json!({"games":games,"sequence":data.sequence}))
@@ -301,7 +332,19 @@ impl Library {
         if catalog::sha(&raw) != b.inventory_sha256 || dir.canonicalize()? != dir {
             return Err("Invalid installed inventory".into());
         }
-        let list: Inventory = serde_json::from_slice(&raw)?;
+        Self::verify_tree(&dir, b, &raw, false)?;
+        Ok(bundle)
+    }
+    fn verify_tree(
+        dir: &Path,
+        b: &Build,
+        raw: &[u8],
+        partial: bool,
+    ) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+        if catalog::sha(raw) != b.inventory_sha256 {
+            return Err("Invalid cleanup inventory".into());
+        }
+        let list: Inventory = serde_json::from_slice(raw)?;
         let mut expected = std::collections::HashMap::new();
         expected.insert(dir.join("inventory.json"), b.inventory_sha256.clone());
         for item in list.entries {
@@ -310,26 +353,39 @@ impl Library {
                 item.sha256.ok_or("Unexpected package entry")?,
             );
         }
-        let mut stack = vec![dir];
+        let parents: std::collections::HashSet<_> = expected
+            .keys()
+            .flat_map(|p| p.ancestors().skip(1))
+            .map(Path::to_owned)
+            .collect();
+        let mut files = vec![];
+        let mut folders = vec![];
+        let mut stack = vec![dir.to_owned()];
         while let Some(folder) = stack.pop() {
+            folders.push(folder.clone());
             for child in folder.read_dir()? {
                 let path = child?.path();
-                if path.canonicalize()? != path {
+                if path.symlink_metadata()?.is_symlink() || path.canonicalize()? != path {
                     return Err("Linked files in game directory".into());
                 }
                 if path.is_dir() {
+                    if partial && !parents.contains(&path) {
+                        return Err("Additional game directory".into());
+                    }
                     stack.push(path);
                 } else if !path.is_file()
                     || expected.remove(&path) != Some(hash(&mut File::open(&path)?)?)
                 {
                     return Err("Game folder contains changed or additional files. Back them up before continuing.".into());
+                } else {
+                    files.push(path);
                 }
             }
         }
-        if !expected.is_empty() {
+        if !partial && !expected.is_empty() {
             return Err("Missing game files".into());
         }
-        Ok(bundle)
+        Ok((files, folders))
     }
 }
 fn hash(f: &mut File) -> Result<String> {
@@ -370,11 +426,41 @@ fn installed(db: &Connection, id: &str) -> Result<Option<Build>> {
         verify(&bytes)?.game(id)?.release(&tag)?.build()?.clone(),
     ))
 }
+#[derive(Debug)]
+struct DownloadError(provider::http::Failure);
+impl std::fmt::Display for DownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Download failed ({:?})", self.0)
+    }
+}
+impl std::error::Error for DownloadError {}
+
+fn refresh_failed(
+    db: &Connection,
+    id: i64,
+    error: &(dyn std::error::Error + 'static),
+) -> Result<()> {
+    let server = match error.downcast_ref::<DownloadError>() {
+        Some(DownloadError(provider::http::Failure::Throttled(seconds))) => *seconds,
+        _ => 0,
+    };
+    let failures: u32 = db
+        .query_row("SELECT failures FROM mg_feeds WHERE id=?", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .unwrap_or_default();
+    let delay = (60u64 << failures.min(9)).min(6 * 3600).max(server);
+    let retry = jobs::now().saturating_add(delay.min(i64::MAX as u64) as i64);
+    db.execute("INSERT INTO mg_feeds(id,retry,failures) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET retry=max(coalesce(retry,0),excluded.retry),failures=min(9,failures+1)",params![id,retry])?;
+    Ok(())
+}
+
 async fn download(url: &str, limit: u64, out: &mut (dyn std::io::Write + Send)) -> Result<()> {
     let net = Http::new(HOST).map_err(|_| "Network unavailable")?;
     net.transfer(url.parse()?, limit, &AtomicBool::new(false), out)
         .await
-        .map_err(|e| format!("Download failed ({e:?})"))?;
+        .map_err(DownloadError)?;
     Ok(())
 }
 mod plugins;
@@ -423,6 +509,7 @@ impl Library {
         if let Some(id) = product.strip_prefix("games:") {
             self.recover_game(db, id)?;
         } else if let Some(id) = product.strip_prefix("plugins:") {
+            self.invalidate_plugins();
             plugins::retry_recovery(db, &self.root, id)?;
         } else {
             return Err("Unknown recovery product".into());
@@ -431,11 +518,10 @@ impl Library {
     }
 
     async fn catalog_snapshot(&self) -> Value {
-        let db = self.db.lock().await;
+        let (db, mut plugins) = self.plugin_snapshot().await;
         let games = Self::cached(&db)
             .and_then(|(_, data)| Self::describe(&db, data))
             .map_err(|e| e.to_string());
-        let mut plugins = plugins::read_catalog(&db, &self.root).map_err(|e| e.to_string());
         let changes = self.changes.lock().await;
         if let Ok(data) = &mut plugins
             && let Some(rows) = data["plugins"].as_array_mut()
@@ -592,7 +678,28 @@ pub async fn dispatch(
         }) => library.maintain(product, action, digest, review).await,
         Message::Read(Read::Batch { entries }) => jobs::batch(&library, entries).await,
         Message::Plugins(action) => plugins::dispatch(&library, action).await,
-        Message::Games(req) => library.handle(req).await,
+        Message::Games(req) => {
+            let result = library.handle(req).await;
+            if game_refresh && result.is_ok() {
+                let db = library.db.lock().await;
+                if let Ok((_, data)) = Library::cached(&db) {
+                    for game in data.games {
+                        if let Ok(Some(selection)) = games::automatic(&db, &game)
+                            && let Ok((_, Some(job))) = jobs::enqueue(
+                                &db,
+                                &library.root,
+                                uuid::Uuid::new_v4(),
+                                &selection,
+                                None,
+                            )
+                        {
+                            library.schedule(job);
+                        }
+                    }
+                }
+            }
+            result
+        }
         Message::Launcher(_) => unreachable!(),
         Message::Read(Read::Control {
             operation_id,
@@ -633,18 +740,19 @@ pub async fn dispatch(
             }
             Ok(json!({"operationId":id}))
         }
+    };
+    if (game_refresh || plugin_refresh)
+        && let Err(error) = &result
+    {
+        refresh_failed(
+            &*library.db.lock().await,
+            if game_refresh { 1 } else { 2 },
+            error.as_ref(),
+        )
+        .map_err(|e| e.to_string())?;
     }
-    .map_err(|e| e.to_string());
+    let result = result.map_err(|e| e.to_string());
     if changed {
-        if (game_refresh || plugin_refresh)
-            && (result.is_err()
-                || result
-                    .as_ref()
-                    .ok()
-                    .is_some_and(|v| v["warning"].as_str().is_some_and(|s| !s.is_empty())))
-        {
-            let _=library.db.lock().await.execute("INSERT INTO mg_feeds(id,retry) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET retry=excluded.retry",params![if game_refresh{1}else{2},jobs::now()+60]);
-        }
         let mut changes = library.changes.lock().await;
         if game_refresh {
             changes.game_warning = result.as_ref().err().cloned();
@@ -676,6 +784,41 @@ pub async fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retries_back_off_independently_and_reset_on_success() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let lib = Library::new(tmp.path().into())?;
+        let db = lib.db.try_lock()?;
+        let retry = |id: i64| {
+            db.query_row("SELECT retry FROM mg_feeds WHERE id=?", [id], |r| {
+                r.get::<_, Option<i64>>(0)
+            })
+        };
+        let offline = DownloadError(provider::http::Failure::Offline);
+        let start = jobs::now();
+        refresh_failed(&db, 1, &offline)?;
+        assert!(retry(1)?.unwrap() >= start + 60);
+        refresh_failed(&db, 1, &offline)?;
+        assert!(retry(1)?.unwrap() >= start + 120);
+        for _ in 0..15 {
+            refresh_failed(&db, 1, &offline)?;
+        }
+        assert!((start + 21600..=jobs::now() + 21600).contains(&retry(1)?.unwrap()));
+        refresh_failed(
+            &db,
+            2,
+            &DownloadError(provider::http::Failure::Throttled(86400)),
+        )?;
+        refresh_failed(&db, 2, &offline)?;
+        assert!(retry(2)?.unwrap() >= start + 86400);
+        let tx = db.unchecked_transaction()?;
+        maintenance::refreshed(&tx, 1)?;
+        tx.commit()?;
+        assert_eq!(retry(1)?, None);
+        refresh_failed(&db, 1, &offline)?;
+        assert!(retry(1)?.unwrap() <= jobs::now() + 60);
+        Ok(())
+    }
     #[test]
     fn live_commands_require_the_reviewed_queue_for_installs() {
         for request in [
@@ -738,7 +881,9 @@ mod tests {
         db.execute_batch("PRAGMA query_only=ON;")?;
         let changes = db.total_changes();
         drop(db);
-        let view = lib.catalog_snapshot().await;
+        let (view, ()) = tokio::join!(biased;lib.catalog_snapshot(), async {
+            assert!(lib.db.try_lock().is_ok(),"plugin verification must release the database");
+        });
         assert_eq!(view["feeds"][0]["status"], "error");
         assert_eq!(view["feeds"][1]["status"], "cached");
         let rows = view["products"].as_array().unwrap();

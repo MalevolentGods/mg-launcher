@@ -56,7 +56,10 @@ impl Selection {
         let game = data.game(id)?;
         let release = game.release(&self.tag)?;
         let b = release.build()?;
-        if self.automatic
+        if games::policy(db, id)?.pin
+            || (self.automatic
+                && games::automatic(db, game)?
+                    .is_none_or(|s| s.digest != self.digest || s.tag != self.tag))
             || !meets_minimum(b)
             || self.digest != b.archive_sha256
             || (release.beta && !enabled(db, id)?)
@@ -129,7 +132,12 @@ pub(super) fn review(db: &Connection, product: &str) -> Result<String> {
                 ))
             })
             .optional()?;
-        json!([prior, enabled(db, id)?])
+        let policy = games::policy(db, id)?;
+        if policy.pin {
+            json!([prior, enabled(db, id)?, true])
+        } else {
+            json!([prior, enabled(db, id)?])
+        }
     };
     Ok(catalog::sha(&serde_json::to_vec(&(
         product,
@@ -500,6 +508,7 @@ impl Library {
             )
             .await?;
         } else {
+            self.invalidate_plugins();
             plugins::activate(
                 &db,
                 &self.root,

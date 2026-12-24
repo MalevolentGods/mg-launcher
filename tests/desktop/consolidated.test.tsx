@@ -115,7 +115,7 @@ it("uses independent six-hour and daily timers without remounting across pages",
   });
   expect(commands.filter((c) => c === "checkLauncher")).toHaveLength(5);
   expect(commands.filter((c) => c === "pluginRefresh")).toHaveLength(2);
-  expect(commands.filter((c) => c === "refresh")).toHaveLength(1);
+  expect(commands.filter((c) => c === "refresh")).toHaveLength(2);
   const n = commands.length;
   unmount();
   await vi.advanceTimersByTimeAsync(86400000);

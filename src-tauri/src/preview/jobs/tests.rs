@@ -35,6 +35,46 @@ fn action(lib: &Library, id: &str, name: &str) -> Result<Option<Attempt>> {
     control(&*lib.db.try_lock()?, &lib.root, id.to_string(), name)
 }
 #[test]
+fn game_policy_survives_restart_and_revokes_queued_work() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let id = "heavy-ordnance";
+    let old = select(id, 1)?;
+    let next = select(id, 0)?;
+    let catalog = verify(GAMES)?;
+    let game = catalog.game(id)?;
+    {
+        let lib = seed(tmp.path())?;
+        let db = lib.db.try_lock()?;
+        db.execute(
+            "INSERT INTO installed VALUES(?,?,?)",
+            params![id, old.tag, GAMES],
+        )?;
+        assert!(games::automatic(&db, game)?.is_none());
+        games::set_policy(&db, id, GameSetting::Auto, true)?;
+    }
+    let lib = Library::new(tmp.path().into())?;
+    let db = lib.db.try_lock()?;
+    let auto = games::automatic(&db, game)?.unwrap();
+    assert_eq!(auto.digest, next.digest);
+    let job = enqueue(&db, &lib.root, Uuid::new_v4(), &auto, None)?
+        .1
+        .unwrap();
+    job.resolve(&db, &lib.root)?;
+    games::set_policy(&db, id, GameSetting::Auto, false)?;
+    assert!(!job.valid(&db, "queued")?);
+    assert!(job.resolve(&db, &lib.root).is_err());
+    let manual = enqueue(&db, &lib.root, Uuid::new_v4(), &next, None)?
+        .1
+        .unwrap();
+    games::set_policy(&db, id, GameSetting::Pin, true)?;
+    assert!(!manual.valid(&db, "queued")?);
+    assert!(next.plan(&db, &lib.root).is_err());
+    games::set_policy(&db, id, GameSetting::Pin, false)?;
+    next.plan(&db, &lib.root)?;
+    Ok(())
+}
+
+#[test]
 fn duplicate_confirm_and_changed_policy_cannot_install_twice() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let lib = seed(tmp.path())?;
@@ -358,6 +398,29 @@ async fn interrupted_replacement_recovers_the_right_tree() -> Result<()> {
 }
 
 #[test]
+fn version_three_upgrade_preserves_feed_deadlines_and_jobs() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = seed(tmp.path())?;
+    let job = submit(&lib, &select("heavy-ordnance", 0)?)?;
+    lib.db.try_lock()?.execute_batch(
+        "DROP TABLE mg_cleanup_inventory;
+        DROP TABLE mg_game_policy;
+        ALTER TABLE mg_feeds DROP COLUMN failures;
+        INSERT INTO mg_feeds VALUES(1,123,456);
+        UPDATE mg_schema SET version=3;",
+    )?;
+    drop(lib);
+    let lib = Library::new(tmp.path().into())?;
+    let db = lib.db.try_lock()?;
+    assert!(
+        db.prepare("SELECT 1 FROM mg_feeds WHERE success=123 AND retry=456 AND failures=0")?
+            .exists([])?
+    );
+    job.resolve(&db, &lib.root)?;
+    Ok(())
+}
+
+#[test]
 fn upgrade_retains_history_and_expired_work_requires_new_review() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().canonicalize()?;
@@ -367,7 +430,7 @@ fn upgrade_retains_history_and_expired_work_requires_new_review() -> Result<()> 
         let tx = db.unchecked_transaction()?;
         let id = queue::begin(&tx, "games:prior", "Prior", "uninstall")?;
         queue::finish(&tx, &id, true)?;
-        tx.execute_batch("DROP TABLE mg_saved;DROP TABLE mg_preferences;DROP TABLE mg_feeds;DROP TABLE mg_jobs;UPDATE mg_schema SET version=1;")?;
+        tx.execute_batch("DROP TABLE mg_cleanup_inventory;DROP TABLE mg_game_policy;DROP TABLE mg_saved;DROP TABLE mg_preferences;DROP TABLE mg_feeds;DROP TABLE mg_jobs;UPDATE mg_schema SET version=1;")?;
         tx.commit()?;
     }
     drop(lib);
@@ -463,6 +526,7 @@ async fn batch_is_atomic_then_repairs_and_restores_after_withdrawal() -> Result<
     );
     let snapshot = lib.catalog_snapshot().await;
     assert_eq!(snapshot["products"][0]["activeDigest"], old.digest);
+    assert_eq!(snapshot["products"][0]["details"]["policy"]["pin"], true);
     assert_eq!(
         snapshot["products"][0]["localBackup"]["digest"],
         next.digest

@@ -152,6 +152,46 @@ function Artwork({ id }: { id: string }) {
   );
 }
 
+export function GameSettings({
+  game,
+  send,
+  disabled,
+}: {
+  game: Game;
+  send: (r: GameCommand, label: string) => Promise<void>;
+  disabled: boolean;
+}) {
+  return (
+    <fieldset disabled={disabled} className="grid gap-2 text-sm">
+      <legend className="sr-only">{game.title} update settings</legend>
+      {(["auto", "pin"] as const).map((setting) => (
+        <label key={setting} className="flex items-center gap-2">
+          <input
+            className="accent-primary"
+            type="checkbox"
+            checked={!!game.policy?.[setting]}
+            onChange={(e) =>
+              void send(
+                {
+                  action: "gameSetting",
+                  id: game.id,
+                  setting,
+                  enabled: e.currentTarget.checked,
+                },
+                "Saving preference…",
+              )
+            }
+          />
+          {setting === "pin"
+            ? "Pin installed version"
+            : "Automatically update stable releases"}
+        </label>
+      ))}
+      {game.policy?.pin && <p>Unpin to resume updates.</p>}
+    </fieldset>
+  );
+}
+
 export function GameCard({
   game: g,
   send,
@@ -311,6 +351,13 @@ export function GameCard({
                 />
                 Include prereleases
               </label>
+            )}
+            {g.installed && (
+              <GameSettings
+                game={g}
+                send={send}
+                disabled={pending === "replacing"}
+              />
             )}
             {g.installed && (
               <button

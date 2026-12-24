@@ -1,11 +1,11 @@
 import { useEffect, useState, useRef } from "react";
 import { TriangleAlert } from "lucide-react";
-import { LiveActions, LiveBatch, updateFor } from "./views/LiveActions";
+import { LiveActions, LiveBatch } from "./views/LiveActions";
 import { Downloads } from "./views/Downloads";
 import { ProductNav } from "./views/ProductNav";
 import { Shell, useNavigation } from "./Shell";
 import { Button } from "./components/ui/button";
-import { GameCard, mb, type GamePrompt } from "./views/GameCard";
+import { GameCard, GameSettings, mb, type GamePrompt } from "./views/GameCard";
 import { ReviewDialog } from "./views/Confirmation";
 import { PluginCard } from "./PluginCard";
 import { LauncherUpdates } from "./LauncherUpdates";
@@ -160,7 +160,10 @@ export function App() {
         fail(String(e));
       }
     });
-    const timer = window.setInterval(() => void check("plugins"), 86400000);
+    const timer = window.setInterval(async () => {
+      await check("games");
+      await check("plugins");
+    }, 86400000);
     return () => {
       active = false;
       stop?.();
@@ -192,7 +195,8 @@ export function App() {
   const products = new Map(catalog?.products.map((p) => [p.id, p]));
   const library = nav.page === "Library";
   const page =
-    catalog && catalogPage(catalog, library ? "Library" : "Discover");
+    catalog &&
+    catalogPage(catalog, library && !detail ? "Library" : "Discover");
   if (page && !detail)
     page.products = page.products.filter((p) =>
       scope === "Favorites"
@@ -200,7 +204,7 @@ export function App() {
         : scope === "Installed"
           ? p.installed
           : scope === "Updates"
-            ? !!updateFor(p)
+            ? p.releases.some((r) => r.action === "update" && !r.reason)
             : true,
     );
   const visible = (title: string) =>
@@ -363,6 +367,28 @@ export function App() {
               ))}
             </div>
           </section>
+          {catalog?.products.map(
+            (p) =>
+              p.source === "games" &&
+              p.installed && (
+                <section key={p.id} className="setting">
+                  <div>
+                    <h2>
+                      {p.name} · {p.installed}
+                    </h2>
+                    <GameSettings
+                      game={p.details}
+                      send={run}
+                      disabled={
+                        !!busy ||
+                        !!updating ||
+                        pending(p.id)?.phase === "replacing"
+                      }
+                    />
+                  </div>
+                </section>
+              ),
+          )}
           {allPlugins.map((p) => (
             <section className="setting" key={p.id}>
               <div className="min-w-0">

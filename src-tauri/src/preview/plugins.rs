@@ -224,14 +224,23 @@ fn save(db: &Connection, id: &str, s: &State) -> Result<()> {
     )?;
     Ok(())
 }
+fn pending_target(db: &Connection, id: &str) -> Result<String> {
+    Ok(db
+        .query_row("SELECT target FROM vst_pending WHERE id=?", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .unwrap_or_default())
+}
 // Like game receipts, retain the signed snapshot rather than trusting a
-// serialized local path or inventory. Only active and backup builds need it.
+// serialized local path or inventory. Keep the pending target until recovery finishes.
 fn remember(db: &Connection, p: &Plugin, s: &State) -> Result<()> {
+    let target = pending_target(db, &p.id)?;
     db.execute(
-        "DELETE FROM vst_receipts WHERE id=? AND digest NOT IN (?,?)",
-        params![p.id, s.active, s.backup],
+        "DELETE FROM vst_receipts WHERE id=? AND digest NOT IN (?,?,?)",
+        params![p.id, s.active, s.backup, target],
     )?;
-    for digest in [&s.active, &s.backup] {
+    for digest in [&s.active, &s.backup, &target] {
         if !digest.is_empty() && p.lookup(digest).is_ok() {
             db.execute(
                 "INSERT OR IGNORE INTO vst_receipts SELECT ?,?,snapshot FROM feed WHERE id=2",
@@ -243,7 +252,13 @@ fn remember(db: &Connection, p: &Plugin, s: &State) -> Result<()> {
 }
 
 fn load_receipts(db: &Connection, p: &mut Plugin, s: &State) -> Result<()> {
-    for digest in [&s.active, &s.backup] {
+    if !db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='vst_receipts'")?
+        .exists([])?
+    {
+        return Ok(());
+    }
+    for digest in [&s.active, &s.backup, &pending_target(db, &p.id)?] {
         if digest.is_empty() || p.lookup(digest).is_ok() {
             continue;
         }
@@ -622,6 +637,7 @@ fn commit_change(
         "INSERT INTO vst_pending VALUES (?,?)",
         params![p.id, updated.active],
     )?;
+    remember(&tx, p, s)?;
     tx.commit()?;
     let result = (|| -> Result<()> {
         user.check()?;
@@ -760,6 +776,7 @@ fn apply(
                 if matches!(action, Action::Change { .. }) {
                     return Err(format!("Refresh required before installing. {e}").into());
                 }
+                refresh_failed(db, 2, e.as_ref())?;
                 warning = format!("Plugin refresh failed. Showing cached builds. {e}");
                 None
             }
@@ -831,7 +848,8 @@ fn apply(
                 _ => {}
             }
         }
-        rows.push(describe(paths, p, &s, recovery, ""));
+        // The UI reads verified rows via plugin_snapshot outside the database lock.
+        rows.push(json!({"id":p.id,"note":""}));
     }
     Ok(json!({"plugins":rows,"warning":warning,"sequence":data.sequence}))
 }
@@ -862,8 +880,35 @@ fn describe(paths: &Paths, p: &Plugin, s: &State, recovery: Result<()>, note: &s
         "state":s,"versions":versions,"adopt":adopt,"conflict":conflict,"note":note,"host":HOST_NAME})
 }
 
-// Unlike PluginSnapshot, this never initializes tables, runs recovery or schedules updates.
+struct Projection {
+    sequence: u64,
+    rows: Vec<(Plugin, State, bool)>,
+}
+impl Projection {
+    fn render(self, paths: &Paths) -> Value {
+        let rows: Vec<_> = self
+            .rows
+            .into_iter()
+            .map(|(p, s, pending)| {
+                let readiness = if pending {
+                    Err("Recovery pending".into())
+                } else {
+                    Ok(())
+                };
+                describe(paths, &p, &s, readiness, "")
+            })
+            .collect();
+        json!({"plugins":rows,"sequence":self.sequence})
+    }
+}
+
+#[cfg(test)]
 pub(super) fn read_catalog(db: &Connection, root: &Path) -> Result<Value> {
+    Ok(projection(db)?.render(&Paths::new(root)?))
+}
+
+// Snapshot only database inputs here. Verification of installed files can take seconds.
+fn projection(db: &Connection) -> Result<Projection> {
     let raw: Option<Vec<u8>> = db
         .query_row("SELECT snapshot FROM feed WHERE id=2", [], |r| r.get(0))
         .optional()?;
@@ -872,22 +917,81 @@ pub(super) fn read_catalog(db: &Connection, root: &Path) -> Result<Value> {
         None => Feed::default(),
     };
     include_local(db, &mut data)?;
-    let paths = Paths::new(root)?;
     let mut rows = vec![];
-    for p in &mut data.plugins {
+    for mut p in data.plugins {
         let s = state(db, &p.id)?;
-        load_receipts(db, p, &s)?;
+        load_receipts(db, &mut p, &s)?;
         let pending = db
             .prepare("SELECT 1 FROM vst_pending WHERE id=?")?
             .exists([&p.id])?;
-        let readiness = if pending {
-            Err("Recovery pending".into())
-        } else {
-            Ok(())
-        };
-        rows.push(describe(&paths, p, &s, readiness, ""));
+        rows.push((p, s, pending));
     }
-    Ok(json!({"plugins":rows,"sequence":data.sequence}))
+    Ok(Projection {
+        rows,
+        sequence: data.sequence,
+    })
+}
+
+impl Library {
+    // Called under the database lock for local plugin changes. Feed changes
+    // also invalidate the cache, including refreshes from batch confirmation.
+    pub(super) fn invalidate_plugins(&self) {
+        self.plugin_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn plugin_key(&self, db: &Connection) -> Result<String> {
+        let feed: Option<Vec<u8>> = db
+            .query_row("SELECT snapshot FROM feed WHERE id=2", [], |r| r.get(0))
+            .optional()?;
+        Ok(format!(
+            "{}:{}",
+            self.plugin_epoch.load(std::sync::atomic::Ordering::Relaxed),
+            catalog::sha(feed.as_deref().unwrap_or_default())
+        ))
+    }
+    pub(super) async fn plugin_snapshot(
+        &self,
+    ) -> (
+        tokio::sync::MutexGuard<'_, Connection>,
+        std::result::Result<Value, String>,
+    ) {
+        // Serialize cache fills only. Queue checkpoints never take this lock.
+        let mut cache = self.plugin_cache.lock().await;
+        loop {
+            let db = self.db.lock().await;
+            let key = match self.plugin_key(&db) {
+                Ok(k) => k,
+                Err(e) => return (db, Err(e.to_string())),
+            };
+            if let Some((saved, value)) = &*cache
+                && saved == &key
+            {
+                return (db, Ok(value.clone()));
+            }
+            let input = match projection(&db) {
+                Ok(v) => v,
+                Err(e) => return (db, Err(e.to_string())),
+            };
+            drop(db);
+            let root = self.root.clone();
+            let rendered = tokio::task::spawn_blocking(move || {
+                Paths::new(&root).map(|paths| input.render(&paths))
+            })
+            .await;
+            let db = self.db.lock().await;
+            if self.plugin_key(&db).ok().as_ref() != Some(&key) {
+                continue;
+            }
+            match rendered {
+                Ok(Ok(value)) => {
+                    *cache = Some((key, value.clone()));
+                    return (db, Ok(value));
+                }
+                Ok(Err(e)) => return (db, Err(e.to_string())),
+                Err(e) => return (db, Err(e.to_string())),
+            }
+        }
+    }
 }
 
 fn product(db: &Connection, id: &str) -> Result<(Plugin, State)> {
@@ -1013,6 +1117,7 @@ pub async fn dispatch(library: &std::sync::Arc<Library>, action: Action) -> Resu
     };
     let mut automatic_jobs = vec![];
     let db = library.db.lock().await;
+    library.invalidate_plugins();
     let mut result = apply(&db, &paths, action, fetched, &mut automatic_jobs)?;
     jobs::collect(&db, &library.root)?;
     for s in automatic_jobs {
@@ -1047,13 +1152,14 @@ fn include_local(db: &Connection, feed: &mut Feed) -> Result<()> {
             continue;
         }
         let s = state(db, &id)?;
-        if s.active.is_empty() || row.get::<_, String>(1)? != s.active {
+        let digest = row.get::<_, String>(1)?;
+        if digest != s.active && digest != pending_target(db, &id)? {
             continue;
         }
         if let Some(mut p) = verify_feed(&row.get::<_, Vec<u8>>(2)?)?
             .plugins
             .into_iter()
-            .find(|p| p.id == id && p.lookup(&s.active).is_ok())
+            .find(|p| p.id == id && p.lookup(&digest).is_ok())
         {
             p.versions.clear();
             feed.plugins.push(p);
@@ -1144,7 +1250,10 @@ mod tests {
         } else {
             None
         };
-        apply(db, paths, action, fetched, &mut vec![])
+        let result = apply(db, paths, action, fetched, &mut vec![])?;
+        let mut snapshot = projection(db)?.render(paths);
+        snapshot["warning"] = result["warning"].clone();
+        Ok(snapshot)
     }
     async fn change(
         db: &Connection,
@@ -1213,6 +1322,34 @@ mod tests {
         assert_eq!(p.versions[0].tag, rows[1]["tag"]);
         feed["additionalPlugins"][0]["platformVersions"] = json!([rows[1]]);
         assert!(parse_feed(&serde_json::to_vec(&feed)?).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pending_target_survives_whole_product_withdrawal() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let lib = Library::new(tmp.path().join("profile"))?;
+        let db = lib.db.try_lock()?;
+        apply(
+            &db,
+            &Paths::new(&lib.root)?,
+            Action::Snapshot {},
+            None,
+            &mut vec![],
+        )?;
+        db.execute("INSERT INTO feed VALUES(2,?)", [SIGNED])?;
+        let p = verify_feed(SIGNED)?.plugins.remove(0);
+        let digest = p.versions[0].digest();
+        let tx = db.unchecked_transaction()?;
+        tx.execute("INSERT INTO vst_pending VALUES(?,?)", params![p.id, digest])?;
+        remember(&tx, &p, &State::default())?;
+        tx.commit()?;
+        db.execute("DELETE FROM feed", [])?;
+        let (local, _) = product(&db, &p.id)?;
+        assert_eq!(local.local(digest)?.digest(), digest);
+        assert!(local.lookup(digest).is_err());
+        db.execute("UPDATE vst_receipts SET snapshot=x'00'", [])?;
+        assert!(product(&db, &p.id).is_err());
         Ok(())
     }
 

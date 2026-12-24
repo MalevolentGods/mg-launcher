@@ -61,6 +61,7 @@ function backend(
       if (
         r.action === "refresh" ||
         r.action === "opt" ||
+        r.action === "uninstall" ||
         r.command === "enqueue"
       ) {
         revision++;
@@ -125,8 +126,29 @@ it("keeps prerelease choice separate from install consent and version selection"
       digest: "v1.1.1",
     },
   });
+  await user.selectOptions(screen.getByLabelText("Library filter"), "Updates");
   expect(screen.getByText("Update")).toBeVisible();
   expect(screen.getByText("Play")).toBeVisible();
+  await user.click(screen.getByText("Settings"));
+  await user.click(screen.getByLabelText("Pin installed version"));
+  expect(call).toHaveBeenCalledWith("dispatch", {
+    request: {
+      action: "gameSetting",
+      id: game.id,
+      setting: "pin",
+      enabled: true,
+    },
+  });
+  await user.click(screen.getByText("Library"));
+  await user.click(screen.getByRole("button", { name: game.title }));
+  await user.click(screen.getByText("Uninstall"));
+  installed = null;
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: /Uninstall|Accept and continue/,
+    }),
+  );
+  expect(await screen.findByText("Install")).toBeVisible();
 });
 
 it("filters the shared catalog, explains a hold and requests consent before adoption", async () => {
@@ -283,7 +305,12 @@ it("keeps local actions accessible after the last release disappears", async () 
   for (const action of screen.getAllByText("Uninstall"))
     expect(action).toBeEnabled();
   expect(screen.getAllByText("Uninstall")).toHaveLength(2);
-  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(
+    screen.queryByRole("checkbox", { name: "Include prereleases" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("checkbox", { name: "Pin installed version" }),
+  ).toBeEnabled();
   expect(
     screen.queryByRole("button", {
       name: /^Install$|Update|Restore|prereleases/,

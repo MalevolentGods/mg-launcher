@@ -285,6 +285,9 @@ impl Library {
         let result = async {
             let prepared = tokio::task::spawn_blocking(work).await??;
             let db = self.db.lock().await;
+            if source == "plugins" {
+                self.invalidate_plugins();
+            }
             // Review covers the signed feed, installed digest/receipt and policy.
             if jobs::review(&db, &product)? != review {
                 return Err("Product changed during maintenance.".into());
@@ -424,7 +427,7 @@ fn check_architecture(bundle: &Path, b: &Build) -> Result<()> {
 }
 
 pub(super) fn refreshed(tx: &Transaction<'_>, id: i64) -> Result<()> {
-    tx.execute("INSERT INTO mg_feeds(id,success,retry) VALUES(?,?,NULL) ON CONFLICT(id) DO UPDATE SET success=excluded.success,retry=NULL",[id,jobs::now()])?;
+    tx.execute("INSERT INTO mg_feeds(id,success,retry) VALUES(?,?,NULL) ON CONFLICT(id) DO UPDATE SET success=excluded.success,retry=NULL,failures=0",[id,jobs::now()])?;
     Ok(())
 }
 

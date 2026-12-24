@@ -223,7 +223,11 @@ pub fn fixture(
 fn live_product(source: &'static str, row: &Value) -> Product {
     let mut p = Product::new(source, row.clone());
     let plugin = source == "plugins";
-    let state = &row["state"];
+    let state = if plugin {
+        &row["state"]
+    } else {
+        &row["policy"]
+    };
     let beta = if plugin {
         state["beta"] == true
     } else {
@@ -248,7 +252,8 @@ fn live_product(source: &'static str, row: &Value) -> Product {
     if p.installed.is_some() {
         if !plugin {
             p.actions.push("launch");
-        } else if available {
+        }
+        if available || !plugin {
             p.actions.extend(["pin", "automatic"]);
         }
         if conflict.is_none() {
@@ -273,7 +278,7 @@ fn live_product(source: &'static str, row: &Value) -> Product {
                 Some("Prerelease opt-in required")
             } else if plugin && row["adopt"].is_string() && !adopt {
                 Some("Adopt the existing copy first")
-            } else if plugin && state["pin"] == true && active != Some(i) {
+            } else if state["pin"] == true && active != Some(i) {
                 Some("Version pinned")
             } else {
                 None

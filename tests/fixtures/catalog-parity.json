@@ -28,7 +28,7 @@
         "name": "Pilot",
         "category": "game",
         "installed": "v1.0.0",
-        "actions": ["prereleases", "launch", "uninstall"],
+        "actions": ["prereleases", "launch", "pin", "automatic", "uninstall"],
         "reason": null,
         "releases": [
           {
@@ -89,7 +89,7 @@
         "name": "Archive",
         "category": "game",
         "installed": "v1.0.0",
-        "actions": ["launch", "uninstall"],
+        "actions": ["launch", "pin", "automatic", "uninstall"],
         "reason": "No compatible build",
         "releases": [],
         "details": {

@@ -45,6 +45,11 @@ CREATE TABLE mg_saved (
 CREATE TABLE mg_preferences(product TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, declined TEXT) STRICT;
 CREATE TABLE mg_feeds(id INTEGER PRIMARY KEY, success INTEGER, retry INTEGER) STRICT;";
 
+const V4: &str = "
+CREATE TABLE mg_cleanup_inventory(operation TEXT PRIMARY KEY REFERENCES mg_operations(id), inventory BLOB NOT NULL) STRICT;
+CREATE TABLE mg_game_policy(id TEXT PRIMARY KEY, automatic INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0) STRICT;
+ALTER TABLE mg_feeds ADD COLUMN failures INTEGER NOT NULL DEFAULT 0;";
+
 pub struct Lock(File);
 impl Drop for Lock {
     fn drop(&mut self) {
@@ -149,20 +154,23 @@ fn migrate(
             db.query_row("SELECT version FROM mg_schema WHERE singleton=1", [], |r| {
                 r.get(0)
             })?;
-        if !(1..=3).contains(&version) {
+        if !(1..=4).contains(&version) {
             return Err("Unsupported library operation schema".into());
         }
         db.prepare("SELECT position,id,product,name,action,phase,guidance FROM mg_operations")?;
         db.prepare("SELECT product,operation,tag,receipt,volume,file_id FROM mg_game_cleanup")?;
-        if version < 3 {
+        if version < 4 {
             let name = save(db, root)?;
             let tx = db.unchecked_transaction()?;
             if version == 1 {
                 tx.execute_batch(V2)?;
             }
-            tx.execute_batch(V3)?;
+            if version < 3 {
+                tx.execute_batch(V3)?;
+            }
+            tx.execute_batch(V4)?;
             tx.execute(
-                "UPDATE mg_schema SET version=3,backup=coalesce(backup,?)",
+                "UPDATE mg_schema SET version=4,backup=coalesce(backup,?)",
                 [name],
             )?;
             checkpoint(false)?;
@@ -201,7 +209,8 @@ fn migrate(
     tx.execute_batch(V1)?;
     tx.execute_batch(V2)?;
     tx.execute_batch(V3)?;
-    tx.execute("INSERT INTO mg_schema VALUES(1,3,?)", [saved])?;
+    tx.execute_batch(V4)?;
+    tx.execute("INSERT INTO mg_schema VALUES(1,4,?)", [saved])?;
     // Preserve the original plugin journal byte-for-byte. Only the existing
     // VST3 handler may reconcile an interrupted replacement.
     if has(&tx, "vst_pending")? {

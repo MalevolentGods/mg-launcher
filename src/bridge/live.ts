@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 export type GameCommand =
   | { action: "refresh" }
+  | {
+      action: "gameSetting";
+      id: string;
+      setting: "auto" | "pin";
+      enabled: boolean;
+    }
   | { action: "opt"; id: string; enabled: boolean }
   | { action: "play"; id: string }
   | {

@@ -6,6 +6,88 @@ use manager::queue;
 use platform::roots::{Root, move_exclusive};
 use rusqlite::Transaction;
 
+#[derive(Default, serde::Serialize)]
+pub(super) struct Policy {
+    pub auto: bool,
+    pub pin: bool,
+}
+pub(super) fn policy(db: &Connection, id: &str) -> Result<Policy> {
+    Ok(db
+        .query_row(
+            "SELECT automatic,pinned FROM mg_game_policy WHERE id=?",
+            [id],
+            |r| {
+                Ok(Policy {
+                    auto: r.get(0)?,
+                    pin: r.get(1)?,
+                })
+            },
+        )
+        .optional()?
+        .unwrap_or_default())
+}
+pub(super) fn set_policy(
+    db: &Connection,
+    id: &str,
+    setting: GameSetting,
+    enabled: bool,
+) -> Result<()> {
+    let tx = db.unchecked_transaction()?;
+    installed(&tx, id)?.ok_or("Install the game first")?;
+    let mut p = policy(&tx, id)?;
+    match setting {
+        GameSetting::Auto => p.auto = enabled,
+        GameSetting::Pin => p.pin = enabled,
+    }
+    tx.execute(
+        "REPLACE INTO mg_game_policy VALUES(?,?,?)",
+        params![id, p.auto, p.pin],
+    )?;
+    let product = format!("games:{id}");
+    let pending: Option<(String, String, String)> = tx
+        .query_row(
+            "SELECT operation,selection,state FROM mg_jobs JOIN mg_operations ON operation=id
+         WHERE product=? AND phase='prepared'",
+            [&product],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    if let Some((op, raw, state)) = pending {
+        if state == "replacing" {
+            return Err("Replacement in progress".into());
+        }
+        if p.pin || (!p.auto && serde_json::from_str::<jobs::Selection>(&raw)?.automatic) {
+            queue::finish(&tx, &op, false)?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub(super) fn automatic(db: &Connection, game: &Game) -> Result<Option<jobs::Selection>> {
+    let p = policy(db, &game.id)?;
+    if !p.auto || p.pin {
+        return Ok(None);
+    }
+    let Some(tag) = current(db, &game.id)? else {
+        return Ok(None);
+    };
+    let old = game.release(&tag)?.version()?;
+    for r in &game.versions {
+        let build = r.build()?;
+        if !r.beta && meets_minimum(build) && r.version()? > old {
+            return Ok(Some(jobs::Selection {
+                product: format!("games:{}", game.id),
+                tag: r.tag.clone(),
+                digest: build.archive_sha256.clone(),
+                automatic: true,
+                batch: false,
+            }));
+        }
+    }
+    Ok(None)
+}
+
 fn record_outgoing(
     tx: &Transaction<'_>,
     root: &Path,
@@ -83,10 +165,14 @@ impl Library {
         })
         .await??;
         let db = self.db.lock().await;
-        if let Some(review) = review
-            && jobs::review(&db, &format!("games:{id}"))? != review
-        {
-            return Err("Installation changed during restore".into());
+        if let Some(review) = review {
+            if jobs::review(&db, &format!("games:{id}"))? != review {
+                return Err("Installation changed during restore".into());
+            }
+        } else if Self::cached(&db)?.0 != receipt {
+            // The database was unlocked for verification. Never publish a
+            // transfer authorized by a feed that has since been replaced.
+            return Err("Catalog changed during replacement. Retry recovery.".into());
         }
         {
             let tx = db.unchecked_transaction()?;
@@ -104,6 +190,14 @@ impl Library {
                 "REPLACE INTO installed VALUES (?,?,?)",
                 params![id, tag, receipt],
             )?;
+            if review.is_some()
+                || old.is_some()
+                    && tx
+                        .prepare("SELECT 1 FROM mg_operations WHERE id=? AND action='rollback'")?
+                        .exists([op])?
+            {
+                tx.execute("INSERT INTO mg_game_policy(id,pinned) VALUES(?,1) ON CONFLICT(id) DO UPDATE SET pinned=1",[id])?;
+            }
             maintenance::retain(
                 &tx,
                 &format!("games:{id}"),
@@ -193,6 +287,7 @@ impl Library {
         )?;
         record_outgoing(&tx, &self.root, id, &op, old)?;
         tx.execute("DELETE FROM installed WHERE id=?", [id])?;
+        tx.execute("DELETE FROM mg_game_policy WHERE id=?", [id])?;
         tx.execute(
             "DELETE FROM mg_saved WHERE product=?",
             [format!("games:{id}")],
@@ -237,8 +332,9 @@ impl Library {
             }
             return Ok(());
         }
-        self.cleanup_unreferenced(db, build, (volume.parse()?, file.parse()?))?;
+        self.cleanup_unreferenced(db, &op, build, (volume.parse()?, file.parse()?))?;
         let tx = db.unchecked_transaction()?;
+        tx.execute("DELETE FROM mg_cleanup_inventory WHERE operation=?", [&op])?;
         if phase == "prepared" {
             queue::finish(&tx, &op, false)?;
         }
@@ -260,18 +356,50 @@ impl Library {
     fn cleanup_unreferenced(
         &self,
         db: &Connection,
+        op: &str,
         build: &Build,
         expected: (u64, u64),
     ) -> Result<()> {
         let path = self.root.join(&build.archive_sha256);
-        if path.try_exists()? {
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+            Ok(m) if m.is_symlink() => return Err("Linked game directory".into()),
+            Ok(_) => {}
+        }
+        {
             let dir = Root::portable(&path)?;
             if dir.identity() != expected {
                 return Err("Game directory changed. Recovery paused.".into());
             }
             self.ensure_unreferenced(db, build)?;
-            self.check(build)?;
-            fs::remove_dir_all(dir.check()?)?;
+            maintenance::game_idle(&self.root, build)?;
+            // Commit the signed build's inventory before the first unlink. On
+            // restart the inventory file itself may already have been removed.
+            let saved: Option<Vec<u8>> = db
+                .query_row(
+                    "SELECT inventory FROM mg_cleanup_inventory WHERE operation=?",
+                    [op],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let raw = match saved {
+                Some(bytes) => bytes,
+                None => fs::read(dir.check()?.join("inventory.json"))?,
+            };
+            let (files, folders) = Self::verify_tree(dir.check()?, build, &raw, true)?;
+            db.execute(
+                "INSERT OR IGNORE INTO mg_cleanup_inventory VALUES(?,?)",
+                params![op, raw],
+            )?;
+            dir.check()?;
+            for file in files {
+                fs::remove_file(file)?;
+            }
+            // Non-recursive removal leaves newly added files intact.
+            for folder in folders.into_iter().rev() {
+                fs::remove_dir(folder)?;
+            }
         }
         Ok(())
     }
@@ -293,16 +421,33 @@ fn cleanup_checks_directory_identity_and_every_file() -> Result<()> {
         "sha256":catalog::sha(b"x"),"executable":true}]}))?;
     build.inventory_sha256 = catalog::sha(&inventory);
     fs::write(path.join("inventory.json"), inventory)?;
+    let tx = db.unchecked_transaction()?;
+    let op = queue::begin(&tx, "games:test", "Test", "uninstall")?;
+    tx.commit()?;
     let identity = Root::portable(&path)?.identity();
     assert!(
-        lib.cleanup_unreferenced(&db, &build, (identity.0, !identity.1))
+        lib.cleanup_unreferenced(&db, &op, &build, (identity.0, !identity.1))
             .is_err()
     );
     fs::write(path.join("personal"), b"keep")?;
-    assert!(lib.cleanup_unreferenced(&db, &build, identity).is_err());
+    assert!(
+        lib.cleanup_unreferenced(&db, &op, &build, identity)
+            .is_err()
+    );
     assert_eq!(fs::read(path.join("personal"))?, b"keep");
     fs::remove_file(path.join("personal"))?;
-    lib.cleanup_unreferenced(&db, &build, identity)?;
+    db.execute(
+        "INSERT INTO mg_cleanup_inventory VALUES(?,?)",
+        params![op, fs::read(path.join("inventory.json"))?],
+    )?;
+    fs::remove_file(path.join("inventory.json"))?;
+    fs::write(&exe, b"changed")?;
+    assert!(
+        lib.cleanup_unreferenced(&db, &op, &build, identity)
+            .is_err()
+    );
+    fs::remove_file(&exe)?;
+    lib.cleanup_unreferenced(&db, &op, &build, identity)?;
     assert!(!path.try_exists()?);
     Ok(())
 }
