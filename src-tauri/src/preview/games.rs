@@ -69,10 +69,11 @@ pub(super) fn automatic(db: &Connection, game: &Game) -> Result<Option<jobs::Sel
     if !p.auto || p.pin {
         return Ok(None);
     }
-    let Some(tag) = current(db, &game.id)? else {
+    // The current catalog authorizes the target. It may no longer list
+    // the installed version, which is authenticated by its own receipt.
+    let Some((old, _)) = installed_game(db, &game.id)? else {
         return Ok(None);
     };
-    let old = game.release(&tag)?.version()?;
     for r in &game.versions {
         let build = r.build()?;
         if !r.beta && meets_minimum(build) && r.version()? > old {
@@ -86,6 +87,39 @@ pub(super) fn automatic(db: &Connection, game: &Game) -> Result<Option<jobs::Sel
         }
     }
     Ok(None)
+}
+
+fn enqueue_automatic(db: &Connection, root: &Path, game: &Game) -> Result<Option<jobs::Attempt>> {
+    let Some(selection) = automatic(db, game)? else {
+        return Ok(None);
+    };
+    // Declines and existing operations are normal reasons to skip a check.
+    if maintenance::declined(db, &selection.product, &selection.digest)?
+        || db
+            .prepare("SELECT 1 FROM mg_operations WHERE product=? AND phase='prepared'")?
+            .exists([&selection.product])?
+    {
+        return Ok(None);
+    }
+    Ok(jobs::enqueue(db, root, uuid::Uuid::new_v4(), &selection, None)?.1)
+}
+
+impl Library {
+    pub(super) async fn schedule_game_updates(self: &Arc<Self>) -> Result<()> {
+        let db = self.db.lock().await;
+        let mut notes = std::collections::HashMap::new();
+        for game in Self::cached(&db)?.1.games {
+            match enqueue_automatic(&db, &self.root, &game) {
+                Ok(Some(job)) => self.schedule(job),
+                Ok(None) => {}
+                Err(e) => {
+                    notes.insert(game.id, format!("Automatic update deferred. {e}"));
+                }
+            }
+        }
+        self.changes.lock().await.game_notes = notes;
+        Ok(())
+    }
 }
 
 fn record_outgoing(
@@ -111,6 +145,28 @@ pub(super) enum Publication<'a> {
     Restore(&'a str, &'a str),
 }
 
+impl VerifiedTree {
+    fn remove(self, dir: &Root) -> Result<()> {
+        dir.check()?;
+        for file in self.files {
+            fs::remove_file(file)?;
+        }
+        if self.extra.is_some() {
+            // Older launchers committed the receipt change before detecting
+            // empty extra folders. Keep the remaining directory structure
+            // outside the install slot, with no recursive deletion.
+            let from = dir.check()?;
+            let saved = from.with_file_name(format!("recovered-{}", uuid::Uuid::new_v4()));
+            move_exclusive(from, &saved)?;
+        } else {
+            for folder in self.folders.into_iter().rev() {
+                fs::remove_dir(folder)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Library {
     pub(super) async fn publish_game(
         &self,
@@ -122,8 +178,13 @@ impl Library {
         publication: Publication<'_>,
     ) -> Result<Option<PathBuf>> {
         let id = &game.id;
-        let build = game.release(tag)?.build()?;
-        let old = installed(&db, id)?;
+        let release = game.release(tag)?;
+        let build = release.build()?;
+        let target = release.version()?;
+        let prior = installed_game(&db, id)?;
+        // Legacy transfers are labelled "switch" in the operation journal.
+        let rollback = prior.as_ref().is_some_and(|(version, _)| version > &target);
+        let old = prior.map(|(_, build)| build);
         let dest = self.root.join(&build.archive_sha256);
         match dest.symlink_metadata() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
@@ -190,12 +251,7 @@ impl Library {
                 "REPLACE INTO installed VALUES (?,?,?)",
                 params![id, tag, receipt],
             )?;
-            if review.is_some()
-                || old.is_some()
-                    && tx
-                        .prepare("SELECT 1 FROM mg_operations WHERE id=? AND action='rollback'")?
-                        .exists([op])?
-            {
+            if review.is_some() || rollback {
                 tx.execute("INSERT INTO mg_game_policy(id,pinned) VALUES(?,1) ON CONFLICT(id) DO UPDATE SET pinned=1",[id])?;
             }
             maintenance::retain(
@@ -210,6 +266,7 @@ impl Library {
             queue::finish(&tx, op, true)?;
             tx.commit()?;
         }
+        self.changes.lock().await.game_notes.remove(id);
         if review.is_some()
             && let Some(old) = old
         {
@@ -266,10 +323,13 @@ impl Library {
 
     fn preserve_damaged(path: PathBuf, old: &Build) -> Result<Option<PathBuf>> {
         let dir = Root::portable(&path)?;
-        if Self::check_game_at(path.clone(), old).is_err() {
+        let Ok((_, tree)) = Self::check_game_at(path.clone(), old) else {
+            return Ok(Some(path));
+        };
+        if tree.extra.is_some() {
             return Ok(Some(path));
         }
-        fs::remove_dir_all(dir.check()?)?;
+        tree.remove(&dir)?;
         Ok(None)
     }
 
@@ -387,19 +447,12 @@ impl Library {
                 Some(bytes) => bytes,
                 None => fs::read(dir.check()?.join("inventory.json"))?,
             };
-            let (files, folders) = Self::verify_tree(dir.check()?, build, &raw, true)?;
+            let tree = Self::verify_tree(dir.check()?, build, &raw, true)?;
             db.execute(
                 "INSERT OR IGNORE INTO mg_cleanup_inventory VALUES(?,?)",
                 params![op, raw],
             )?;
-            dir.check()?;
-            for file in files {
-                fs::remove_file(file)?;
-            }
-            // Non-recursive removal leaves newly added files intact.
-            for folder in folders.into_iter().rev() {
-                fs::remove_dir(folder)?;
-            }
+            tree.remove(&dir)?;
         }
         Ok(())
     }
@@ -429,13 +482,29 @@ fn cleanup_checks_directory_identity_and_every_file() -> Result<()> {
         lib.cleanup_unreferenced(&db, &op, &build, (identity.0, !identity.1))
             .is_err()
     );
-    fs::write(path.join("personal"), b"keep")?;
+    let extra = path.join("empty-cache");
+    fs::create_dir_all(extra.join("nested"))?;
+    lib.check(&build)?;
+    let error = Library::check_outgoing(&lib.root, &build).unwrap_err();
+    assert!(error.to_string().contains(&extra.display().to_string()));
+    let personal = extra.join("nested/personal");
+    fs::write(&personal, b"keep")?;
     assert!(
         lib.cleanup_unreferenced(&db, &op, &build, identity)
             .is_err()
     );
-    assert_eq!(fs::read(path.join("personal"))?, b"keep");
-    fs::remove_file(path.join("personal"))?;
+    assert_eq!(fs::read(&personal)?, b"keep");
+    fs::remove_file(&personal)?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&exe, &personal)?;
+        assert!(
+            lib.cleanup_unreferenced(&db, &op, &build, identity)
+                .is_err()
+        );
+        assert!(personal.is_symlink());
+        fs::remove_file(&personal)?;
+    }
     db.execute(
         "INSERT INTO mg_cleanup_inventory VALUES(?,?)",
         params![op, fs::read(path.join("inventory.json"))?],
@@ -449,6 +518,10 @@ fn cleanup_checks_directory_identity_and_every_file() -> Result<()> {
     fs::remove_file(&exe)?;
     lib.cleanup_unreferenced(&db, &op, &build, identity)?;
     assert!(!path.try_exists()?);
+    assert!(lib.root.read_dir()?.any(|entry| entry.is_ok_and(|e| {
+        e.file_name().to_string_lossy().starts_with("recovered-")
+            && e.path().join("empty-cache/nested").is_dir()
+    })));
     Ok(())
 }
 

@@ -86,13 +86,18 @@ impl Selection {
         }
         Ok(Plan {
             name: game.name.clone(),
-            action: match current(db, id)? {
-                None => "install",
-                Some(tag) => match game.release(&tag) {
-                    Ok(old) if old.version()? > release.version()? => "rollback",
-                    Ok(old) if old.version()? < release.version()? => "update",
-                    _ => "switch",
-                },
+            action: if self.automatic {
+                // automatic() already authenticated the prior version and upgrade.
+                "update"
+            } else {
+                match installed_game(db, id)? {
+                    None => "install",
+                    Some((old, _)) => match old.cmp(&release.version()?) {
+                        std::cmp::Ordering::Greater => "rollback",
+                        std::cmp::Ordering::Less => "update",
+                        std::cmp::Ordering::Equal => "switch",
+                    },
+                }
             }
             .into(),
             repo: game.repo.clone(),
@@ -481,7 +486,7 @@ impl Library {
                     }
                     save_inventory(&mut file, stage.path())?;
                     if let Some(old) = prior {
-                        Self::check_game(&root, &old)?;
+                        Self::check_outgoing(&root, &old)?;
                     }
                 }
                 Ok(Some(stage))
@@ -705,7 +710,7 @@ fn authorize_batch(
         };
         if existing(&tx, e.request_id, &s)?.is_none() {
             if let Some(id) = s.product.strip_prefix("games:") {
-                lib.check(&installed(&tx, id)?.ok_or(STALE)?)?;
+                Library::check_outgoing(&lib.root, &installed(&tx, id)?.ok_or(STALE)?)?;
             } else if let Some(id) = s.product.strip_prefix("plugins:") {
                 plugins::check_batch(&tx, &lib.root, id)?;
             }
