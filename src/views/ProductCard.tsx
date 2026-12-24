@@ -10,6 +10,7 @@ import {
 import type { Operation } from "../bridge/models";
 import { canChangeRelease } from "../bridge/catalog";
 import { Button } from "../components/ui/button";
+import { Online } from "./Online";
 import { GameArtwork } from "./GameArtwork";
 import { PluginArtwork } from "./PluginArtwork";
 import { useLiveActions } from "./LiveActions";
@@ -109,6 +110,14 @@ export function ProductCard({
   const [face, setFace] = useState<Face>("front");
   const [choice, select] = useState("");
   const [review, ask] = useState<Review>();
+  const stopOnline = useRef<() => void>(null);
+  function playLocal() {
+    stopOnline.current?.();
+    return send(
+      { action: "play", id: p.details.id },
+      "Verifying and starting " + p.name + "…",
+    );
+  }
   const gear = useRef<HTMLButtonElement>(null);
   const done = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -293,15 +302,7 @@ export function ProductCard({
               )}
               <div className="card-buttons">
                 {installed && !plugin && (
-                  <Button
-                    disabled={!canPlay}
-                    onClick={() =>
-                      void send(
-                        { action: "play", id: p.details.id },
-                        "Verifying and starting " + p.name + "…",
-                      )
-                    }
-                  >
+                  <Button disabled={!canPlay} onClick={() => void playLocal()}>
                     <Play size={16} />
                     Play
                   </Button>
@@ -339,6 +340,22 @@ export function ProductCard({
                     </Button>
                   )}
               </div>
+              {!flipped &&
+                installed &&
+                !operation &&
+                p.source === "games" &&
+                p.details.id === "dans-grove" &&
+                p.details.connect &&
+                p.actions.includes("launch") && (
+                  <fieldset disabled={!canPlay}>
+                    <Online
+                      ref={stopOnline}
+                      key={installed}
+                      signed={!!p.details.connectSignedIn}
+                      local={playLocal}
+                    />
+                  </fieldset>
+                )}
             </div>
           </div>
           {installed && (

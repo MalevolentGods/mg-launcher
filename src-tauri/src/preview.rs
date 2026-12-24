@@ -27,6 +27,8 @@ struct Catalog {
 }
 #[derive(Deserialize)]
 struct Game {
+    #[serde(default)]
+    connect: Value,
     id: String,
     repo: String,
     name: String,
@@ -163,6 +165,7 @@ pub enum GameSetting {
     Auto,
     Pin,
 }
+mod connect;
 mod games;
 mod jobs;
 mod maintenance;
@@ -170,6 +173,7 @@ use std::sync::{Arc, Weak};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 mod storage;
 pub struct Library {
+    online: std::sync::Mutex<connect::State>,
     #[cfg(test)]
     rehearsal: Option<jobs::Rehearsal>,
     plugin_cache: Mutex<Option<(String, Value)>>,
@@ -190,6 +194,7 @@ impl Library {
         let (db, lock) = storage::open(&root)?;
         jobs::restart(&db, &root)?;
         let library = Self {
+            online: Default::default(),
             #[cfg(test)]
             rehearsal: None,
             plugin_cache: Default::default(),
@@ -223,9 +228,12 @@ impl Library {
         }
         let guard = self.db.lock().await;
         let db = &*guard;
-        if let Request::Uninstall{id,..}|Request::Play{id}|Request::GameSetting{id,..}|Request::Opt{id,..}=&req
-            && db.prepare("SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON j.operation=o.id WHERE product=? AND phase='prepared' AND (state='replacing' OR j.operation IS NULL)")?.exists([format!("games:{id}")])? {
-            return Err("Game replacement pending. Reopen the launcher to recover.".into());
+        if let Request::Uninstall { id, .. }
+        | Request::Play { id }
+        | Request::GameSetting { id, .. }
+        | Request::Opt { id, .. } = &req
+        {
+            check_replacement(db, id)?;
         }
         let (raw, mut data) = Self::cached(db)?;
         match req {
@@ -238,6 +246,7 @@ impl Library {
                 tx.execute("REPLACE INTO feed VALUES (1,?)", [&buf])?;
                 maintenance::refreshed(&tx, 1)?;
                 tx.commit()?;
+                self.online.lock().unwrap().bind(connect::endpoint(&next));
                 data = next;
             }
             Request::GameSetting {
@@ -272,7 +281,7 @@ impl Library {
                 self.changes.lock().await.game_notes.remove(&id);
             }
         }
-        Self::describe(&guard, data)
+        self.describe(&guard, data)
     }
     fn cached(db: &Connection) -> Result<(Vec<u8>, Catalog)> {
         let raw: Vec<u8> = db
@@ -289,7 +298,9 @@ impl Library {
         };
         Ok((raw, data))
     }
-    fn describe(db: &Connection, mut data: Catalog) -> Result<Value> {
+    fn describe(&self, db: &Connection, mut data: Catalog) -> Result<Value> {
+        let online = connect::endpoint(&data).is_some();
+        let signed_in = online && self.online.lock().unwrap().signed_in();
         let mut games = vec![];
         let mut q = db.prepare("SELECT id,receipt FROM installed")?;
         for row in q.query_map([], |r| {
@@ -314,6 +325,8 @@ impl Library {
             }
             games.push(
                 json!({"id":g.id,"title":g.name,"description":g.description,"genre":g.genre,
+       "connectSignedIn": signed_in && g.id==connect::GAME,
+       "connect":online && g.id==connect::GAME && connect::eligible(current(db,&g.id)?.as_deref()),
        "os":OS_NAME,"policy":games::policy(db,&g.id)?,"installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
             );
         }
@@ -428,6 +441,19 @@ fn save_inventory(f: &mut File, dir: &Path) -> Result<()> {
     std::io::copy(&mut inv, &mut File::create_new(dir.join("inventory.json"))?)?;
     Ok(())
 }
+fn check_replacement(db: &Connection, id: &str) -> Result<()> {
+    if db
+        .prepare(
+            "SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON j.operation=o.id
+         WHERE product=? AND phase='prepared' AND (state='replacing' OR j.operation IS NULL)",
+        )?
+        .exists([format!("games:{id}")])?
+    {
+        return Err("Game replacement pending. Reopen the launcher to recover.".into());
+    }
+    Ok(())
+}
+
 fn current(db: &Connection, id: &str) -> Result<Option<String>> {
     Ok(db
         .query_row("SELECT tag FROM installed WHERE id=?", [id], |r| r.get(0))
@@ -550,7 +576,7 @@ impl Library {
     async fn catalog_snapshot(&self) -> Value {
         let (db, mut plugins) = self.plugin_snapshot().await;
         let mut games = Self::cached(&db)
-            .and_then(|(_, data)| Self::describe(&db, data))
+            .and_then(|(_, data)| self.describe(&db, data))
             .map_err(|e| e.to_string());
         let changes = self.changes.lock().await;
         for (source, result, notes) in [
@@ -650,6 +676,7 @@ pub enum Read {
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Message {
+    Connect(connect::Action),
     Read(Read),
     Plugins(plugins::Action),
     Launcher(updates::Action),
@@ -682,6 +709,16 @@ pub async fn dispatch(
     request: Message,
 ) -> std::result::Result<Value, String> {
     caller(&window)?;
+    if let Message::Connect(action) = request {
+        let reply = library.connect(action).await.map_err(|e| e.to_string())?;
+        if matches!(
+            reply["status"].as_str(),
+            Some("ready" | "expired" | "signedOut")
+        ) {
+            library.changed().await;
+        }
+        return Ok(reply);
+    }
     if let Message::Launcher(action) = request {
         return updates::handle(&window, &library, action)
             .await
@@ -718,7 +755,7 @@ pub async fn dispatch(
                 result
             }
         }
-        Message::Launcher(_) => unreachable!(),
+        Message::Launcher(_) | Message::Connect(_) => unreachable!(),
         Message::Read(Read::Control {
             operation_id,
             action,
@@ -937,6 +974,7 @@ mod tests {
             "platformVersions":[{"tag":"v1.2.0","beta":false,"builds":[windows]},
                                 {"tag":"v1.3.0-beta","beta":false,"builds":[mac]}]});
         let mut empty = game.clone();
+        empty["connect"] = json!(false);
         empty["id"] = json!("empty");
         empty["versions"] = json!([]);
         empty["platformVersions"] = json!([]);

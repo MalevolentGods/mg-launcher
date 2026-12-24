@@ -92,6 +92,8 @@ export type Build = {
   disk: number;
 };
 export type Game = {
+  connect?: boolean;
+  connectSignedIn?: boolean;
   os: string;
   id: string;
   title: string;

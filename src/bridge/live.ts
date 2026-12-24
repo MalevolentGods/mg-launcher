@@ -1,4 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
+export type OnlineAction =
+  "host" | "join" | "login" | "register" | "reset" | "cancel" | "logout";
+export function online(
+  operation: OnlineAction,
+  ticket: string,
+  fields?: { email: string; password: string; code: string },
+) {
+  return invoke<{
+    status?: "ready" | "sent" | "login" | "expired" | "started" | "signedOut";
+  }>("dispatch", {
+    request: { action: "connect", operation, ticket, ...fields },
+  });
+}
 export type GameCommand =
   | { action: "refresh" }
   | {
