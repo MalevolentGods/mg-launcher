@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Star, FolderOpen, ShieldCheck } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   CatalogProduct,
@@ -53,7 +54,7 @@ export function updateFor(p: CatalogProduct): Offer | undefined {
   };
 }
 
-export function LiveActions({
+export function useLiveActions({
   product: p,
   operation,
   disabled,
@@ -72,7 +73,7 @@ export function LiveActions({
     review?: string;
   }>();
   const offer = updateFor(p);
-  const blocked = disabled || running;
+  const blocked = disabled || running || !p.review;
   async function run(action: Action, digest = p.activeDigest ?? "") {
     if (blocked) return;
     ask(undefined);
@@ -103,137 +104,149 @@ export function LiveActions({
       setRunning(false);
     }
   }
-  return (
-    <div className="mt-3 flex flex-wrap gap-2 text-sm">
+  const local = !operation && !!p.activeDigest;
+  return {
+    running,
+    favorite: (
       <Button
         disabled={blocked}
         variant="ghost"
+        size="icon"
+        aria-label={(p.favorite ? "Unfavorite " : "Favorite ") + p.name}
         aria-pressed={!!p.favorite}
         onClick={() => run("favorite")}
       >
-        {p.favorite ? "★ Favorite" : "☆ Favorite"}
+        <Star size={18} fill={p.favorite ? "currentColor" : "none"} />
       </Button>
-      {operation && (
+    ),
+    progress: operation && (
+      <>
         <Button variant="outline" onClick={downloads}>
           Downloads · {operation.phase}
         </Button>
-      )}
-      {operation?.phase === "recovering" && (
-        <Button disabled={blocked} onClick={() => run("recover")}>
-          Retry recovery
-        </Button>
-      )}
-      {!operation && p.activeDigest && (
-        <>
-          <Button
-            variant="outline"
-            disabled={blocked}
-            onClick={() => run("verify")}
-          >
-            Verify
+        {operation.phase === "recovering" && (
+          <Button disabled={blocked} onClick={() => run("recover")}>
+            Retry recovery
           </Button>
-          <Button
-            variant="outline"
-            disabled={blocked}
-            onClick={() => run("reveal")}
-          >
-            Show folder
-          </Button>
-          {p.repairable && (
-            <Button
-              variant="outline"
-              disabled={blocked}
-              onClick={() =>
-                ask({
-                  action: "repair",
-                  digest: p.activeDigest!,
-                  review: p.review,
-                })
-              }
-            >
-              Repair
-            </Button>
-          )}
-          {p.localBackup && (
-            <Button
-              variant="outline"
-              disabled={blocked}
-              onClick={() =>
-                ask({
-                  action: "restore",
-                  digest: p.localBackup!.digest,
-                  review: p.review,
-                })
-              }
-            >
-              Restore {p.localBackup.tag} offline
-            </Button>
-          )}
-          {offer && (
-            <Button
-              variant="ghost"
-              disabled={blocked}
-              onClick={() =>
-                run(
-                  offer.digest === p.declined ? "reapprove" : "decline",
-                  offer.digest,
-                )
-              }
-            >
-              {offer.digest === p.declined ? "Allow" : "Skip"} {offer.tag}
-            </Button>
-          )}
-        </>
-      )}
-      {message && (
-        <p role="status" className="w-full">
-          {message}
-        </p>
-      )}
-      {prompt && (
-        <ReviewDialog
-          close={() => ask(undefined)}
-          action={
-            <Button
-              disabled={
-                blocked ||
-                !!operation ||
-                prompt.review !== p.review ||
-                prompt.digest !==
-                  (prompt.action === "repair"
-                    ? p.activeDigest
-                    : p.localBackup?.digest)
-              }
-              onClick={() => run(prompt.action, prompt.digest)}
-            >
-              Confirm {prompt.action}
-            </Button>
-          }
+        )}
+      </>
+    ),
+    files: local && (
+      <>
+        <Button
+          variant="outline"
+          disabled={blocked}
+          onClick={() => run("verify")}
         >
-          <h2 id="install-title">
-            {prompt.action === "repair"
-              ? "Repair " + p.installed
-              : "Restore " + p.localBackup?.tag}{" "}
-            · {p.name}
-          </h2>
-          <p>
-            {prompt.action === "repair"
-              ? "Close the product and any plugin hosts. Restore missing files from the verified local package. Changed or additional files stop repair."
-              : "Switch to the previously installed unsigned game from its verified local archive. Back up your saves first."}
-          </p>
-        </ReviewDialog>
-      )}
-    </div>
-  );
+          <ShieldCheck size={16} /> Verify
+        </Button>
+        <Button
+          variant="outline"
+          disabled={blocked}
+          onClick={() => run("reveal")}
+        >
+          <FolderOpen size={16} /> Show folder
+        </Button>
+      </>
+    ),
+    more: local && (p.repairable || p.localBackup || offer) && (
+      <>
+        {p.repairable && (
+          <Button
+            variant="outline"
+            disabled={blocked}
+            onClick={() =>
+              ask({
+                action: "repair",
+                digest: p.activeDigest!,
+                review: p.review,
+              })
+            }
+          >
+            Repair
+          </Button>
+        )}
+        {p.localBackup && (
+          <Button
+            variant="outline"
+            disabled={blocked}
+            onClick={() =>
+              ask({
+                action: "restore",
+                digest: p.localBackup!.digest,
+                review: p.review,
+              })
+            }
+          >
+            Restore {p.localBackup.tag} offline
+          </Button>
+        )}
+        {offer && (
+          <Button
+            variant="ghost"
+            disabled={blocked}
+            onClick={() =>
+              run(
+                offer.digest === p.declined ? "reapprove" : "decline",
+                offer.digest,
+              )
+            }
+          >
+            {offer.digest === p.declined ? "Allow" : "Skip"} {offer.tag}
+          </Button>
+        )}
+      </>
+    ),
+    message: message && (
+      <p role="status" className="w-full">
+        {message}
+      </p>
+    ),
+    dialog: prompt && (
+      <ReviewDialog
+        close={() => ask(undefined)}
+        action={
+          <Button
+            disabled={
+              blocked ||
+              !!operation ||
+              prompt.review !== p.review ||
+              prompt.digest !==
+                (prompt.action === "repair"
+                  ? p.activeDigest
+                  : p.localBackup?.digest)
+            }
+            onClick={() => run(prompt.action, prompt.digest)}
+          >
+            Confirm {prompt.action}
+          </Button>
+        }
+      >
+        <h2 id="install-title">
+          {prompt.action === "repair"
+            ? "Repair " + p.installed
+            : "Restore " + p.localBackup?.tag}{" "}
+          · {p.name}
+        </h2>
+        <p>
+          {prompt.action === "repair"
+            ? "Close the product and any plugin hosts. Restore missing files from the verified local package. Changed or additional files stop repair."
+            : "Switch to the previously installed unsigned game from its verified local archive. Back up your saves first."}
+        </p>
+      </ReviewDialog>
+    ),
+  };
 }
 
 type Result = { product: string; operationId: string; digest: string };
 export function LiveBatch({
   catalog,
+  hidden,
   disabled,
   downloads,
 }: {
   catalog: CatalogSnapshot;
+  hidden?: boolean;
   disabled: boolean;
   downloads: () => void;
 }) {
@@ -242,6 +255,7 @@ export function LiveBatch({
   const [results, record] = useState<Result[]>([]);
   const [error, report] = useState("");
   const [sending, send] = useState(false);
+  if (hidden) return null;
   const offers = catalog.products.flatMap((p) => {
     const offer = updateFor(p);
     return offer &&
@@ -315,6 +329,7 @@ export function LiveBatch({
       {offers.length > 0 && (
         <Button
           variant="outline"
+          className="mb-4"
           disabled={disabled || sending}
           onClick={() => {
             accept([]);

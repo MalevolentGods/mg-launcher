@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -88,7 +89,12 @@ it("matches the preview's game choices, held plugin, warning and withdrawn local
       };
       if (request.action === "checkLauncher")
         return { current: "test", update: null };
-      return request.command === "catalogSnapshot" ? examples.live : {};
+      return request.command === "catalogSnapshot"
+        ? {
+            ...examples.live,
+            products: products.map((p) => ({ ...p, review: "signed" })),
+          }
+        : {};
     });
   render(<App />);
   expect(await screen.findByRole("alert")).toHaveTextContent(feeds[1].warning!);
@@ -96,6 +102,12 @@ it("matches the preview's game choices, held plugin, warning and withdrawn local
   expect(
     cards.map((card) => within(card).getByRole("heading").textContent),
   ).toEqual(products.map((p) => p.name));
+  const user = userEvent.setup();
+  expect(
+    within(cards[0]).getByRole("button", { name: "Update" }),
+  ).toBeEnabled();
+  expect(within(cards[0]).queryByRole("combobox")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Pilot settings" }));
   expect(
     within(cards[0])
       .getAllByRole("option")
@@ -103,9 +115,12 @@ it("matches the preview's game choices, held plugin, warning and withdrawn local
   ).toEqual(
     products[0].releases.filter((r) => !r.reason).map((r) => r.version),
   );
-  expect(within(cards[0]).getByText("Update")).toBeEnabled();
+
   expect(within(cards[1]).getByText("Play")).toBeEnabled();
-  expect(within(cards[1]).getByText("Uninstall")).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Archive settings" }));
+  expect(
+    within(cards[1]).getByRole("button", { name: "Uninstall" }),
+  ).toBeEnabled();
   expect(within(cards[2]).getByText("Host crash")).toBeVisible();
   expect(within(cards[2]).getByText("Install")).toBeDisabled();
 });
