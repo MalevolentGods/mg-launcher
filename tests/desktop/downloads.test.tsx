@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { App } from "../../src/App";
+import { FixtureLibrary } from "../../src/FixtureLibrary";
 function fixture() {
   const send = vi.fn(async (r: { command: string }) =>
     r.command === "snapshot"
@@ -81,7 +81,7 @@ function fixture() {
           }
         : null,
   );
-  render(<App send={send} />);
+  render(<FixtureLibrary send={send} />);
   return { send, u: userEvent.setup() };
 }
 it("exposes recovery guidance and routes forward and backward keyboard navigation", async () => {

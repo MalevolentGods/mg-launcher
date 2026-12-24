@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { dispatchLive } from "./bridge/live";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, RefreshCw } from "lucide-react";
 import { Button } from "./components/ui/button";
@@ -12,8 +12,12 @@ type Check = {
 export function LauncherUpdates({
   busy,
   working,
+  settings = true,
+  version,
 }: {
   busy: boolean;
+  settings?: boolean;
+  version?: string;
   working: (message: string) => void;
 }) {
   const [result, setResult] = useState<Check>();
@@ -31,11 +35,7 @@ export function LauncherUpdates({
     setError("");
     if (explicit) dismiss("");
     try {
-      setResult(
-        await invoke<Check>("dispatch", {
-          request: { action: "checkLauncher" },
-        }),
-      );
+      setResult(await dispatchLive<Check>({ action: "checkLauncher" }));
     } catch {
       setError("Launcher update check unavailable. Try again later.");
     } finally {
@@ -56,9 +56,7 @@ export function LauncherUpdates({
     working("Downloading and verifying launcher…");
     setError("");
     try {
-      await invoke("dispatch", {
-        request: { action: "updateLauncher", offer: next.offer },
-      });
+      await dispatchLive({ action: "updateLauncher", offer: next.offer });
     } catch (e) {
       setError("Launcher update failed. " + String(e));
       working("");
@@ -66,6 +64,7 @@ export function LauncherUpdates({
     }
   }
 
+  if (!settings && !error && (!next || next.offer === dismissed)) return null;
   return (
     <section aria-label="Launcher updates" className="mb-5">
       {next && next.offer !== dismissed ? (
@@ -77,7 +76,7 @@ export function LauncherUpdates({
             <p className="mt-1 text-sm whitespace-pre-line">{next.notes}</p>
             <p className="text-xs text-zinc-400 mt-2">
               The launcher will restart. Installed games and settings stay in
-              place.
+              place. Resume paused transfers in Downloads after restart.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -99,22 +98,26 @@ export function LauncherUpdates({
         className="flex flex-wrap items-center gap-3 text-xs text-zinc-400 mt-2"
         role="status"
       >
-        {result && <span>MG Launcher {result.current}</span>}
+        {settings && (result?.current || version) && (
+          <span>MG Launcher {result?.current || version}</span>
+        )}
         {error ? (
           <span className="text-amber-200">{error}</span>
         ) : manual && !checking && !next ? (
           <span>Up to date</span>
         ) : null}
-        <button
-          className="flex gap-1.5 items-center hover:text-white disabled:opacity-60"
-          disabled={checking || busy}
-          onClick={() => check(true)}
-        >
-          <RefreshCw size={13} className={checking ? "animate-spin" : ""} />
-          {checking
-            ? "Checking for launcher updates…"
-            : "Check for launcher updates"}
-        </button>
+        {settings && (
+          <button
+            className="flex gap-1.5 items-center hover:text-white disabled:opacity-60"
+            disabled={checking || busy}
+            onClick={() => check(true)}
+          >
+            <RefreshCw size={13} className={checking ? "animate-spin" : ""} />
+            {checking
+              ? "Checking for launcher updates…"
+              : "Check for launcher updates"}
+          </button>
+        )}
       </div>
     </section>
   );

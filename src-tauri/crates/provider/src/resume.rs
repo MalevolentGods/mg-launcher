@@ -128,6 +128,28 @@ async fn open(
     Err(Failure::Denied)
 }
 impl crate::http::Http {
+    pub async fn release_part(
+        &self,
+        repo: &str,
+        tag: &str,
+        part: &catalog::build::Part,
+        offset: u64,
+        etag: Option<&str>,
+    ) -> Result<Stream, Failure> {
+        if repo.split('/').count() != 2
+            || !catalog::build::relative(repo)
+            || !catalog::build::safe_name(tag)
+            || !catalog::build::safe_name(&part.asset_name)
+        {
+            return Err(Failure::Denied);
+        }
+        let mut url = Url::parse("https://github.com").map_err(|_| Failure::Denied)?;
+        url.path_segments_mut()
+            .map_err(|_| Failure::Denied)?
+            .extend(repo.split('/'))
+            .extend(["releases", "download", tag, &part.asset_name]);
+        open(&self.client, url, part, offset, etag).await
+    }
     pub async fn resume(
         &self,
         registration: &catalog::Registration,

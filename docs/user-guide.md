@@ -1,67 +1,33 @@
-# MG Launcher fixture guide
+# MG Launcher
 
-This build uses a disposable local profile. The software and test updates come
-from the local fixture service. Follow [development setup](development.md)
-before starting. Leave the service open for downloads.
+Use [the latest release](https://github.com/MalevolentGods/mg-launcher/releases) for Apple Silicon on macOS 14 or later or Windows 11 x64 with WebView2. Follow the [download verification instructions](https://github.com/MalevolentGods/mg-catalog#verifying-preview-downloads). The Mac app has an ad hoc signature. Neither package has verified publisher signing. Follow your device policies if installation is blocked.
 
-## Install and launch
+On macOS, extract the ZIP and put **MG Launcher Preview.app** in Applications. Keep the original bundle name so updates can replace it. On Windows, use the per-user setup program and launch from Start. The name and version still include “Preview” for upgrade compatibility. Everyone gets the same catalog, features and launcher updates.
 
-1. Open **Discover** or search **Library**. Favorites, category and the Installed
-   and Updates filters combine. Open a product to read its release notes.
-2. For Gain, select its parts. VST3 is required. Presets are initially checked.
-   The standalone program and guide are optional. Leave your personal projects
-   and presets outside these temporary directories.
-3. Choose **Install** and check the paths and space estimate before **Confirm**.
-   A different portable directory applies to that installation. **Settings**
-   changes the default for future installations.
-4. Choose **Play** for Score, **Launch** for Utility or the optional Gain
-   standalone probe. These tiny console probes may exit without a visible window.
-   Use **Manage** to add or remove Gain components at the installed version.
+## Find and install products
 
-The plugin folder shown in **Settings** is a simulated destination. Keep it
-out of all DAW scan paths. No host should rescan this build. For a future
-approved native test, use the disposable account and verify the selected
-folder in Settings. Close sessions voluntarily before changing versions.
-After installation, enable the matching system or custom VST3 location in
-the host, refresh its plugin list and verify the loaded path and version
-before testing a disposable project.
+Use **Discover** to browse games and VST3 plugins. Select a title for details. Search and filters work together. **Favorite** saves a title for later. **Library** lists installed products. To see uninstalled favorites, use Discover.
 
-## Change versions
+Choose the version, select **Install** and review the unsigned build warning. Only accept software you trust. Prereleases require a separate opt-in per product. A gray card explains when a product has no compatible release. If a refresh fails, the last verified catalog stays available. Check **Settings** for the status of each catalog.
 
-Updates start in manual mode. **Update** opens a preview. Review it and
-confirm once. **Update automatically** opts in one installed product.
-**Pin current version** suspends automatic changes until unpinned. A pin
-does not change the saved automatic preference. **Awaiting approval** means
-a simulated destination change requires review. **Cancel** declines that
-version. A manual update or switching automatic updates off and on permits
-another attempt.
+## Downloads and recovery
 
-**Restore local backup** works offline. **Online** entries require the
-service. A restore pins its destination. A healthy outgoing version becomes
-the next backup, so a newer local return is possible. Damaged files never
-replace the last good backup. **Check launcher** in Settings rehearses
-a separate update using signed text. The executable remains unchanged.
+**Downloads** shows progress, queued work and recent results. Two transfers can run at once. Pause or cancel a transfer, resume it later, or retry a failed item. Verification and replacement must finish before another change. If approval expires or the release changes, cancel the old job and review the build again.
 
-## Recover or remove
+Close the game or plugin host before changing installed files. Use **Show folder** to inspect the installation and **Verify** to check it. When a local package is available, **Repair** can restore missing files. Changed or extra files block repair. Preserve personal files before resolving a conflict. If recovery pauses, close any application using the files and choose **Retry recovery** in Downloads, even if the product has disappeared from the catalog.
 
-Open **Downloads** for each transfer's controls. Pausing preserves verified
-progress where possible. **Resume** checks the saved bytes and the server's
-version of the file. If either changed, the launcher can restart the download.
-A transfer paused in the earlier database-only build restarts once on resume.
-After a failed part, **Retry** checks the catalog again and can reuse the
-verified parts. Earlier attempts stay in the same download's history.
-Cancel is unavailable during file replacement. If the service is unavailable,
-restart it, refresh the catalog and retry. A changed selection or release
-requires a new preview.
+## Updates and rollback
 
-For **Recovery paused**, reconnect the original folder or clear the simulated
-busy condition and choose **Retry**. Recovery may restore the prior state.
-Check the product before requesting another change. Keep the journal, profile
-and backup intact.
+Back up saves, projects and presets before changing versions. Older builds may not read newer data. Select an older published release for an online rollback. **Restore … offline** uses a retained local backup and can work after a release disappears. If the installed game is damaged, offline restore keeps the old files in a separate recovery folder and shows its path. Older installations may have no saved archive. Play and uninstall remain available for verified installed games.
 
-Use **Verify** to inspect managed files. **Repair** restores the same version.
-If that version is unavailable, review and confirm the eligible local backup
-separately. **Uninstall** removes managed files, the local backup and version
-pin. Favorites and update preferences remain. Unknown files can prevent an
-operation if they conflict with owned paths. Preserve those files separately
-before trying again. Temporary fixture storage can be reclaimed by the OS.
+**Update all** includes eligible stable updates across filters. Review each selection and check individual results in Downloads. **Skip** excludes that build from batch and automatic updates. Choose **Allow** to include it again.
+
+## VST3 plugins
+
+Close your DAW and plugin scanners. Check **Installation details** before installing. **Adopt** lets MG Launcher manage and remove a matching existing copy. Resolve duplicate or modified copies first. System-wide plugins stay unmanaged.
+
+The per-user folders are `~/Library/Audio/Plug-Ins/VST3` on macOS and `%LOCALAPPDATA%\Programs\Common\VST3` on Windows. Enable the folder in your host if needed, then rescan or restart the host. In **Manage**, pin a version, enable automatic updates, restore a backup or uninstall. Automatic updates require approval for the exact stable build and platform. Restoring a backup pins that version.
+
+## Update MG Launcher
+
+The launcher checks at startup and every six hours. Use **Settings → Check for launcher updates** to check again, including after choosing **Later**. Read the notes and choose **Update and restart**. The launcher pauses queued transfers and waits for active file changes. Resume paused work in Downloads after restart. If the offer changed, check again and review the new release.
