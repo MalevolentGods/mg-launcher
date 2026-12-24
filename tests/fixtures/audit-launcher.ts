@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { blocked, exclude } from "./isolation.ts";
 import { sha } from "./catalog.ts";
@@ -24,7 +25,6 @@ const forbidden = [
 exclude(binary, forbidden);
 for (const marker of [
   config.identifier,
-  process.argv[3] ?? config.version,
   config.plugins.updater.pubkey,
   readFileSync("src-tauri/src/preview.pub", "utf8").trim(),
   "developer-v1",
@@ -55,4 +55,10 @@ for (const marker of [
     scripts.some((js) => js.includes(marker)),
     "missing live UI " + marker,
   );
+// Short versions can be compiled into instructions instead of string data.
+// Read the actual updater version before any window or library is opened.
+assert.equal(
+  execFileSync(path, ["--version"], { encoding: "utf8", timeout: 15000 }).trim(),
+  process.argv[3] ?? config.version,
+);
 console.log("Launcher audit passed", sha(binary));

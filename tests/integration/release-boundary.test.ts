@@ -59,10 +59,16 @@ test("fixture identity, public keys and local webview permissions stay separate"
   assert.equal(live.build, undefined);
   assert.equal(main.build.frontendDist, "../dist");
   assert.equal(synthetic.build.frontendDist, "../artifacts/fixture-ui");
-  const version = readFileSync(".cz.toml", "utf8").match(
-    /^version = "(\d+\.\d+)\.(\d+)"$/m,
+  const config = readFileSync(".cz.toml", "utf8");
+  assert.match(config, /^tag_format = "v\$version"$/m);
+  const version = config.match(
+    /^version = "(\d+\.\d+\.\d+)"$/m,
   )!;
-  assert.equal(live.version, version[1] + ".0-preview." + version[2]);
+  // Only the initial release boundary on main uses the historical tag.
+  assert.equal(
+    live.version,
+    version[1] === "0.1.0" ? "0.1.0-preview.7" : version[1],
+  );
 });
 
 test("distribution rehearsals are read-only and tied to one checkout", () => {

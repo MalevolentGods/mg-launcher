@@ -14,19 +14,21 @@ Run the live plugin test with hosts closed or dispatch [Check live VST3 packages
 cargo test --locked --manifest-path src-tauri/Cargo.toml --features preview --lib live_plugins -- --ignored --nocapture
 ```
 
-## Publish a preview
+## Publish a regular release
 
 Use a clean, up-to-date main checkout on the release Mac. Follow [development setup](../development.md), run `npm ci`, and install Commitizen 4 (tested with 4.19.3), Python 3.12+, the GitHub CLI and OpenSSL 3+. Authenticate Git and the CLI with write access to both repositories and read access to launcher Actions. Keep the signing keys on the Mac.
 
 ```sh
 export KEY_DIRECTORY=/absolute/path/to/preview-keys
-cz bump --increment PATCH --dry-run --yes
-python3 distribution/preview/release.py --notes "What changed in this preview"
+cz bump --dry-run
+python3 distribution/preview/release.py --notes "What changed in this release"
 ```
 
-Commitizen uses the patch field of its internal counter as the preview number. For example, counter 0.1.3 maps to v0.1.0-preview.3. The pre-bump hook stages the matching Tauri version and rejects an inconsistent counter. The base package and development versions stay unchanged.
+Commitizen selects the increment from conventional commits. The last published tag on main, `v0.1.0-preview.7`, is the legacy baseline for the first regular release. New tags use `vMAJOR.MINOR.PATCH`. The bump hook stages the matching Tauri version. Keep the bundle name and updater configuration unchanged so existing installations upgrade in place.
 
-The command bumps with Commitizen and atomically pushes main and its new tag. A tag push alone runs **Build developer preview** on GitHub and stores the two unsigned build artifacts for seven days. The command waits for that exact tag and commit, then signs on the Mac, tests the update from the currently advertised version, publishes a public mg-launcher prerelease, compares all seven downloads byte for byte and updates the signed Pages notice last.
+The release script runs `cz bump` and atomically pushes main and the new tag. **Build launcher release** builds the matching tag on GitHub and keeps the two unsigned artifacts for seven days. The script waits for that exact commit and tag, signs on the Mac, tests the update from the advertised version and publishes a regular GitHub release marked **Latest**. It compares all seven public downloads byte for byte before updating the signed Pages notice.
+
+If you already ran `cz bump` locally, push the resulting commit and tag together, for example with `git push --atomic origin main refs/tags/v0.2.0`. A tag push alone builds the artifacts. Run `python3 distribution/preview/release.py --resume --notes "What changed in this release"` on the signing Mac at that commit to finish publication.
 
 Use `--stage-only` to pause after signing and testing. Run the same command with `--resume` and the same notes to publish from the tagged checkout without bumping again. The staging directory is `artifacts/v<VERSION>`. Preserve it for retries. If a build fails, inspect the workflow and retry transient failures before resuming. For code changes issue a new tag.
 
@@ -54,13 +56,13 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --features preview --li
 
 ## Publish and recover
 
-The preview channel uses a separate database under the local app data directory for `com.malevolentgods.launcher.preview/developer-v1`. The default and fixture builds retain their existing boundaries. The updater replaces the application independently of the library.
+The distributed launcher uses a separate database under the local app data directory for `com.malevolentgods.launcher.preview/developer-v1`. The default and fixture builds retain their existing boundaries. The updater replaces the application independently of the library.
 
-Publish the three binaries, their two updater signatures, SHA256SUMS and SHA256SUMS.sig on the mg-launcher prerelease for the exact source tag. Verify anonymous downloads before updating [the signed notice](https://malevolentgods.github.io/mg-catalog/launcher-v2.json) on mg-catalog Pages. Never replace a published binary. To stop a rollout restore the last good signed notice and issue a higher version for affected installations.
+Publish the three binaries, their two updater signatures, SHA256SUMS and SHA256SUMS.sig on the regular mg-launcher release for the exact source tag. Verify anonymous downloads before updating [the signed notice](https://malevolentgods.github.io/mg-catalog/launcher-v2.json) on mg-catalog Pages. Never replace a published binary. To stop a rollout restore the last good signed notice and issue a higher version for affected installations.
 
 ### Moving downloads to mg-launcher
 
-Preview 2 through Preview 4 only accept update URLs under mg-catalog. The release script mirrors the Mac updater tarball and Windows installer for Previews 4 and 5. It signs the [legacy notice](https://malevolentgods.github.io/mg-catalog/launcher.json) separately with these URLs. Each version uses the same payload bytes and Tauri signatures on both repositories.
+Preview 2 through Preview 4 only accept update URLs under mg-catalog. Previews 4 and 5 mirrored the Mac updater tarball and Windows installer there. The [legacy notice](https://malevolentgods.github.io/mg-catalog/launcher.json) was signed separately with these URLs. Each version uses the same payload bytes and Tauri signatures on both repositories.
 
 Preview 5 is the transition release. Leave the legacy notice and its Preview 5 assets available indefinitely for older installations. Preview 5 and newer read launcher-v2.json and accept only mg-launcher release URLs. Preview 6 onward publishes the seven assets solely to mg-launcher. Users upgrading from an older release may need two checks and restarts.
 

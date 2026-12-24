@@ -1,6 +1,6 @@
 # Release and recovery runbook
 
-For the distributed launcher use the [release procedure](developer-preview.md) and [user guide](../user-guide.md). The existing preview tag, application ID, bundle path and updater keys remain in use. Before publishing, compare fresh and upgraded installations on macOS and Windows. Check the four pages, product actions, preserved preferences, next signed offer and a single installed copy after restart. Stop on any discrepancy.
+For the distributed launcher use the [release procedure](developer-preview.md) and [user guide](../user-guide.md). Use regular `vMAJOR.MINOR.PATCH` tags and retain the existing application ID, bundle path and updater keys. Before publishing, compare fresh and upgraded installations on macOS and Windows. Check the four pages, product actions, preserved preferences, next signed offer and a single installed copy after restart. Stop on any discrepancy.
 
 ## Isolated publisher
 

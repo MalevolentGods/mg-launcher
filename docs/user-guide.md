@@ -2,7 +2,7 @@
 
 Use [the latest release](https://github.com/MalevolentGods/mg-launcher/releases) for Apple Silicon on macOS 14 or later or Windows 11 x64 with WebView2. Follow the [download verification instructions](https://github.com/MalevolentGods/mg-catalog#verifying-preview-downloads). The Mac app has an ad hoc signature. Neither package has verified publisher signing. Follow your device policies if installation is blocked.
 
-On macOS, extract the ZIP and put **MG Launcher Preview.app** in Applications. Keep the original bundle name so updates can replace it. On Windows, use the per-user setup program and launch from Start. The name and version still include “Preview” for upgrade compatibility. Everyone gets the same catalog, features and launcher updates.
+On macOS, extract the ZIP and put **MG Launcher Preview.app** in Applications. Keep the original bundle name so updates can replace it. On Windows, use the per-user setup program and launch from Start. The app name still includes “Preview” so existing installations can upgrade in place. Everyone gets the same catalog, features and launcher updates.
 
 ## Find and install products
 

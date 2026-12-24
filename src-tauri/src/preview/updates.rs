@@ -437,9 +437,9 @@ mod tests {
         let key = fs::read_to_string(dir.join("mock.key.pub"))?;
         assert_ne!(config["plugins"]["updater"]["pubkey"], key.trim());
         config["plugins"]["updater"]["pubkey"] = json!(key.trim());
-        for n in [8, 9] {
+        for (previous, version) in [("0.1.0-preview.7", "0.2.0"), ("0.2.0", "0.2.1")] {
             let mut context = mock_context(noop_assets());
-            context.package_info_mut().version = format!("0.1.0-preview.{}", n - 1).parse()?;
+            context.package_info_mut().version = previous.parse()?;
             context.config_mut().plugins = serde_json::from_value(config["plugins"].clone())?;
             let app = mock_builder()
                 .plugin(tauri_plugin_updater::Builder::new().build())
@@ -450,9 +450,8 @@ mod tests {
                 .executable_path(&bin)
                 .endpoints(vec![FEED.parse()?])?
                 .build()?;
-            let version = format!("0.1.0-preview.{n}");
-            let bytes = fs::read(dir.join(format!("{n}.tar.gz")))?;
-            let sig = fs::read_to_string(dir.join(format!("{n}.tar.gz.sig")))?;
+            let bytes = fs::read(dir.join(format!("{version}.tar.gz")))?;
+            let sig = fs::read_to_string(dir.join(format!("{version}.tar.gz.sig")))?;
             let manifest = json!({"version":version,"platforms":{(TARGET):{"url":format!("https://github.com/MalevolentGods/mg-launcher/releases/download/v{version}/{FILE}"),"signature":sig.trim()}}});
             let offer = client
                 .restore_update(manifest)?
@@ -468,9 +467,7 @@ mod tests {
             );
             assert_eq!(
                 catalog::sha(&fs::read(&bin)?),
-                catalog::sha(&fs::read(
-                    dir.join(n.to_string()).join(bundle).join(executable)
-                )?)
+                catalog::sha(&fs::read(dir.join(version).join(bundle).join(executable))?)
             );
             assert_eq!(
                 fs::read_dir(scratch.path())?
@@ -482,7 +479,7 @@ mod tests {
             let lib = Library::new(root.clone())?;
             let db = lib.db.try_lock()?;
             assert!(super::super::enabled(&db, "aegean-cities")?);
-            if n == 8 {
+            if version == "0.2.0" {
                 db.execute(
                     "INSERT INTO mg_preferences(product,favorite) VALUES('games:aegean-cities',1)",
                     [],
