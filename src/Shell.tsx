@@ -107,7 +107,9 @@ export function Shell({
         {banners}
         {!detail && (
           <div className="title">
-            <h1>{page}</h1>
+            <h1>
+              {page === "Settings" && !profile ? "Launcher settings" : page}
+            </h1>
             <button
               onClick={refresh}
               disabled={busy}

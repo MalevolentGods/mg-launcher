@@ -2,7 +2,11 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { it, expect, vi, afterEach } from "vitest";
 import type { CatalogSnapshot, CatalogProduct } from "../../src/bridge/models";
-import { LiveBatch, LiveActions, updateFor } from "../../src/views/LiveActions";
+import {
+  LiveBatch,
+  useLiveActions,
+  updateFor,
+} from "../../src/views/LiveActions";
 import examples from "../fixtures/catalog-parity.json";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -104,7 +108,16 @@ it("counts only the matching installed digest and operation", async () => {
 });
 it("binds a repair to the reviewed installed package", () => {
   const product = game("alpha");
-  render(<LiveActions {...props} product={product} />);
+  function Maintenance() {
+    const { more, dialog } = useLiveActions({ ...props, product });
+    return (
+      <>
+        {more}
+        {dialog}
+      </>
+    );
+  }
+  render(<Maintenance />);
   fireEvent.click(screen.getByText("Repair"));
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("Confirm repair"));

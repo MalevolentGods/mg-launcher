@@ -4,9 +4,11 @@ import { Button } from "../components/ui/button";
 
 export function Online({
   local,
+  signed,
   ref,
 }: {
-  local: () => Promise<void>;
+  local: () => Promise<boolean>;
+  signed: boolean;
   ref: React.Ref<() => void>;
 }) {
   const current = useRef("");
@@ -15,7 +17,6 @@ export function Online({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [retry, setRetry] = useState<"host" | "join" | null>(null);
-  const [signed, setSigned] = useState(false);
   function cancel() {
     const ticket = current.current;
     current.current = "";
@@ -55,7 +56,6 @@ export function Online({
       switch (result.status) {
         case "expired":
         case "login":
-          setSigned(false);
           setMode("login");
           setSent(false);
           if (result.status === "expired")
@@ -65,13 +65,10 @@ export function Online({
           setSent(true);
           break;
         case "ready":
-          setSigned(true);
           setMode(null);
           setSent(false);
-          setMessage("Signed in. Select Host online to start.");
           break;
         case "started":
-          if (op === "host") setSigned(true);
           setMessage(
             "Open Party (P) in your grove to " +
               (op === "host"
@@ -204,7 +201,6 @@ export function Online({
           <button onClick={close}>Cancel</button>
           <button
             onClick={() => {
-              close();
               void local();
             }}
           >
@@ -212,16 +208,18 @@ export function Online({
           </button>
         </div>
       )}
-      {signed && (
-        <button
-          onClick={() => {
-            close();
-            setSigned(false);
-            void online("logout", crypto.randomUUID()).catch(() => {});
-          }}
-        >
-          Sign out of MG Connect
-        </button>
+      {signed && !mode && (
+        <>
+          <p>Signed in to MG Connect.</p>
+          <button
+            onClick={() => {
+              close();
+              void run("logout");
+            }}
+          >
+            Sign out of MG Connect
+          </button>
+        </>
       )}
     </section>
   );

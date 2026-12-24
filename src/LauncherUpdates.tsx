@@ -66,7 +66,11 @@ export function LauncherUpdates({
 
   if (!settings && !error && (!next || next.offer === dismissed)) return null;
   return (
-    <section aria-label="Launcher updates" className="mb-5">
+    <section
+      aria-label="Launcher updates"
+      className={settings ? "launcher-updates" : "mb-5"}
+    >
+      {settings && <h2 className="text-xl font-bold">Launcher updates</h2>}
       {next && next.offer !== dismissed ? (
         <div className="rounded-xl border border-primary/40 bg-primary/5 p-4 flex items-center justify-between gap-6">
           <div>

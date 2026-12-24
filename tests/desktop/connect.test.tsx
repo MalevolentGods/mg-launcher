@@ -1,26 +1,27 @@
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { GameCard } from "../../src/views/GameCard";
+import { ProductCard } from "../../src/views/ProductCard";
+import type { LiveProduct } from "../../src/views/ReleaseReview";
+import examples from "../fixtures/catalog-parity.json";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-function card(id = "dans-grove") {
+function card(id = "dans-grove", signed = false, enabled = true) {
   vi.mocked(invoke).mockReset();
-  const send = vi.fn().mockResolvedValue(undefined);
+  const send = vi.fn().mockResolvedValue(true);
+  const p = structuredClone(examples.live.products[0]) as LiveProduct;
+  if (p.source !== "games") throw Error("Missing game");
+  p.id = `games:${id}`;
+  p.details.id = id;
+  p.installed = p.details.installed = "v0.6.0-alpha.3";
+  p.details.connect = enabled;
+  p.details.connectSignedIn = signed;
   render(
-    <GameCard
-      game={{
-        id,
-        title: "Game",
-        description: "",
-        genre: "",
-        os: "Windows",
-        installed: "v0.6.0-alpha.3",
-        enabled: true,
-        versions: [],
-        connect: true,
-      }}
+    <ProductCard
+      product={p}
       busy={false}
-      ask={vi.fn()}
+      detail={false}
+      open={vi.fn()}
+      downloads={vi.fn()}
       send={send}
     />,
   );
@@ -80,6 +81,47 @@ it("keeps guest joins separate from sign-in and normal play", async () => {
       action: "connect",
       operation: "join",
       ticket: expect.any(String),
+    },
+  });
+});
+
+it("offers only local play without a configured service", () => {
+  const send = card("dans-grove", false, false);
+  expect(screen.queryByText("Join online")).toBeNull();
+  expect(screen.queryByText("Host online")).toBeNull();
+  click("Play");
+  expect(send).toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalled();
+});
+it("restores sign-out from native session state after a card remount", async () => {
+  const send = card("dans-grove", true);
+  click("Pilot settings");
+  expect(screen.queryByText("Sign out of MG Connect")).toBeNull();
+  click("Done");
+  click("Play");
+  expect(send).toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalled();
+  vi.mocked(invoke).mockResolvedValueOnce({ status: "signedOut" });
+  await act(async () => click("Sign out of MG Connect"));
+  expect(invoke).toHaveBeenCalledWith("dispatch", {
+    request: expect.objectContaining({ operation: "logout" }),
+  });
+});
+it("cancels an in-flight host request when leaving the front of the card", async () => {
+  card("dans-grove", true);
+  vi.mocked(invoke)
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue({});
+  click("Host online");
+  const first = vi.mocked(invoke).mock.calls[0][1] as {
+    request: { ticket: string };
+  };
+  click("Pilot settings");
+  expect(invoke).toHaveBeenLastCalledWith("dispatch", {
+    request: {
+      action: "connect",
+      operation: "cancel",
+      ticket: first.request.ticket,
     },
   });
 });

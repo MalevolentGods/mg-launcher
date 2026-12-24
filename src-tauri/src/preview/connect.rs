@@ -44,6 +44,9 @@ impl State {
             };
         }
     }
+    pub(super) fn signed_in(&self) -> bool {
+        self.session.is_some()
+    }
     fn cancel(&mut self, ticket: &str) {
         if self.pending.as_deref() == Some(ticket) {
             self.pending = None;
@@ -99,6 +102,9 @@ async fn post(url: &str, body: Value) -> Result<Value> {
     decode(response).await
 }
 async fn decode(mut response: reqwest::Response) -> Result<Value> {
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Ok(json!({"error":{"code":"UNAUTHORIZED"}}));
+    }
     if !response.status().is_success()
         || !response
             .headers()
@@ -117,8 +123,30 @@ async fn decode(mut response: reqwest::Response) -> Result<Value> {
     }
     Ok(serde_json::from_slice(&bytes)?)
 }
+// A cancelled or superseded ticket cannot commit a launch. Keep the state lock
+// only across the final check and spawn, never across file or process scans.
+fn commit_launch<T>(
+    online: &std::sync::Mutex<State>,
+    ticket: &str,
+    spawn: impl FnOnce() -> std::io::Result<T>,
+) -> Result<T> {
+    let mut state = online.lock().unwrap();
+    if state.pending.as_deref() != Some(ticket) {
+        return Err(CANCELLED.into());
+    }
+    state.pending = None;
+    Ok(spawn()?)
+}
+
+fn session_rejected(err: &Value) -> bool {
+    matches!(
+        err["code"].as_str().or_else(|| err.as_str()),
+        Some("SESSION_EXPIRED" | "UNAUTHORIZED" | "Sign in again.")
+    )
+}
+
 impl Library {
-    pub(super) async fn connect(&self, action: Action) -> Result<Value> {
+    pub(super) async fn connect(self: &Arc<Self>, action: Action) -> Result<Value> {
         use Operation::*;
         let Action::Connect {
             operation,
@@ -141,7 +169,7 @@ impl Library {
                     let _ = post(&url, json!({"action":"logout","session":session})).await;
                 });
             }
-            return Ok(json!({}));
+            return Ok(json!({"status":"signedOut"}));
         }
         let (url, session, tag) = {
             // Register the ticket before the first await so cancellation cannot
@@ -174,54 +202,83 @@ impl Library {
         } else {
             Value::Null
         };
+        // Move synchronous verification off the async executor so Cancel and
+        // Logout can still invalidate this ticket while a large game is hashed.
+        let requesting_code = matches!(operation, Register | Reset) && code.is_empty();
+        let library = self.clone();
+        tokio::task::spawn_blocking(move || {
+            library.finish_connect(
+                operation,
+                &ticket,
+                (&url, session, tag),
+                requesting_code,
+                reply,
+            )
+        })
+        .await?
+    }
+
+    fn finish_connect(
+        &self,
+        operation: Operation,
+        ticket: &str,
+        binding: (&str, Option<String>, Option<String>),
+        requesting_code: bool,
+        reply: Value,
+    ) -> Result<Value> {
+        use Operation::*;
+        let (url, session, tag) = binding;
         let _guard = self
             .barrier
             .try_read()
             .map_err(|_| "Launcher activation in progress")?;
-        let db = self.db.lock().await;
+        let db = self.db.blocking_lock();
         let (_, catalog) = Self::cached(&db)?;
         let mut state = self.online.lock().unwrap();
         state.bind(endpoint(&catalog));
-        if state.pending.as_ref() != Some(&ticket)
+        if state.pending.as_deref() != Some(ticket)
             || state.session != session
-            || state.url.as_ref() != Some(&url)
+            || state.url.as_deref() != Some(url)
             || current(&db, GAME)? != tag
         {
             return Err(CANCELLED.into());
         }
-        state.pending = None;
         if let Some(err) = reply.get("error") {
-            if operation == Host && err == "Sign in again." {
+            state.pending = None;
+            if operation == Host && session_rejected(err) {
                 state.session = None;
                 return Ok(json!({"status":"expired"}));
             }
-            if err == "Check your email, password or verification code." {
+            if err == "Check your email, password or verification code."
+                || (operation == Login && session_rejected(err))
+            {
                 return Err("Check your email, password or verification code.".into());
             }
             return Err(DOWN.into());
         }
         if !matches!(operation, Host | Join) {
-            if operation != Login && code.is_empty() && reply["sent"] == true {
+            state.pending = None;
+            if requesting_code && reply["sent"] == true {
                 return Ok(json!({"status":"sent"}));
             }
             state.session = Some(token(&reply["session"])?);
             return Ok(json!({"status":"ready"}));
         }
+        drop(state);
         let grant = if operation == Host {
             Some(token(&reply["token"])?)
         } else {
             None
         };
-        if db.prepare("SELECT 1 FROM mg_operations o LEFT JOIN mg_jobs j ON j.operation=o.id WHERE product=? AND phase='prepared' AND (state='replacing' OR j.operation IS NULL)")?.exists([format!("games:{GAME}")])?{
-            return Err("Game replacement pending. Reopen the launcher to recover.".into())
-        }
+        check_replacement(&db, GAME)?;
         let b = installed(&db, GAME)?.ok_or("Install the game first")?;
         let bundle = self.check(&b)?;
-        let mut child = platform::launch::launch_connected(
+        let mut command = platform::launch::prepare_launch(
             &bundle,
             b.entry.as_deref().ok_or("Missing executable")?,
-            Some((&url, grant.as_deref())),
+            Some((url, grant.as_deref())),
         )?;
+        let mut child = commit_launch(&self.online, ticket, || command.spawn())?;
         std::thread::spawn(move || {
             let _ = child.wait();
         });
@@ -234,40 +291,25 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn service_failures_never_supply_grants() {
-        use std::io::{Read, Write};
         for (status, payload) in [
             (503, "{}".to_owned()),
             (200, "{".to_owned()),
             (200, " ".repeat(4097) + "{}"),
             (200, "{}".to_owned()),
         ] {
-            let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = socket.local_addr().unwrap();
-            let fixture = std::thread::spawn(move || {
-                let (mut stream, _) = socket.accept().unwrap();
-                let mut buf = [0u8; 1024];
-                let _ = stream.read(&mut buf);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
-                    payload.len()
-                );
-            });
-            let response = reqwest::Client::builder()
-                .no_proxy()
-                .build()
-                .unwrap()
-                .get(format!("http://{addr}"))
-                .send()
-                .await
-                .unwrap();
+            let response = reqwest::Response::from(
+                tauri::http::Response::builder()
+                    .status(status as u16)
+                    .header("content-type", "application/json")
+                    .body(payload)
+                    .unwrap(),
+            );
             assert!(
                 decode(response)
                     .await
                     .and_then(|v| token(&v["token"]))
                     .is_err()
             );
-            fixture.join().unwrap();
         }
     }
     #[test]
@@ -298,6 +340,61 @@ mod tests {
         assert!(!eligible(Some("v0.6.0-alpha.2")));
         assert!(eligible(Some("v0.6.0-alpha.3")));
     }
+    #[tokio::test]
+    async fn rejected_session_is_distinct_from_service_failure() {
+        let unauthorized = tauri::http::Response::builder()
+            .status(401)
+            .body("")
+            .unwrap();
+        let reply = decode(unauthorized.into()).await.unwrap();
+        assert!(session_rejected(&reply["error"]));
+        assert!(session_rejected(&json!({"code":"SESSION_EXPIRED"})));
+        assert!(session_rejected(&json!("Sign in again.")));
+        assert!(!session_rejected(&json!("Service unavailable")));
+    }
+    #[test]
+    fn cancel_during_verification_prevents_spawn_and_keeps_newer_ticket() {
+        let online = std::sync::Mutex::new(State::default());
+        let mut state = online.lock().unwrap();
+        state.pending = Some("original".into());
+        state.cancel("original");
+        drop(state);
+        let never = || -> std::io::Result<()> { panic!("cancelled launch reached spawn") };
+        assert!(commit_launch(&online, "original", never).is_err());
+        online.lock().unwrap().pending = Some("next".into());
+        assert!(commit_launch(&online, "original", never).is_err());
+        assert!(commit_launch(&online, "next", || Ok(())).is_ok());
+        assert!(commit_launch(&online, "next", never).is_err());
+    }
+    #[test]
+    fn card_snapshot_exposes_only_session_status() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let library = Library::new(root.path().to_owned())?;
+        let db = library.db.blocking_lock();
+        db.execute(
+            "INSERT INTO installed VALUES (?, 'v0.6.0-alpha.3', X'')",
+            [GAME],
+        )?;
+        let payload = serde_json::to_vec(&json!({"sequence":1,"games":[
+            {"id":GAME, "name":"Grove","repo":"team/grove","description":"","genre":"",
+             "versions":[],"connect":"wss://connect.example.org"}
+        ]}))?;
+        let snapshot = || library.describe(&db, parse_catalog(&payload)?);
+        assert_eq!(snapshot()?["games"][0]["connectSignedIn"], false);
+        let secret = "b".repeat(64);
+        {
+            let mut state = library.online.lock().unwrap();
+            state.bind(endpoint(&parse_catalog(&payload)?));
+            state.session = Some(secret.clone());
+        }
+        let view = snapshot()?;
+        assert_eq!(view["games"][0]["connectSignedIn"], true);
+        assert!(!view.to_string().contains(&secret));
+        library.online.lock().unwrap().bind(None);
+        assert_eq!(snapshot()?["games"][0]["connectSignedIn"], false);
+        Ok(())
+    }
+
     #[test]
     fn cancellation_and_origin_changes() {
         let mut s = State::default();

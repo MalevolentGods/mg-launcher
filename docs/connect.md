@@ -8,4 +8,8 @@ The signed game record for `dans-grove` can contain a string field named `connec
 
 The native launcher posts only to HTTPS /account at the signed host. Redirects are disabled. JSON responses are limited to 4096 bytes. Session and grant tokens are 64 lowercase hexadecimal characters. If a service fails, use Retry or Play locally. A changed endpoint invalidates the in-memory session. Game replacement, verified inventory and process checks apply to every launch mode.
 
-For acceptance testing, use the matrix in mg-connect-feedback.md. Run npm test and the Rust preview and platform tests. Exercise all three launch actions with a compatible signed test package. Record the platform, installed game version, launcher revision and reachability of the catalog and Connect separately. Keep credentials and child environment values out of the results.
+The product card reads a signed-in flag from the native catalog snapshot. Login, logout and session expiry refresh that snapshot. Navigating away, opening card settings or selecting local Play cancels a pending online launch. Cancellation remains effective during file verification until the final spawn decision. It does not stop a running game.
+
+A host request that receives HTTP 401 or an error with code `SESSION_EXPIRED` prompts for sign-in again. The launcher also accepts the earlier “Sign in again.” response. A timeout or server failure keeps the session and offers a retry.
+
+For acceptance testing, use the [review matrix](mg-connect-feedback.md#acceptance-tests-for-the-revision). Run npm test and the Rust preview and platform tests. Exercise all three launch actions with a compatible signed test package. Record the platform, installed game version, launcher revision and reachability of the catalog and Connect separately. Keep credentials and child environment values out of the results.

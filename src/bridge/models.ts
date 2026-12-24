@@ -93,6 +93,7 @@ export type Build = {
 };
 export type Game = {
   connect?: boolean;
+  connectSignedIn?: boolean;
   os: string;
   id: string;
   title: string;

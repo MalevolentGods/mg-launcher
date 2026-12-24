@@ -7,7 +7,7 @@ export function online(
   fields?: { email: string; password: string; code: string },
 ) {
   return invoke<{
-    status?: "ready" | "sent" | "login" | "expired" | "started";
+    status?: "ready" | "sent" | "login" | "expired" | "started" | "signedOut";
   }>("dispatch", {
     request: { action: "connect", operation, ticket, ...fields },
   });
