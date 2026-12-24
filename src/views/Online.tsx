@@ -97,7 +97,7 @@ export function Online({
       }}
     >
       {!mode && !pending && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap justify-center gap-2">
           <Button variant="outline" onClick={() => run("host")}>
             Host online
           </Button>
