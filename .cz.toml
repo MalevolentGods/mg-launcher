@@ -1,7 +1,7 @@
 [tool.commitizen]
 name = "cz_conventional_commits"
 version_scheme = "semver2"
-version = "0.1.0"
+version = "0.2.0"
 tag_format = "v$version"
 # Use the last published preview on main as the initial release boundary.
 legacy_tag_formats = ["v$version-preview.7"]
