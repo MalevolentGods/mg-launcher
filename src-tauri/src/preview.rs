@@ -246,7 +246,10 @@ impl Library {
                 tx.execute("REPLACE INTO feed VALUES (1,?)", [&buf])?;
                 maintenance::refreshed(&tx, 1)?;
                 tx.commit()?;
-                self.online.lock().unwrap().bind(connect::endpoint(&next));
+                self.online
+                    .lock()
+                    .unwrap()
+                    .bind(connect::endpoint(&next), &self.root);
                 data = next;
             }
             Request::GameSetting {
@@ -300,7 +303,6 @@ impl Library {
     }
     fn describe(&self, db: &Connection, mut data: Catalog) -> Result<Value> {
         let online = connect::endpoint(&data).is_some();
-        let signed_in = online && self.online.lock().unwrap().signed_in();
         let mut games = vec![];
         let mut q = db.prepare("SELECT id,receipt FROM installed")?;
         for row in q.query_map([], |r| {
@@ -325,7 +327,6 @@ impl Library {
             }
             games.push(
                 json!({"id":g.id,"title":g.name,"description":g.description,"genre":g.genre,
-       "connectSignedIn": signed_in && g.id==connect::GAME,
        "connect":online && g.id==connect::GAME && connect::eligible(current(db,&g.id)?.as_deref()),
        "os":OS_NAME,"policy":games::policy(db,&g.id)?,"installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
             );
@@ -575,7 +576,19 @@ impl Library {
 
     async fn catalog_snapshot(&self) -> Value {
         let (db, mut plugins) = self.plugin_snapshot().await;
-        let mut games = Self::cached(&db)
+        let cached = Self::cached(&db);
+        let account = {
+            let mut state = self.online.lock().unwrap();
+            state.bind(
+                cached
+                    .as_ref()
+                    .ok()
+                    .and_then(|(_, data)| connect::endpoint(data)),
+                &self.root,
+            );
+            state.view()
+        };
+        let mut games = cached
             .and_then(|(_, data)| self.describe(&db, data))
             .map_err(|e| e.to_string());
         let changes = self.changes.lock().await;
@@ -616,6 +629,7 @@ impl Library {
             }
         }
         let mut snapshot = json!(view);
+        snapshot["account"] = account;
         // Batch receipts must outlive the ten-entry Downloads history.
         if !changes.batch_ids.is_empty() {
             let mut outcomes = serde_json::Map::new();
@@ -713,7 +727,7 @@ pub async fn dispatch(
         let reply = library.connect(action).await.map_err(|e| e.to_string())?;
         if matches!(
             reply["status"].as_str(),
-            Some("ready" | "expired" | "signedOut")
+            Some("ready" | "expired" | "signedOut" | "unavailable" | "started")
         ) {
             library.changed().await;
         }

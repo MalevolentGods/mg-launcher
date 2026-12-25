@@ -1,10 +1,12 @@
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { App } from "../../src/App";
+import { AccountControl } from "../../src/views/AccountControl";
 import { ProductCard } from "../../src/views/ProductCard";
 import type { LiveProduct } from "../../src/views/ReleaseReview";
 import examples from "../fixtures/catalog-parity.json";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 function card(id = "dans-grove", signed = false, enabled = true) {
   vi.mocked(invoke).mockReset();
   const send = vi.fn().mockResolvedValue(true);
@@ -13,11 +15,11 @@ function card(id = "dans-grove", signed = false, enabled = true) {
   p.id = `games:${id}`;
   p.details.id = id;
   p.installed = p.details.installed = "v0.6.0-alpha.3";
-  p.details.connect = enabled;
-  p.details.connectSignedIn = signed;
+  p.details.connect = enabled && id === "dans-grove";
   render(
     <ProductCard
       product={p}
+      account={{ status: signed ? "signedIn" : "signedOut" }}
       busy={false}
       detail={false}
       open={vi.fn()}
@@ -37,7 +39,7 @@ it("does not contact Connect for local play or other games", () => {
   expect(invoke).not.toHaveBeenCalled();
 });
 it("launches locally even with a stalled host request and ignores its late response", async () => {
-  const send = card();
+  const send = card("dans-grove", true);
   let finish!: (v: unknown) => void;
   vi.mocked(invoke)
     .mockImplementationOnce(
@@ -63,7 +65,7 @@ it("launches locally even with a stalled host request and ignores its late respo
   expect(screen.queryByLabelText("Email")).toBeNull();
 });
 it("distinguishes service failure from expired sign-in and offers local launch", async () => {
-  const send = card();
+  const send = card("dans-grove", true);
   vi.mocked(invoke)
     .mockRejectedValueOnce("MG Connect is unavailable.")
     .mockResolvedValueOnce({ status: "expired" });
@@ -73,19 +75,21 @@ it("distinguishes service failure from expired sign-in and offers local launch",
     "MG Connect is unavailable.",
   );
   click("Retry");
-  await screen.findByText(/session has expired/);
-  click("Play locally");
+  await screen.findByText(/Sign in again/);
+  click("Play");
   expect(send).toHaveBeenCalled();
 });
 it("keeps guest joins separate from sign-in and normal play", async () => {
   card();
   vi.mocked(invoke).mockResolvedValueOnce({ status: "started" });
-  click("Join online");
+  expect(screen.queryByText("Host online")).toBeNull();
+  click("Join by invite");
   await screen.findByText(/enter your invite/);
   expect(invoke).toHaveBeenCalledWith("dispatch", {
     request: {
       action: "connect",
       operation: "join",
+      game: "dans-grove",
       ticket: expect.any(String),
     },
   });
@@ -93,31 +97,11 @@ it("keeps guest joins separate from sign-in and normal play", async () => {
 
 it("offers only local play without a configured service", () => {
   const send = card("dans-grove", false, false);
-  expect(screen.queryByText("Join online")).toBeNull();
+  expect(screen.queryByText("Join by invite")).toBeNull();
   expect(screen.queryByText("Host online")).toBeNull();
   click("Play");
   expect(send).toHaveBeenCalled();
   expect(invoke).not.toHaveBeenCalled();
-});
-it("restores sign-out from native session state after a card remount", async () => {
-  const send = card("dans-grove", true);
-  expect(screen.getByText("Signed in to MG Connect")).toBeTruthy();
-  expect(
-    screen.getByRole("button", { name: "Sign out of MG Connect" }).textContent,
-  ).toContain("Sign out");
-  click("Pilot settings");
-  expect(
-    screen.queryByRole("button", { name: "Sign out of MG Connect" }),
-  ).toBeNull();
-  click("Done");
-  click("Play");
-  expect(send).toHaveBeenCalled();
-  expect(invoke).not.toHaveBeenCalled();
-  vi.mocked(invoke).mockResolvedValueOnce({ status: "signedOut" });
-  await act(async () => click("Sign out of MG Connect"));
-  expect(invoke).toHaveBeenCalledWith("dispatch", {
-    request: expect.objectContaining({ operation: "logout" }),
-  });
 });
 it("cancels an in-flight host request when leaving the front of the card", async () => {
   card("dans-grove", true);
@@ -144,14 +128,20 @@ it.each([
 ])(
   "keeps %s keyboard accessible through verification and Escape",
   async (link, operation) => {
-    card();
-    vi.mocked(invoke)
-      .mockResolvedValueOnce({ status: "login" })
-      .mockResolvedValueOnce({ status: "sent" });
-    click("Host online");
-    expect(await screen.findByLabelText("Email")).toBe(document.activeElement);
+    vi.mocked(invoke).mockReset().mockResolvedValueOnce({ status: "sent" });
+    render(
+      <AccountControl
+        account={{ status: "signedOut" }}
+        opening={false}
+        refresh={vi.fn()}
+      />,
+    );
+    click("MG Connect Sign in");
+    expect(await screen.findByLabelText("Email address")).toBe(
+      document.activeElement,
+    );
     click(link);
-    const email = screen.getByLabelText("Email");
+    const email = screen.getByLabelText("Email address");
     expect(document.activeElement).toBe(email);
     fireEvent.change(email, { target: { value: "player@example.com" } });
     click("Email me a code");
@@ -167,6 +157,169 @@ it.each([
     expect(screen.getByLabelText("New password")).toBeTruthy();
     fireEvent.keyDown(code, { key: "Escape" });
     expect(screen.queryByLabelText("Email")).toBeNull();
-    expect(screen.getByRole("button", { name: "Host online" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "MG Connect Sign in" }),
+    ).toHaveFocus();
   },
 );
+
+it.each([true, false])(
+  "signs in from an empty library with remember=%s and preserves search",
+  async (remember) => {
+    const requests: Record<string, unknown>[] = [];
+    vi.mocked(invoke)
+      .mockReset()
+      .mockImplementation(async (name, args) => {
+        if (name === "subscribe") return;
+        const { request } = args as { request: Record<string, unknown> };
+        if (request.command === "catalogSnapshot")
+          return {
+            ...examples.live,
+            products: [],
+            account: { status: "signedOut" },
+          };
+        if (request.action === "connect") {
+          requests.push(request);
+          return { status: "ready" };
+        }
+        return {};
+      });
+    render(<App />);
+    const account = await screen.findByRole("button", {
+      name: "MG Connect Sign in",
+    });
+    const search = screen.getByLabelText("Search catalog");
+    fireEvent.change(search, { target: { value: "grove" } });
+    fireEvent.click(account);
+    const checkbox = screen.getByLabelText("Keep me signed in");
+    expect(checkbox).toBeChecked();
+    if (!remember) fireEvent.click(checkbox);
+    fireEvent.change(screen.getByLabelText("Email address"), {
+      target: { value: "player@example.org" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "temporary test password" },
+    });
+    await act(async () => click("Sign in"));
+    expect(requests).toEqual([
+      expect.objectContaining({ operation: "login", remember }),
+    ]);
+    expect(search).toHaveValue("grove");
+    expect(account).toHaveFocus();
+  },
+);
+
+it.each(["saved", "signedIn"] as const)(
+  "offers both actions with a %s session, with sign-out only in the header",
+  async (status) => {
+    vi.mocked(invoke)
+      .mockReset()
+      .mockImplementation(async (name, args) => {
+        if (name === "subscribe") return;
+        const { request } = args as {
+          request: { command: string; operation: string };
+        };
+        if (request.command === "catalogSnapshot") {
+          const p = structuredClone(examples.live.products[0]);
+          return {
+            ...examples.live,
+            account: {
+              status,
+              legacy: status === "saved",
+              email: "player@example.org",
+            },
+            products: [
+              {
+                ...p,
+                id: "games:dans-grove",
+                details: { ...p.details, id: "dans-grove", connect: true },
+              },
+            ],
+          };
+        }
+        return {
+          status: request.operation === "logout" ? "signedOut" : "started",
+        };
+      });
+    render(<App />);
+    await screen.findByText("Host online");
+    expect(screen.queryByText("Sign out")).toBeNull();
+    expect(screen.queryByText("player@example.org")).toBeNull();
+    await act(async () => click("Play online"));
+    expect(invoke).toHaveBeenCalledWith("dispatch", {
+      request: expect.objectContaining({
+        operation: "join",
+        game: "dans-grove",
+      }),
+    });
+    click(
+      status === "saved" ? "MG Connect Session saved" : "MG Connect Signed in",
+    );
+    expect(screen.getByText("player@example.org")).toBeVisible();
+    await act(async () => click("Sign out"));
+    expect(invoke).toHaveBeenLastCalledWith("dispatch", {
+      request: expect.objectContaining({ operation: "logout" }),
+    });
+  },
+);
+it("runs one background check, allows retry and distinguishes expiry", async () => {
+  vi.mocked(invoke).mockReset().mockResolvedValue({ status: "unavailable" });
+  const props = { opening: false, refresh: vi.fn() };
+  const view = render(
+    <AccountControl {...props} account={{ status: "checking" }} />,
+  );
+  await act(async () => {});
+  expect(invoke).toHaveBeenCalledTimes(1);
+  view.rerender(
+    <AccountControl {...props} account={{ status: "unavailable" }} />,
+  );
+  click("MG Connect Unavailable");
+  await act(async () => click("Retry"));
+  expect(invoke).toHaveBeenLastCalledWith("dispatch", {
+    request: expect.objectContaining({ operation: "status" }),
+  });
+  view.rerender(<AccountControl {...props} account={{ status: "expired" }} />);
+  expect(
+    screen.getByText("Sign in again", { selector: "small" }),
+  ).toBeVisible();
+});
+
+it("shows a storage failure in the header while keeping the current sign-in", () => {
+  const warning = "Your session couldn’t be saved.";
+  render(
+    <AccountControl
+      account={{ status: "signedIn", warning }}
+      opening={false}
+      refresh={vi.fn()}
+    />,
+  );
+  click("MG Connect This run only");
+  expect(screen.getByRole("alert")).toHaveTextContent(warning);
+  expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
+});
+
+it("shows sign-in immediately if the player signs out during startup verification", async () => {
+  let finish!: () => void;
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue({});
+  const props = { opening: false, refresh: vi.fn() };
+  const view = render(
+    <AccountControl {...props} account={{ status: "checking" }} />,
+  );
+  click("MG Connect Checking…");
+  await act(async () => click("Sign out"));
+  view.rerender(
+    <AccountControl {...props} account={{ status: "signedOut" }} />,
+  );
+  click("MG Connect Sign in");
+  expect(screen.getByLabelText("Email address")).toHaveFocus();
+  await act(async () => finish());
+  expect(screen.getByLabelText("Email address")).toHaveFocus();
+});

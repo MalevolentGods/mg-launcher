@@ -1,0 +1,393 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  LoaderCircle,
+  LogOut,
+  Orbit,
+  RefreshCw,
+  UserRound,
+  X,
+} from "lucide-react";
+import { online } from "../bridge/live";
+import type { Account } from "../bridge/models";
+import { Button } from "../components/ui/button";
+import "./connect.css";
+
+const labels = {
+  unconfigured: "Unavailable",
+  checking: "Checking…",
+  signedIn: "Signed in",
+  saved: "Session saved",
+  signedOut: "Sign in",
+  expired: "Sign in again",
+  unavailable: "Unavailable",
+};
+
+export function AccountControl({
+  account,
+  opening,
+  refresh,
+}: {
+  account?: Account;
+  opening: boolean;
+  refresh: () => Promise<void>;
+}) {
+  const [panel, show] = useState<"menu" | "login">();
+  const [failure, fail] = useState("");
+  const [waiting, wait] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const status = account?.status ?? "unconfigured";
+  const loading = status === "unconfigured" && opening;
+  const form = status === "signedOut" || status === "expired";
+  const expires = account?.expiresAt;
+  const checking = useRef(false);
+  async function check() {
+    if (checking.current) return;
+    checking.current = true;
+    wait(true);
+    fail("");
+    try {
+      await online("status", crypto.randomUUID());
+    } catch {
+      fail("Couldn’t check your session. Try again.");
+    } finally {
+      checking.current = false;
+      wait(false);
+    }
+  }
+  useEffect(() => {
+    if (status === "checking") void check();
+    if (!expires || status === "checking") return;
+    // Browser timers cannot span 30 days in a single timeout.
+    let timer: number;
+    function schedule(deadline: number) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        void check();
+        return;
+      }
+      timer = window.setTimeout(
+        () => schedule(deadline),
+        Math.min(remaining, 2147483647),
+      );
+    }
+    schedule(expires);
+    return () => window.clearTimeout(timer);
+  }, [status, expires]);
+  useEffect(() => {
+    if (panel !== "menu") return;
+    function outside(event: PointerEvent) {
+      if (!box.current?.contains(event.target as Node)) show(undefined);
+    }
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [panel]);
+  function close() {
+    show(undefined);
+    trigger.current?.focus({ preventScroll: true });
+  }
+  async function signOut() {
+    fail("");
+    try {
+      await online("logout", crypto.randomUUID());
+      close();
+    } catch {
+      fail("Couldn’t sign out. Please retry.");
+    }
+  }
+  const state =
+    loading || (waiting && status === "unavailable") ? "checking" : status;
+  const label =
+    state === "signedIn" && account?.warning ? "This run only" : labels[state];
+  return (
+    <div
+      className="connect"
+      ref={box}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && panel === "menu") close();
+      }}
+      onBlur={(e) => {
+        if (
+          panel === "menu" &&
+          e.relatedTarget &&
+          !e.currentTarget.contains(e.relatedTarget)
+        )
+          show(undefined);
+      }}
+    >
+      <button
+        className="connect-trigger"
+        aria-label={"MG Connect " + label}
+        ref={trigger}
+        data-state={account?.warning ? "warning" : state}
+        aria-expanded={!!panel}
+        onClick={() => {
+          fail("");
+          show(
+            panel ? undefined : form && !account?.warning ? "login" : "menu",
+          );
+        }}
+      >
+        <span className="connect-avatar">
+          <UserRound size={16} />
+        </span>
+        <span>
+          MG Connect<small aria-live="polite">{label}</small>
+        </span>
+        <ChevronDown size={14} />
+      </button>
+      {panel === "menu" && (
+        <div
+          className="connect-menu"
+          role="group"
+          aria-label="MG Connect account"
+        >
+          <strong>MG Connect</strong>
+          {account?.email && <p>{account.email}</p>}
+          {state === "checking" && <p role="status">Checking MG Connect…</p>}
+          {state === "unconfigured" && (
+            <p>Refresh the games catalog to connect.</p>
+          )}
+          {state === "unavailable" && !account?.warning && (
+            <p>
+              Can’t verify your saved session. You can still play locally or
+              join by invite.
+            </p>
+          )}
+          {status === "saved" && <p>Hosting will confirm this session.</p>}
+          {expires && (
+            <p>
+              {account?.legacy ? "12-hour session · " : ""}Expires{" "}
+              {new Date(expires).toLocaleString()}
+            </p>
+          )}
+          {(failure || account?.warning) && (
+            <p role="alert">{failure || account?.warning}</p>
+          )}
+          {state === "unconfigured" && (
+            <Button variant="outline" onClick={refresh}>
+              <RefreshCw size={15} />
+              Refresh catalog
+            </Button>
+          )}
+          {(state === "unavailable" || failure) && (
+            <Button variant="outline" disabled={waiting} onClick={check}>
+              <RefreshCw size={15} />
+              Retry
+            </Button>
+          )}
+          {form && (
+            <Button onClick={() => show("login")}>{labels[status]}</Button>
+          )}
+          {status !== "unconfigured" && (!form || account?.warning) && (
+            <Button variant="outline" onClick={signOut}>
+              <LogOut size={15} />
+              Sign out
+            </Button>
+          )}
+        </div>
+      )}
+      {panel === "login" && form && (
+        <Login expired={status === "expired"} close={close} />
+      )}
+    </div>
+  );
+}
+
+type Mode = "login" | "register" | "reset";
+const titles = {
+  login: "Sign in",
+  register: "Create account",
+  reset: "Reset password",
+};
+function Login({ expired, close }: { expired: boolean; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const current = useRef("");
+  const [mode, change] = useState<Mode>("login");
+  const [sent, setSent] = useState(false);
+  const [pending, wait] = useState(false);
+  const [message, report] = useState("");
+  const [remember, setRemember] = useState(true);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal?.();
+    return () => {
+      el.close?.();
+      const id = current.current;
+      current.current = "";
+      if (id) void online("cancel", id).catch(() => {});
+    };
+  }, []);
+  useLayoutEffect(() => {
+    dialog.current
+      ?.querySelector<HTMLInputElement>(
+        sent ? '[name="code"]' : '[name="email"]',
+      )
+      ?.focus();
+  }, [mode, sent]);
+  function switchTo(next: Mode) {
+    change(next);
+    setSent(false);
+    report("");
+  }
+  async function submit(data: FormData) {
+    if (current.current) return;
+    const id = (current.current = crypto.randomUUID());
+    wait(true);
+    report("");
+    try {
+      const result = await online(mode, id, {
+        email: String(data.get("email") ?? ""),
+        password: String(data.get("password") ?? ""),
+        code: String(data.get("code") ?? ""),
+        remember,
+      });
+      if (current.current !== id) return;
+      if (result.status === "ready") {
+        current.current = "";
+        close();
+      } else if (result.status === "sent") setSent(true);
+      else report("Couldn’t complete sign-in. Please retry.");
+    } catch (e) {
+      if (current.current === id) report(String(e));
+    } finally {
+      if (current.current === id) {
+        current.current = "";
+        wait(false);
+      }
+    }
+  }
+  const login = mode === "login";
+  const description = sent
+    ? "Enter the eight-digit code from your email. It expires in ten minutes."
+    : login
+      ? expired
+        ? "Your session expired. Sign in again to host, or join by invite without an account."
+        : "Sign in to host online games. You can still join by invite without an account."
+      : mode === "register"
+        ? "Enter your email to create an account."
+        : "We’ll send a reset code to your email.";
+  return (
+    <dialog
+      ref={dialog}
+      className="connect-dialog"
+      aria-labelledby="connect-title"
+      open={
+        typeof HTMLDialogElement.prototype.showModal !== "function" || undefined
+      }
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          close();
+        }
+      }}
+    >
+      <div className="connect-heading">
+        <Orbit size={22} />
+        MG Connect
+      </div>
+      <button className="connect-close" aria-label="Close" onClick={close}>
+        <X size={18} />
+      </button>
+      <h2 id="connect-title">{sent ? "Check your email" : titles[mode]}</h2>
+      <p>{description}</p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit(new FormData(event.currentTarget));
+        }}
+      >
+        <label>
+          Email address
+          <input
+            name="email"
+            type="email"
+            required
+            readOnly={sent || pending}
+            autoComplete="email"
+            maxLength={254}
+          />
+        </label>
+        {sent && (
+          <label>
+            Verification code
+            <input
+              name="code"
+              required
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{8}"
+              maxLength={8}
+              readOnly={pending}
+            />
+          </label>
+        )}
+        {(sent || login) && (
+          <>
+            <label>
+              {sent ? "New password" : "Password"}
+              <input
+                name="password"
+                type="password"
+                required
+                minLength={15}
+                maxLength={256}
+                readOnly={pending}
+                placeholder={sent ? "At least 15 characters" : undefined}
+                autoComplete={sent ? "new-password" : "current-password"}
+              />
+            </label>
+            <div className="connect-options">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  disabled={pending}
+                  onChange={(e) => setRemember(e.target.checked)}
+                />
+                Keep me signed in
+              </label>
+              {login && (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => switchTo("reset")}
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
+          </>
+        )}
+        {message && <p role="alert">{message}</p>}
+        <Button type="submit" disabled={pending}>
+          {pending ? (
+            <>
+              <LoaderCircle size={16} className="motion-safe:animate-spin" />
+              Contacting MG Connect…
+            </>
+          ) : sent ? (
+            "Verify and sign in"
+          ) : login ? (
+            "Sign in"
+          ) : (
+            "Email me a code"
+          )}
+        </Button>
+        <button
+          type="button"
+          className="connect-link"
+          disabled={pending}
+          onClick={() => switchTo(login ? "register" : "login")}
+        >
+          {login ? "Create account" : "Back to sign in"}
+        </button>
+      </form>
+    </dialog>
+  );
+}

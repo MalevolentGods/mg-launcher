@@ -93,7 +93,6 @@ export type Build = {
 };
 export type Game = {
   connect?: boolean;
-  connectSignedIn?: boolean;
   os: string;
   id: string;
   title: string;
@@ -182,7 +181,22 @@ export type CatalogProduct = CatalogDetails & {
     reason: string | null;
   }[];
 };
+export type Account = {
+  status:
+    | "unconfigured"
+    | "checking"
+    | "signedIn"
+    | "saved"
+    | "signedOut"
+    | "expired"
+    | "unavailable";
+  email?: string;
+  expiresAt?: number;
+  legacy?: boolean;
+  warning?: string | null;
+};
 export type CatalogSnapshot = {
+  account?: Account;
   batchOutcomes?: Record<string, string>;
   launcherVersion?: string;
   revision: number;

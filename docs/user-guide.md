@@ -10,6 +10,16 @@ Use **Discover** to browse games and VST3 plugins. Select a title for details. S
 
 Choose the version, select **Install** and review the unsigned build warning. Only accept software you trust. Prereleases require a separate opt-in per product. A gray card explains when a product has no compatible release. If a refresh fails, the last verified catalog stays available. Check **Settings** for the status of each catalog.
 
+## MG Connect and online play
+
+Choose **MG Connect** in the top bar to sign in, create an account or reset your password. You can do this before installing a game. If the launcher has no verified games catalog yet, choose **Refresh catalog**.
+
+**Keep me signed in** is selected by default. Open MG Connect to see when the session expires or to sign out. On the original service, sign-in lasts up to 12 hours and can end earlier if the service restarts. **Session saved** means the launcher will confirm it when you host. On the updated service, a new remembered sign-in lasts up to 30 days and the launcher checks it in the background at startup. Reopening the launcher never extends either deadline. Uncheck the box on a shared computer.
+
+On a compatible installation of **Dan’s Grove**, choose **Host online** after signing in, then open Party with **P** to host and copy your invite. To join, choose **Play online** when signed in or **Join by invite** as a guest and enter the code in Party. **Play** always starts a local game.
+
+If a check fails, open MG Connect and choose **Retry**. You can still play locally or join by invite. If the session has expired, choose **Sign in again** to host.
+
 ## Downloads and recovery
 
 **Downloads** shows progress, queued work and recent results. Two transfers can run at once. Pause or cancel a transfer, resume it later, or retry a failed item. Verification and replacement must finish before another change. If approval expires or the release changes, cancel the old job and review the build again.
