@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from "react";
+import { AccountControl } from "./views/AccountControl";
 import { ProductCard } from "./views/ProductCard";
 import { LiveBatch } from "./views/LiveActions";
 import { Downloads } from "./views/Downloads";
@@ -200,6 +201,13 @@ export function App() {
   return (
     <Shell
       nav={nav}
+      account={
+        <AccountControl
+          account={catalog?.account}
+          opening={(!catalog && !error) || busy === "Checking games…"}
+          refresh={refresh}
+        />
+      }
       detail={!!detail}
       busy={!!updating || !!busy}
       status={updating || busy || "Refresh catalog"}
@@ -364,6 +372,7 @@ export function App() {
                 detail={!!detail}
                 open={() => nav.open(product.id)}
                 product={product}
+                account={catalog?.account}
                 busy={!!updating || !!busy}
                 operation={pending(product.id)}
                 downloads={() => nav.downloads(false)}

@@ -55,6 +55,7 @@ export function useNavigation() {
 export function Shell({
   nav,
   profile,
+  account,
   refresh,
   busy,
   status,
@@ -67,6 +68,7 @@ export function Shell({
 }: {
   nav: ReturnType<typeof useNavigation>;
   profile?: string;
+  account?: ReactNode;
   refresh: () => void;
   busy: boolean;
   status: string;
@@ -100,6 +102,7 @@ export function Shell({
               </button>
             ))}
           </nav>
+          {account}
           {profile && <span className="profile">{profile}</span>}
         </div>
       </header>

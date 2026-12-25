@@ -8,6 +8,7 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+keyring = { version = "3.6.3", optional = true, features = ["apple-native", "windows-native"] }
 semver = {version="1", features= ["serde"] }
 zip.workspace = true
 sha2.workspace = true
@@ -45,7 +46,7 @@ windows-version = "0.1"
 windows-sys = { version = "0.61", optional = true, features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [features]
-preview = ["dep:tauri-plugin-updater", "dep:reqwest", "dep:tempfile", "reqwest/rustls", "reqwest/stream"]
+preview = ["dep:keyring", "dep:tauri-plugin-updater", "dep:reqwest", "dep:tempfile", "reqwest/rustls", "reqwest/stream"]
 desktop-test = ["dep:objc2-app-kit", "dep:block2", "dep:objc2-web-kit", "dep:windows", "dep:webview2-com", "dep:windows-sys", "fixtures", "provider/desktop-test"]
 fixtures = ["dep:rfd", "dep:tauri-plugin-updater", "dep:reqwest", "dep:tempfile", "manager/fixtures", "provider/fixtures"]
 custom-protocol = ["tauri/custom-protocol"]

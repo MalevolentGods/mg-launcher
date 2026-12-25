@@ -7,7 +7,7 @@ import {
   Settings,
   Trash2,
 } from "lucide-react";
-import type { Operation } from "../bridge/models";
+import type { Account, Operation } from "../bridge/models";
 import { canChangeRelease } from "../bridge/catalog";
 import { Button } from "../components/ui/button";
 import { Online } from "./Online";
@@ -92,6 +92,7 @@ function Preferences({
 
 export function ProductCard({
   product: p,
+  account,
   open,
   detail,
   busy,
@@ -100,6 +101,7 @@ export function ProductCard({
   send,
 }: {
   product: LiveProduct;
+  account?: Account;
   open: () => void;
   detail: boolean;
   busy: boolean;
@@ -344,15 +346,17 @@ export function ProductCard({
                 installed &&
                 !operation &&
                 p.source === "games" &&
-                p.details.id === "dans-grove" &&
                 p.details.connect &&
                 p.actions.includes("launch") && (
                   <fieldset disabled={!canPlay}>
                     <Online
                       ref={stopOnline}
                       key={installed}
-                      signed={!!p.details.connectSignedIn}
-                      local={playLocal}
+                      game={p.details.id}
+                      signed={
+                        account?.status === "signedIn" ||
+                        account?.status === "saved"
+                      }
                     />
                   </fieldset>
                 )}

@@ -15,6 +15,10 @@ pub enum Action {
         password: String,
         #[serde(default)]
         code: String,
+        #[serde(default)]
+        remember: bool,
+        #[serde(default)]
+        game: Option<String>,
     },
 }
 #[derive(Deserialize, Clone, Copy, PartialEq)]
@@ -27,30 +31,141 @@ pub enum Operation {
     Reset,
     Logout,
     Cancel,
+    Status,
 }
 
+mod store;
+const SHORT: i64 = 12 * 3600 * 1000;
+const LONG: i64 = 30 * 24 * 3600 * 1000;
+fn now_ms() -> i64 {
+    (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+#[derive(Clone, Deserialize, serde::Serialize)]
+struct Session {
+    url: String,
+    secret: String,
+    email: String,
+    until: i64,
+    legacy: bool,
+}
+
+impl Session {
+    fn login(url: &str, email: &str, reply: &Value, started: i64, remember: bool) -> Result<Self> {
+        let secret = token(&reply["session"])?;
+        // The original /account accepts extra request fields and returns
+        // only {session}. Never infer support from a timeout or an error.
+        let legacy = reply.get("expiresAt").is_none() && reply.get("remembered").is_none();
+        let until = if legacy {
+            started + SHORT
+        } else {
+            let durable = reply["remembered"].as_bool().ok_or(DOWN)?;
+            let limit = if durable && remember { LONG } else { SHORT };
+            reply["expiresAt"]
+                .as_i64()
+                .ok_or(DOWN)?
+                .min(started + limit)
+        };
+        if until <= started {
+            return Err(DOWN.into());
+        }
+        Ok(Self {
+            url: url.to_owned(),
+            email: email.trim().to_lowercase(),
+            secret,
+            until,
+            legacy,
+        })
+    }
+    fn verify(&mut self, reply: &Value) -> Result<()> {
+        if reply.get("error").is_some()
+            || reply["remembered"] != true
+            || reply["email"].as_str() != Some(self.email.as_str())
+        {
+            return Err(DOWN.into());
+        }
+        self.until = self
+            .until
+            .min(reply["expiresAt"].as_i64().filter(|t| *t > 0).ok_or(DOWN)?);
+        Ok(())
+    }
+}
+
+#[derive(Default, PartialEq, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    #[default]
+    SignedOut,
+    Checking,
+    SignedIn,
+    Saved,
+    Unavailable,
+    Expired,
+}
 #[derive(Default)]
 pub(super) struct State {
     url: Option<String>,
-    session: Option<String>,
+    session: Option<Session>,
+    phase: Phase,
+    warning: Option<&'static str>,
+    account: Option<String>,
     pending: Option<String>,
 }
 impl State {
-    pub(super) fn bind(&mut self, url: Option<String>) {
+    pub(super) fn bind(&mut self, url: Option<String>, root: &Path) {
         if self.url != url {
+            if self.url.is_some() {
+                let _ = store::clear(root);
+            }
+            let phase = if url.is_some() && store::present(root) {
+                Phase::Checking
+            } else {
+                Phase::SignedOut
+            };
             *self = Self {
                 url,
+                phase,
                 ..Default::default()
             };
         }
     }
-    pub(super) fn signed_in(&self) -> bool {
-        self.session.is_some()
+    pub(super) fn view(&self) -> Value {
+        let mut view = json!({"status":self.phase,"warning":self.warning});
+        if self.url.is_none() {
+            view["status"] = json!("unconfigured");
+        }
+        if let Some(s) = &self.session {
+            view["expiresAt"] = json!(s.until);
+            view["legacy"] = json!(s.legacy);
+            if matches!(self.phase, Phase::SignedIn | Phase::Saved) {
+                view["email"] = json!(s.email);
+            }
+        }
+        view
+    }
+    fn forget(&mut self, root: &Path, phase: Phase) -> Option<Session> {
+        let session = self.session.take();
+        let warning = store::clear(root).err().map(
+            |_| "Could not remove the saved session. Check library permissions and retry sign-out.",
+        );
+        *self = Self {
+            phase,
+            url: self.url.take(),
+            warning,
+            ..Default::default()
+        };
+        session
     }
     fn cancel(&mut self, ticket: &str) {
         if self.pending.as_deref() == Some(ticket) {
             self.pending = None;
         }
+        if self.account.as_deref() == Some(ticket) {
+            self.account = None;
+        }
+    }
+    fn owns(&self, ticket: &str, url: &str) -> bool {
+        self.account.as_deref() == Some(ticket) && self.url.as_deref() == Some(url)
     }
 }
 pub(super) fn eligible(tag: Option<&str>) -> bool {
@@ -90,11 +205,25 @@ fn token(v: &Value) -> Result<String> {
         .to_owned())
 }
 async fn post(url: &str, body: Value) -> Result<Value> {
+    let target = format!("https://{}/account", &url[6..]);
+    #[cfg(test)]
+    let target = match url {
+        "wss://original.invalid" | "wss://updated.invalid" => {
+            let name = if url == "wss://original.invalid" {
+                "MG_ORIGINAL_PORT"
+            } else {
+                "MG_UPDATED_PORT"
+            };
+            let port = std::env::var(name)?.parse::<u16>()?;
+            format!("http://127.0.0.1:{port}/account")
+        }
+        _ => target,
+    };
     let response = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))
         .build()?
-        .post(format!("https://{}/account", &url[6..]))
+        .post(target)
         .header("content-type", "application/json")
         .body(body.to_string())
         .send()
@@ -154,6 +283,8 @@ impl Library {
             email,
             password,
             code,
+            remember,
+            game,
         } = action;
         if ticket.is_empty() || ticket.len() > 64 {
             return Err(CANCELLED.into());
@@ -163,113 +294,228 @@ impl Library {
             return Ok(json!({}));
         }
         if operation == Logout {
-            let old = std::mem::take(&mut *self.online.lock().unwrap());
-            if let (Some(url), Some(session)) = (old.url, old.session) {
+            let old = self
+                .online
+                .lock()
+                .unwrap()
+                .forget(&self.root, Phase::SignedOut);
+            if let Some(s) = old {
                 tokio::spawn(async move {
-                    let _ = post(&url, json!({"action":"logout","session":session})).await;
+                    let _ = post(&s.url, json!({"action":"logout","session":s.secret})).await;
                 });
             }
             return Ok(json!({"status":"signedOut"}));
         }
-        let (url, session, tag) = {
-            // Register the ticket before the first await so cancellation cannot
-            // be lost while an unrelated job holds the catalog database.
+        if matches!(operation, Host | Join) {
+            if game.as_deref() != Some(GAME) {
+                return Err(DOWN.into());
+            }
+            return self.launch_online(operation, ticket).await;
+        }
+        let url = {
+            let mut state = self.online.lock().unwrap();
+            let url = state.url.clone().ok_or(DOWN)?;
+            if operation != Status && !matches!(state.phase, Phase::SignedOut | Phase::Expired) {
+                return Err(CANCELLED.into());
+            }
+            state.account = Some(ticket.clone());
+            url
+        };
+        if operation == Status {
+            return self.restore(&url, &ticket).await;
+        }
+        let started = now_ms();
+        let body = json!({"action":match operation {Login=>"login",Register=>"register",Reset=>"reset",_=>unreachable!()},
+            "email":email,"password":password,"code":code,"remember":remember});
+        let reply = post(&url, body).await.map_err(|_| DOWN)?;
+        if !self.online.lock().unwrap().owns(&ticket, &url) {
+            return Err(CANCELLED.into());
+        }
+        if let Some(err) = reply.get("error") {
+            if err == "Check your email, password or verification code."
+                || (operation == Login && session_rejected(err))
+            {
+                return Err("Check your email, password or verification code.".into());
+            }
+            return Err(match err.as_str() {
+                Some("Wait a minute before requesting another code.") => {
+                    "Wait a minute before requesting another code."
+                }
+                Some("Try again in ten minutes.") => "Try again in ten minutes.",
+                _ => DOWN,
+            }
+            .into());
+        }
+        if operation != Login && code.is_empty() {
+            if reply["sent"] != true {
+                return Err(DOWN.into());
+            }
+            return Ok(json!({"status":"sent"}));
+        }
+        let session = Session::login(&url, &email, &reply, started, remember)?;
+        let prepared = if remember && (session.legacy || reply["remembered"] == true) {
+            let s = session.clone();
+            tokio::task::spawn_blocking(move || store::Prepared::write(&s))
+                .await?
+                .ok()
+        } else {
+            None
+        };
+        let mut state = self.online.lock().unwrap();
+        if !state.owns(&ticket, &url) {
+            return Err(CANCELLED.into());
+        }
+        state.account = None;
+        let _ = store::clear(&self.root);
+        let saved = prepared.is_some_and(|p| p.publish(&self.root).is_ok());
+        state.warning = (remember && !saved)
+            .then_some("Signed in for this run only. Your session couldn’t be saved.");
+        state.session = Some(session);
+        state.phase = Phase::SignedIn;
+        Ok(json!({"status":"ready"}))
+    }
+
+    async fn restore(self: &Arc<Self>, url: &str, ticket: &str) -> Result<Value> {
+        let current = self.online.lock().unwrap().session.clone();
+        let root = self.root.clone();
+        let loaded = if let Some(session) = current {
+            Ok(Some(session))
+        } else {
+            tokio::task::spawn_blocking(move || store::read(&root)).await?
+        };
+        let mut session = {
+            let mut state = self.online.lock().unwrap();
+            if !state.owns(ticket, url) {
+                return Err(CANCELLED.into());
+            }
+            let s = match loaded {
+                Err(_) => {
+                    state.phase = Phase::Unavailable;
+                    state.warning = Some(
+                        "Couldn’t read your saved session. Unlock your credential store and retry.",
+                    );
+                    return Ok(json!({"status":"unavailable"}));
+                }
+                Ok(Some(s)) if s.url == url && token(&json!(s.secret)).is_ok() => s,
+                _ => {
+                    state.forget(&self.root, Phase::SignedOut);
+                    return Ok(json!({"status":"signedOut"}));
+                }
+            };
+            if s.until <= now_ms() {
+                state.forget(&self.root, Phase::Expired);
+                return Ok(json!({"status":"expired"}));
+            }
+            if s.legacy {
+                // Older servers can only validate a session on a real Host request.
+                state.phase = Phase::Saved;
+                state.session = Some(s);
+                state.account = None;
+                state.warning = None;
+                return Ok(json!({"status":"ready"}));
+            }
+            state.session = Some(s.clone());
+            state.phase = Phase::Checking;
+            state.warning = None;
+            s
+        };
+        let reply = post(url, json!({"action":"status","session":session.secret})).await;
+        let mut state = self.online.lock().unwrap();
+        if !state.owns(ticket, url) {
+            return Err(CANCELLED.into());
+        }
+        state.account = None;
+        if let Ok(reply) = reply {
+            if session_rejected(&reply["error"]) {
+                state.forget(&self.root, Phase::Expired);
+                return Ok(json!({"status":"expired"}));
+            }
+            if session.verify(&reply).is_ok() {
+                if session.until <= now_ms() {
+                    state.forget(&self.root, Phase::Expired);
+                    return Ok(json!({"status":"expired"}));
+                }
+                state.session = Some(session);
+                state.phase = Phase::SignedIn;
+                return Ok(json!({"status":"ready"}));
+            }
+        }
+        state.phase = Phase::Unavailable;
+        Ok(json!({"status":"unavailable"}))
+    }
+
+    async fn launch_online(self: &Arc<Self>, op: Operation, ticket: String) -> Result<Value> {
+        let (url, secret, tag) = {
             let db = self.db.try_lock().map_err(|_| DOWN)?;
             let (_, catalog) = Self::cached(&db)?;
             let mut state = self.online.lock().unwrap();
-            state.bind(endpoint(&catalog));
+            state.bind(endpoint(&catalog), &self.root);
             let url = state.url.clone().ok_or(DOWN)?;
             let tag = current(&db, GAME)?;
             if !eligible(tag.as_deref()) {
                 return Err("Install a compatible version of Dan’s Grove.".into());
             }
-            if operation == Host && state.session.is_none() {
-                return Ok(json!({"status":"login"}));
-            }
+            let secret = if op == Operation::Host {
+                if !matches!(state.phase, Phase::SignedIn | Phase::Saved) {
+                    return Ok(json!({"status":"login"}));
+                }
+                let s = state.session.as_ref().ok_or(DOWN)?;
+                if s.until <= now_ms() {
+                    state.forget(&self.root, Phase::Expired);
+                    return Ok(json!({"status":"expired"}));
+                }
+                Some(s.secret.clone())
+            } else {
+                None
+            };
             state.pending = Some(ticket.clone());
-            (url, state.session.clone(), tag)
+            (url, secret, tag)
         };
-        let body = match operation {
-            Join => None,
-            Host => Some(json!({"action":"grant","game":GAME,"session":session})),
-            Register | Reset | Login => Some(
-                json!({"action":if operation==Login{"login"}else if operation==Reset{"reset"}else{"register"},"email":email,"password":password,"code":code}),
-            ),
-            _ => unreachable!(),
-        };
-        let reply = if let Some(body) = body {
-            post(&url, body).await.map_err(|_| DOWN)?
+        let grant = if let Some(secret) = secret {
+            let reply = post(&url, json!({"action":"grant","game":GAME,"session":secret}))
+                .await
+                .map_err(|_| DOWN)?;
+            let mut state = self.online.lock().unwrap();
+            if state.pending.as_deref() != Some(&ticket) {
+                return Err(CANCELLED.into());
+            }
+            if session_rejected(&reply["error"]) {
+                state.forget(&self.root, Phase::Expired);
+                return Ok(json!({"status":"expired"}));
+            }
+            if reply.get("error").is_some() {
+                return Err(DOWN.into());
+            }
+            let grant = token(&reply["token"])?;
+            state.phase = Phase::SignedIn;
+            Some(grant)
         } else {
-            Value::Null
+            None
         };
-        // Move synchronous verification off the async executor so Cancel and
-        // Logout can still invalidate this ticket while a large game is hashed.
-        let requesting_code = matches!(operation, Register | Reset) && code.is_empty();
         let library = self.clone();
-        tokio::task::spawn_blocking(move || {
-            library.finish_connect(
-                operation,
-                &ticket,
-                (&url, session, tag),
-                requesting_code,
-                reply,
-            )
-        })
-        .await?
+        tokio::task::spawn_blocking(move || library.finish_launch(&ticket, &url, tag, grant))
+            .await?
     }
 
-    fn finish_connect(
+    fn finish_launch(
         &self,
-        operation: Operation,
         ticket: &str,
-        binding: (&str, Option<String>, Option<String>),
-        requesting_code: bool,
-        reply: Value,
+        url: &str,
+        tag: Option<String>,
+        grant: Option<String>,
     ) -> Result<Value> {
-        use Operation::*;
-        let (url, session, tag) = binding;
         let _guard = self
             .barrier
             .try_read()
             .map_err(|_| "Launcher activation in progress")?;
         let db = self.db.blocking_lock();
         let (_, catalog) = Self::cached(&db)?;
-        let mut state = self.online.lock().unwrap();
-        state.bind(endpoint(&catalog));
-        if state.pending.as_deref() != Some(ticket)
-            || state.session != session
-            || state.url.as_deref() != Some(url)
+        if endpoint(&catalog).as_deref() != Some(url)
             || current(&db, GAME)? != tag
+            || self.online.lock().unwrap().pending.as_deref() != Some(ticket)
         {
             return Err(CANCELLED.into());
         }
-        if let Some(err) = reply.get("error") {
-            state.pending = None;
-            if operation == Host && session_rejected(err) {
-                state.session = None;
-                return Ok(json!({"status":"expired"}));
-            }
-            if err == "Check your email, password or verification code."
-                || (operation == Login && session_rejected(err))
-            {
-                return Err("Check your email, password or verification code.".into());
-            }
-            return Err(DOWN.into());
-        }
-        if !matches!(operation, Host | Join) {
-            state.pending = None;
-            if requesting_code && reply["sent"] == true {
-                return Ok(json!({"status":"sent"}));
-            }
-            state.session = Some(token(&reply["session"])?);
-            return Ok(json!({"status":"ready"}));
-        }
-        drop(state);
-        let grant = if operation == Host {
-            Some(token(&reply["token"])?)
-        } else {
-            None
-        };
         check_replacement(&db, GAME)?;
         let b = installed(&db, GAME)?.ok_or("Install the game first")?;
         let bundle = self.check(&b)?;
@@ -366,44 +612,192 @@ mod tests {
         assert!(commit_launch(&online, "next", || Ok(())).is_ok());
         assert!(commit_launch(&online, "next", never).is_err());
     }
+    const URL: &str = "wss://connect.example.org";
+    const EMAIL: &str = "player@example.org";
+    fn sample(legacy: bool) -> Session {
+        let now = now_ms();
+        let reply = if legacy {
+            json!({"session":"b".repeat(64)})
+        } else {
+            json!({"session":"a".repeat(64),"expiresAt":now+LONG,"remembered":true})
+        };
+        Session::login(URL, EMAIL, &reply, now, true).unwrap()
+    }
+
     #[test]
-    fn card_snapshot_exposes_only_session_status() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let library = Library::new(root.path().to_owned())?;
-        let db = library.db.blocking_lock();
-        db.execute(
-            "INSERT INTO installed VALUES (?, 'v0.6.0-alpha.3', X'')",
-            [GAME],
-        )?;
-        let payload = serde_json::to_vec(&json!({"sequence":1,"games":[
-            {"id":GAME, "name":"Grove","repo":"team/grove","description":"","genre":"",
-             "versions":[],"connect":"wss://connect.example.org"}
-        ]}))?;
-        let snapshot = || library.describe(&db, parse_catalog(&payload)?);
-        assert_eq!(snapshot()?["games"][0]["connectSignedIn"], false);
+    fn old_and_new_sign_ins_have_fixed_limits() -> Result<()> {
+        let start = 100;
         let secret = "b".repeat(64);
-        {
-            let mut state = library.online.lock().unwrap();
-            state.bind(endpoint(&parse_catalog(&payload)?));
-            state.session = Some(secret.clone());
+        let short = Session::login(URL, EMAIL, &json!({"session":secret}), start, true)?;
+        assert!(short.legacy);
+        assert_eq!(short.until, start + SHORT);
+        for (remember, durable, limit) in [
+            (true, true, LONG),
+            (true, false, SHORT),
+            (false, true, SHORT),
+        ] {
+            let mut s = Session::login(
+                URL,
+                EMAIL,
+                &json!({"session":secret,"expiresAt":start+LONG*2,"remembered":durable}),
+                start,
+                remember,
+            )?;
+            assert!(!s.legacy);
+            assert_eq!(s.until, start + limit);
+            s.verify(&json!({"email":EMAIL,"expiresAt":start+LONG*3,"remembered":true}))?;
+            assert_eq!(s.until, start + limit);
+            assert!(
+                s.verify(
+                    &json!({"email":"other@example.org","expiresAt":start+1,"remembered":true})
+                )
+                .is_err()
+            );
         }
-        let view = snapshot()?;
-        assert_eq!(view["games"][0]["connectSignedIn"], true);
-        assert!(!view.to_string().contains(&secret));
-        library.online.lock().unwrap().bind(None);
-        assert_eq!(snapshot()?["games"][0]["connectSignedIn"], false);
+        for reply in [
+            json!({"session":secret,"remembered":true}),
+            json!({"session":secret,"expiresAt":start+LONG}),
+            json!({"session":secret,"remembered":true,"expiresAt":start}),
+        ] {
+            assert!(Session::login(URL, EMAIL, &reply, start, true).is_err());
+        }
         Ok(())
     }
 
     #[test]
-    fn cancellation_and_origin_changes() {
-        let mut s = State::default();
-        s.bind(Some("wss://one.example".into()));
-        s.session = Some("session".into());
-        s.pending = Some("request".into());
-        s.cancel("request");
-        assert!(s.pending.is_none());
-        s.bind(None);
-        assert!(s.session.is_none());
+    fn account_is_independent_of_installation_and_snapshot_never_exposes_secret() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let lib = Library::new(root.path().into())?;
+        let db = lib.db.blocking_lock();
+        let payload = serde_json::to_vec(&json!({"sequence":1,"games":[
+            {"id":GAME,"name":"Grove","repo":"team/grove","description":"","genre":"",
+             "versions":[],"connect":URL}]}))?;
+        let mut state = lib.online.lock().unwrap();
+        state.bind(endpoint(&parse_catalog(&payload)?), root.path());
+        assert_eq!(state.view()["status"], "signedOut");
+        state.session = Some(sample(false));
+        state.phase = Phase::SignedIn;
+        let view = state.view();
+        assert_eq!(view["status"], "signedIn");
+        assert!(!view.to_string().contains(&"a".repeat(64)));
+        drop(state);
+        let snapshot = || lib.describe(&db, parse_catalog(&payload)?);
+        assert_eq!(snapshot()?["games"][0]["connect"], false);
+        db.execute(
+            "INSERT INTO installed VALUES (?, 'v0.6.0-alpha.3', X'')",
+            [GAME],
+        )?;
+        let card = snapshot()?;
+        assert_eq!(card["games"][0]["connect"], true);
+        assert!(card["games"][0].get("connectSignedIn").is_none());
+        assert!(!card.to_string().contains(EMAIL));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn legacy_restore_is_local_until_host_and_does_not_extend_expiry() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let lib = Arc::new(Library::new(root.path().into())?);
+        let mut session = sample(true);
+        session.until = now_ms() + 60_000;
+        {
+            let mut state = lib.online.lock().unwrap();
+            state.bind(Some(URL.into()), root.path());
+            state.session = Some(session.clone());
+            state.account = Some("restore".into());
+        }
+        assert_eq!(lib.restore(URL, "restore").await?["status"], "ready");
+        {
+            let mut state = lib.online.lock().unwrap();
+            assert_eq!(state.view()["status"], "saved");
+            assert_eq!(state.view()["expiresAt"], session.until);
+            state.session.as_mut().unwrap().until = now_ms();
+            state.account = Some("tick".into());
+        }
+        assert_eq!(lib.restore(URL, "tick").await?["status"], "expired");
+        assert!(lib.online.lock().unwrap().session.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn stale_checks_cannot_replace_a_new_session_or_restore_after_sign_out() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut state = State::default();
+        state.bind(Some(URL.into()), root.path());
+        state.account = Some("restore".into());
+        state.pending = Some("invite".into());
+        state.cancel("invite");
+        assert!(state.owns("restore", URL));
+        state.forget(root.path(), Phase::SignedOut);
+        assert!(!state.owns("restore", URL));
+        state.session = Some(sample(true));
+        state.account = Some("login".into());
+        state.bind(Some("wss://other.example".into()), root.path());
+        assert!(!state.owns("login", URL));
+        assert!(state.session.is_none());
+        Ok(())
+    }
+
+    // Set by tests/integration/connect-servers.mjs. Never uses the live profile.
+    #[tokio::test]
+    #[ignore = "requires two local test servers and a disposable native credential"]
+    async fn account_server_matrix() -> Result<()> {
+        for legacy in [true, false] {
+            let url = if legacy {
+                "wss://original.invalid"
+            } else {
+                "wss://updated.invalid"
+            };
+            let root = tempfile::tempdir()?;
+            let open = || -> Result<Arc<Library>> {
+                let lib = Arc::new(Library::new(root.path().to_owned())?);
+                lib.online
+                    .lock()
+                    .unwrap()
+                    .bind(Some(url.to_string()), &lib.root);
+                Ok(lib)
+            };
+            let request = |operation, remember| Action::Connect {
+                operation,
+                ticket: uuid::Uuid::new_v4().to_string(),
+                email: EMAIL.into(),
+                password: "an isolated test account".into(),
+                code: String::new(),
+                remember,
+                game: None,
+            };
+            let lib = open()?;
+            lib.connect(request(Operation::Login, true)).await?;
+            let initial = lib.online.lock().unwrap().view();
+            assert!(store::present(&lib.root));
+            assert_eq!(initial["legacy"], legacy);
+            assert_eq!(initial["status"], "signedIn");
+            let left = initial["expiresAt"].as_i64().unwrap() - now_ms();
+            assert!((left - if legacy { SHORT } else { LONG }).abs() < 60_000);
+            drop(lib);
+            let lib = open()?;
+            assert_eq!(lib.online.lock().unwrap().view()["status"], "checking");
+            lib.connect(request(Operation::Status, false)).await?;
+            let restored = lib.online.lock().unwrap().view();
+            assert_eq!(
+                restored["status"],
+                if legacy { "saved" } else { "signedIn" }
+            );
+            assert_eq!(restored["expiresAt"], initial["expiresAt"]);
+            let s = lib.online.lock().unwrap().session.clone().unwrap();
+            let grant = post(
+                url,
+                json!({"action":"grant","session":s.secret,"game":GAME}),
+            )
+            .await?;
+            assert!(token(&grant["token"]).is_ok());
+            lib.connect(request(Operation::Logout, false)).await?;
+            assert!(!store::present(&lib.root));
+            lib.connect(request(Operation::Login, false)).await?;
+            assert!(!store::present(&lib.root));
+            drop(lib);
+            assert_eq!(open()?.online.lock().unwrap().view()["status"], "signedOut");
+        }
+        Ok(())
     }
 }
