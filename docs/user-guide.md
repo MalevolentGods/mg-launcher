@@ -18,6 +18,8 @@ Choose **MG Connect** in the top bar to sign in, create an account or reset your
 
 On a compatible installation of **Dan’s Grove**, choose **Host online** after signing in, then open Party with **P** to host and copy your invite. To join, choose **Play online** when signed in or **Join by invite** as a guest and enter the code in Party. **Play** always starts a local game.
 
+On a compatible installation of **Heavy Ordnance**, sign in and choose **Host online** to open a private battle lobby. Select **Copy invite** and share the code privately. Guests can choose **Join by invite** or **Play online** on the card, or **Play Online** in the game. Up to eight people can join including the host and spectators. If you disconnect, rejoin with the same code on the same device within two minutes to reclaim your tank. Leaving deliberately releases your seat. The session ends when the host leaves.
+
 If a check fails, open MG Connect and choose **Retry**. You can still play locally or join by invite. If the session has expired, choose **Sign in again** to host.
 
 ## Downloads and recovery

@@ -15,7 +15,7 @@ function card(id = "dans-grove", signed = false, enabled = true) {
   p.id = `games:${id}`;
   p.details.id = id;
   p.installed = p.details.installed = "v0.6.0-alpha.3";
-  p.details.connect = enabled && id === "dans-grove";
+  p.details.connect = enabled && ["dans-grove", "heavy-ordnance"].includes(id);
   render(
     <ProductCard
       product={p}
@@ -94,6 +94,24 @@ it("keeps guest joins separate from sign-in and normal play", async () => {
     },
   });
 });
+
+it.each([
+  [true, "Host online", "host", /Copy the invite/],
+  [false, "Join by invite", "join", /Enter your invite/],
+  [true, "Play online", "join", /Enter your invite/],
+] as const)(
+  "launches Heavy Ordnance with %s %s",
+  async (signed, button, operation, hint) => {
+    card("heavy-ordnance", signed);
+    vi.mocked(invoke).mockResolvedValueOnce({ status: "started" });
+    click(button);
+    await screen.findByText(hint);
+    expect(invoke).toHaveBeenCalledWith("dispatch", {
+      request: expect.objectContaining({ operation, game: "heavy-ordnance" }),
+    });
+    expect(screen.queryByText(/in your grove/)).toBeNull();
+  },
+);
 
 it("offers only local play without a configured service", () => {
   const send = card("dans-grove", false, false);

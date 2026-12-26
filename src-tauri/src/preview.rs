@@ -302,7 +302,7 @@ impl Library {
         Ok((raw, data))
     }
     fn describe(&self, db: &Connection, mut data: Catalog) -> Result<Value> {
-        let online = connect::endpoint(&data).is_some();
+        let online = connect::endpoint(&data);
         let mut games = vec![];
         let mut q = db.prepare("SELECT id,receipt FROM installed")?;
         for row in q.query_map([], |r| {
@@ -313,6 +313,7 @@ impl Library {
                 && let Some(mut game) = verify(&receipt)?.games.into_iter().find(|g| g.id == id)
             {
                 game.versions.clear();
+                game.connect = Value::Null;
                 data.games.push(game);
             }
         }
@@ -327,7 +328,7 @@ impl Library {
             }
             games.push(
                 json!({"id":g.id,"title":g.name,"description":g.description,"genre":g.genre,
-       "connect":online && g.id==connect::GAME && connect::eligible(current(db,&g.id)?.as_deref()),
+       "connect":connect::configured(&g.id, &g.connect, online.as_deref()) && connect::eligible(&g.id,current(db,&g.id)?.as_deref()),
        "os":OS_NAME,"policy":games::policy(db,&g.id)?,"installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
             );
         }
