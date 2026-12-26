@@ -1,5 +1,6 @@
 use super::*;
-pub(super) const GAME: &str = "dans-grove";
+const GAME: &str = "dans-grove";
+const HEAVY: &str = "heavy-ordnance";
 const DOWN: &str = "MG Connect is unavailable. You can still play locally.";
 const CANCELLED: &str = "Online request cancelled.";
 
@@ -168,9 +169,14 @@ impl State {
         self.account.as_deref() == Some(ticket) && self.url.as_deref() == Some(url)
     }
 }
-pub(super) fn eligible(tag: Option<&str>) -> bool {
+pub(super) fn eligible(game: &str, tag: Option<&str>) -> bool {
+    let minimum = match game {
+        GAME => "0.6.0-alpha.3",
+        HEAVY => "0.3.0-beta.1",
+        _ => return false,
+    };
     tag.and_then(|t| Version::parse(t.trim_start_matches('v')).ok())
-        .is_some_and(|v| v >= Version::parse("0.6.0-alpha.3").unwrap())
+        .is_some_and(|v| v >= Version::parse(minimum).unwrap())
 }
 fn origin(field: &Value) -> Option<String> {
     let s = field.as_str()?;
@@ -192,7 +198,20 @@ fn origin(field: &Value) -> Option<String> {
     Some(s.to_owned())
 }
 pub(super) fn endpoint(c: &Catalog) -> Option<String> {
-    origin(&c.game(GAME).ok()?.connect)
+    [GAME, HEAVY]
+        .iter()
+        .find_map(|id| origin(&c.game(id).ok()?.connect))
+}
+
+// Credentials belong to one account service. A mismatched card must never
+// redirect the existing session or receive its host grant.
+pub(super) fn configured(game: &str, field: &Value, account: Option<&str>) -> bool {
+    matches!(game, GAME | HEAVY) && account.is_some() && origin(field).as_deref() == account
+}
+
+fn game_endpoint(c: &Catalog, game: &str) -> Option<String> {
+    let account = endpoint(c)?;
+    configured(game, &c.game(game).ok()?.connect, Some(&account)).then_some(account)
 }
 fn token(v: &Value) -> Result<String> {
     Ok(v.as_str()
@@ -307,10 +326,11 @@ impl Library {
             return Ok(json!({"status":"signedOut"}));
         }
         if matches!(operation, Host | Join) {
-            if game.as_deref() != Some(GAME) {
+            let game = game.ok_or(DOWN)?;
+            if !matches!(game.as_str(), GAME | HEAVY) {
                 return Err(DOWN.into());
             }
-            return self.launch_online(operation, ticket).await;
+            return self.launch_online(operation, ticket, game).await;
         }
         let url = {
             let mut state = self.online.lock().unwrap();
@@ -444,16 +464,24 @@ impl Library {
         Ok(json!({"status":"unavailable"}))
     }
 
-    async fn launch_online(self: &Arc<Self>, op: Operation, ticket: String) -> Result<Value> {
+    async fn launch_online(
+        self: &Arc<Self>,
+        op: Operation,
+        ticket: String,
+        game: String,
+    ) -> Result<Value> {
         let (url, secret, tag) = {
             let db = self.db.try_lock().map_err(|_| DOWN)?;
             let (_, catalog) = Self::cached(&db)?;
             let mut state = self.online.lock().unwrap();
             state.bind(endpoint(&catalog), &self.root);
             let url = state.url.clone().ok_or(DOWN)?;
-            let tag = current(&db, GAME)?;
-            if !eligible(tag.as_deref()) {
-                return Err("Install a compatible version of Dan’s Grove.".into());
+            if game_endpoint(&catalog, &game).as_deref() != Some(url.as_str()) {
+                return Err(DOWN.into());
+            }
+            let tag = current(&db, &game)?;
+            if !eligible(&game, tag.as_deref()) {
+                return Err("Install a compatible version of this game.".into());
             }
             let secret = if op == Operation::Host {
                 if !matches!(state.phase, Phase::SignedIn | Phase::Saved) {
@@ -472,7 +500,7 @@ impl Library {
             (url, secret, tag)
         };
         let grant = if let Some(secret) = secret {
-            let reply = post(&url, json!({"action":"grant","game":GAME,"session":secret}))
+            let reply = post(&url, json!({"action":"grant","game":game,"session":secret}))
                 .await
                 .map_err(|_| DOWN)?;
             let mut state = self.online.lock().unwrap();
@@ -493,12 +521,13 @@ impl Library {
             None
         };
         let library = self.clone();
-        tokio::task::spawn_blocking(move || library.finish_launch(&ticket, &url, tag, grant))
+        tokio::task::spawn_blocking(move || library.finish_launch(&game, &ticket, &url, tag, grant))
             .await?
     }
 
     fn finish_launch(
         &self,
+        game: &str,
         ticket: &str,
         url: &str,
         tag: Option<String>,
@@ -510,14 +539,15 @@ impl Library {
             .map_err(|_| "Launcher activation in progress")?;
         let db = self.db.blocking_lock();
         let (_, catalog) = Self::cached(&db)?;
-        if endpoint(&catalog).as_deref() != Some(url)
-            || current(&db, GAME)? != tag
+        if game_endpoint(&catalog, game).as_deref() != Some(url)
+            || !eligible(game, tag.as_deref())
+            || current(&db, game)? != tag
             || self.online.lock().unwrap().pending.as_deref() != Some(ticket)
         {
             return Err(CANCELLED.into());
         }
-        check_replacement(&db, GAME)?;
-        let b = installed(&db, GAME)?.ok_or("Install the game first")?;
+        check_replacement(&db, game)?;
+        let b = installed(&db, game)?.ok_or("Install the game first")?;
         let bundle = self.check(&b)?;
         let mut command = platform::launch::prepare_launch(
             &bundle,
@@ -583,8 +613,8 @@ mod tests {
             assert!(token(&v).is_err())
         }
         assert!(token(&json!("a".repeat(64))).is_ok());
-        assert!(!eligible(Some("v0.6.0-alpha.2")));
-        assert!(eligible(Some("v0.6.0-alpha.3")));
+        assert!(!eligible(GAME, Some("v0.6.0-alpha.2")));
+        assert!(eligible(GAME, Some("v0.6.0-alpha.3")));
     }
     #[tokio::test]
     async fn rejected_session_is_distinct_from_service_failure() {
@@ -661,6 +691,33 @@ mod tests {
         ] {
             assert!(Session::login(URL, EMAIL, &reply, start, true).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn heavy_card_requires_eligible_install_and_matching_origin() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let lib = Library::new(root.path().into())?;
+        let db = lib.db.blocking_lock();
+        let payload = serde_json::to_vec(&json!({"sequence":1,"games":[
+            {"id":GAME,"name":"Grove","repo":"team/grove","description":"","genre":"","versions":[],"connect":URL},
+            {"id":HEAVY,"name":"Heavy","repo":"team/heavy","description":"","genre":"","versions":[],"connect":URL}
+        ]}))?;
+        let snapshot = || lib.describe(&db, parse_catalog(&payload)?);
+        db.execute("INSERT INTO installed VALUES (?, 'v0.2.1', X'')", [HEAVY])?;
+        assert_eq!(snapshot()?["games"][1]["connect"], false);
+        db.execute(
+            "UPDATE installed SET tag='v0.3.0-beta.1' WHERE id=?",
+            [HEAVY],
+        )?;
+        assert_eq!(snapshot()?["games"][1]["connect"], true);
+        assert_eq!(
+            game_endpoint(&parse_catalog(&payload)?, HEAVY).as_deref(),
+            Some(URL)
+        );
+        assert!(!configured(HEAVY, &json!("wss://other.example"), Some(URL)));
+        assert!(!configured("unknown", &json!(URL), Some(URL)));
+        assert!(!configured(HEAVY, &Value::Null, Some(URL)));
         Ok(())
     }
 

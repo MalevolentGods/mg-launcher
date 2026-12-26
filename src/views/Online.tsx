@@ -47,10 +47,14 @@ export function Online({
       if (current.current !== id) return;
       if (result.status === "started") {
         report(
-          "Open Party (P) in your grove to " +
-            (op === "host"
-              ? "host and copy your invite."
-              : "enter your invite code."),
+          game === "heavy-ordnance"
+            ? op === "host"
+              ? "Copy the invite from the Heavy Ordnance battle lobby."
+              : "Enter your invite in Heavy Ordnance."
+            : "Open Party (P) in your grove to " +
+                (op === "host"
+                  ? "host and copy your invite."
+                  : "enter your invite code."),
         );
       } else if (result.status === "expired" || result.status === "login") {
         report("Sign in again from MG Connect to host.");
