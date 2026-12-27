@@ -233,13 +233,23 @@ function Login({ expired, close }: { expired: boolean; close: () => void }) {
   }
   async function submit(data: FormData) {
     if (current.current) return;
+    const password = String(data.get("password") ?? "");
+    if (
+      sent &&
+      ([...password].length < 8 ||
+        !/[0-9]/.test(password) ||
+        !/[\p{P}\p{S}]/u.test(password))
+    ) {
+      report("Use 8 to 256 characters, including a number and a special character.");
+      return;
+    }
     const id = (current.current = crypto.randomUUID());
     wait(true);
     report("");
     try {
       const result = await online(mode, id, {
         email: String(data.get("email") ?? ""),
-        password: String(data.get("password") ?? ""),
+        password,
         code: String(data.get("code") ?? ""),
         remember,
       });
@@ -335,13 +345,17 @@ function Login({ expired, close }: { expired: boolean; close: () => void }) {
                 name="password"
                 type="password"
                 required
-                minLength={15}
                 maxLength={256}
                 readOnly={pending}
-                placeholder={sent ? "At least 15 characters" : undefined}
+                aria-describedby={sent ? "password-help" : undefined}
                 autoComplete={sent ? "new-password" : "current-password"}
               />
             </label>
+            {sent && (
+              <small id="password-help">
+                8+ characters with a number and a special character (e.g. ! or #).
+              </small>
+            )}
             <div className="connect-options">
               <label>
                 <input
