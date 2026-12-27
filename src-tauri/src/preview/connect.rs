@@ -358,6 +358,12 @@ impl Library {
                 return Err("Check your email, password or verification code.".into());
             }
             return Err(match err.as_str() {
+                Some("Use 15 to 256 characters.") => {
+                    "This server still requires passwords of 15 to 256 characters."
+                }
+                Some("Use 8 to 256 characters, including a number and a special character.") => {
+                    "Use 8 to 256 characters, including a number and a special character."
+                }
                 Some("Wait a minute before requesting another code.") => {
                     "Wait a minute before requesting another code."
                 }
@@ -818,7 +824,7 @@ mod tests {
                 operation,
                 ticket: uuid::Uuid::new_v4().to_string(),
                 email: EMAIL.into(),
-                password: "an isolated test account".into(),
+                password: "an isolated test account!1".into(),
                 code: String::new(),
                 remember,
                 game: None,

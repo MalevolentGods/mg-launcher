@@ -35,7 +35,7 @@ async function serve(path) {
   }
   assert.ok((await register({})).sent);
   assert.ok(
-    (await register({ code: pin, password: "an isolated test account" }))
+    (await register({ code: pin, password: "an isolated test account!1" }))
       .session,
   );
   return String(port);

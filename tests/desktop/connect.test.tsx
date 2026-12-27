@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { App } from "../../src/App";
@@ -172,7 +172,18 @@ it.each([
       }),
     });
     expect(email.hasAttribute("readonly")).toBe(true);
-    expect(screen.getByLabelText("New password")).toBeTruthy();
+    const password = screen.getByLabelText("New password");
+    fireEvent.change(code, { target: { value: "12345678" } });
+    for (const value of ["Grov!42", "Grove!!!", "Grove123", "Grove12 "]) {
+      fireEvent.change(password, { target: { value } });
+      click("Verify and sign in");
+      expect(await screen.findByText(/Use 8 to 256/)).toBeTruthy();
+      expect(invoke).toHaveBeenCalledTimes(1);
+    }
+    fireEvent.change(password, { target: { value: "Grove!42" } });
+    vi.mocked(invoke).mockResolvedValueOnce({ status: "sent" });
+    click("Verify and sign in");
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
     fireEvent.keyDown(code, { key: "Escape" });
     expect(screen.queryByLabelText("Email")).toBeNull();
     expect(
