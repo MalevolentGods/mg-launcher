@@ -13,7 +13,7 @@ export function online(
   ticket: string,
   fields?:
     | { email: string; password: string; code: string; remember: boolean }
-    | { game: string },
+    | { game: string; code?: string },
 ) {
   return invoke<{
     status?:

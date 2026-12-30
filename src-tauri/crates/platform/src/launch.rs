@@ -10,6 +10,8 @@ pub fn launch(bundle: &Path, entry: &str) -> io::Result<Child> {
 
 fn configure(child: &mut Command, connect: Option<(&str, Option<&str>)>) {
     child
+        .env_remove("MG_CONNECT_INVITE")
+        .env_remove("MG_CONNECT_AUTOHOST")
         .env_remove("MG_CONNECT_URL")
         .env_remove("MG_CONNECT_GRANT");
     if let Some((url, grant)) = connect {

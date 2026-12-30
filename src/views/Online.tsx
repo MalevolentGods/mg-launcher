@@ -10,6 +10,7 @@ import {
 import { online } from "../bridge/live";
 import { Button } from "../components/ui/button";
 
+import { Friends } from "./Friends";
 type Launch = "host" | "join";
 export function Online({
   game,
@@ -23,6 +24,7 @@ export function Online({
   const current = useRef("");
   const [pending, setPending] = useState(false);
   const [message, report] = useState("");
+  const retryCode = useRef<string | undefined>(undefined);
   const [retry, setRetry] = useState<Launch>();
   function cancel() {
     const ticket = current.current;
@@ -38,12 +40,12 @@ export function Online({
   useEffect(() => cancel, []);
   useImperativeHandle(ref, () => clear);
 
-  async function run(op: Launch) {
+  async function run(op: Launch, code?: string) {
     clear();
     const id = (current.current = crypto.randomUUID());
     setPending(true);
     try {
-      const result = await online(op, id, { game });
+      const result = await online(op, id, code ? { game, code } : { game });
       if (current.current !== id) return;
       if (result.status === "started") {
         report(
@@ -51,10 +53,11 @@ export function Online({
             ? op === "host"
               ? "Copy the invite from the Heavy Ordnance battle lobby."
               : "Enter your invite in Heavy Ordnance."
-            : "Open Party (P) in your grove to " +
-                (op === "host"
-                  ? "host and copy your invite."
-                  : "enter your invite code."),
+            : code
+              ? "Load your Grove to join."
+              : op === "host"
+                ? "Load your Grove to host. Open Party (P) to invite friends."
+                : "Open Party (P) in your Grove to join a friend or enter your invite code.",
         );
       } else if (result.status === "expired" || result.status === "login") {
         report("Sign in again from MG Connect to host.");
@@ -62,6 +65,7 @@ export function Online({
     } catch (e) {
       if (current.current === id) {
         report(String(e));
+        retryCode.current = code;
         setRetry(op);
       }
     } finally {
@@ -98,11 +102,14 @@ export function Online({
           </Button>
         </div>
       )}
+      {signed && game === "dans-grove" && (
+        <Friends join={(code) => run("join", code)} />
+      )}
       {message && (
         <p role="status">
           {message}
           {retry && (retry === "join" || signed) && (
-            <button onClick={() => run(retry)}>
+            <button onClick={() => run(retry, retryCode.current)}>
               <RotateCcw size={13} />
               Retry
             </button>

@@ -264,3 +264,28 @@
     margin-bottom: 10px;
   }
 }
+
+.mg-friends {
+  min-width: 0;
+  border: 1px solid #ffffff24;
+  padding: 10px;
+  border-radius: 10px;
+  max-height: min(50vh, 380px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.mg-friends summary {
+  font-weight: 600;
+  padding: 4px 0;
+}
+.mg-friends section {
+  border-top: 1px solid #ffffff24;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mg-friends input {
+  margin: 8px 0;
+  border-radius: 6px;
+}
