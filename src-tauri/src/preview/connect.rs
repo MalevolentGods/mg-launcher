@@ -26,6 +26,7 @@ pub enum Action {
 #[serde(rename_all = "camelCase")]
 pub enum Operation {
     Host,
+    Friends,
     Join,
     Login,
     Register,
@@ -325,12 +326,27 @@ impl Library {
             }
             return Ok(json!({"status":"signedOut"}));
         }
+        if operation == Friends {
+            let op = game.ok_or(DOWN)?;
+            if !matches!(op.as_str(), "list" | "add" | "accept" | "remove" | "rename" | "invite" | "dismiss") || code.len()>18 {
+                return Err(DOWN.into());
+            }
+            let session = self.online.lock().unwrap().session.clone().ok_or(DOWN)?;
+            let reply = post(&session.url, json!({"action":"friends","op":op,"target":code,"session":session.secret})).await.map_err(|_|DOWN)?;
+            if self.online.lock().unwrap().session.as_ref().map(|s| &s.secret) != Some(&session.secret) || !reply["friends"].is_array() {
+                return Err("Friends unavailable. Check the friend ID and your hosting status.".into());
+            }
+            return Ok(reply);
+        }
         if matches!(operation, Host | Join) {
             let game = game.ok_or(DOWN)?;
             if !matches!(game.as_str(), GAME | HEAVY) {
                 return Err(DOWN.into());
             }
-            return self.launch_online(operation, ticket, game).await;
+            if !code.is_empty() && (game != GAME || operation != Join || code.len()!=20 || !code.bytes().all(|b|b.is_ascii_hexdigit())) {
+                return Err("Invalid invitation".into());
+            }
+            return self.launch_online(operation, ticket, game, code).await;
         }
         let url = {
             let mut state = self.online.lock().unwrap();
@@ -475,6 +491,7 @@ impl Library {
         op: Operation,
         ticket: String,
         game: String,
+        code: String,
     ) -> Result<Value> {
         let (url, secret, tag) = {
             let db = self.db.try_lock().map_err(|_| DOWN)?;
@@ -489,7 +506,7 @@ impl Library {
             if !eligible(&game, tag.as_deref()) {
                 return Err("Install a compatible version of this game.".into());
             }
-            let secret = if op == Operation::Host {
+            let secret = if op == Operation::Host || (game == GAME && matches!(state.phase, Phase::SignedIn | Phase::Saved) && code.is_empty()) {
                 if !matches!(state.phase, Phase::SignedIn | Phase::Saved) {
                     return Ok(json!({"status":"login"}));
                 }
@@ -527,7 +544,7 @@ impl Library {
             None
         };
         let library = self.clone();
-        tokio::task::spawn_blocking(move || library.finish_launch(&game, &ticket, &url, tag, grant))
+        tokio::task::spawn_blocking(move || library.finish_launch(&game, &ticket, &url, tag, grant, &code, op == Operation::Host))
             .await?
     }
 
@@ -538,6 +555,8 @@ impl Library {
         url: &str,
         tag: Option<String>,
         grant: Option<String>,
+        code: &str,
+        auto_host: bool,
     ) -> Result<Value> {
         let _guard = self
             .barrier
@@ -560,6 +579,13 @@ impl Library {
             b.entry.as_deref().ok_or("Missing executable")?,
             Some((url, grant.as_deref())),
         )?;
+        if game == GAME {
+            if !code.is_empty() {
+                command.env("MG_CONNECT_INVITE", code);
+            } else if auto_host && grant.is_some() {
+                command.env("MG_CONNECT_AUTOHOST", "1");
+            }
+        }
         let mut child = commit_launch(&self.online, ticket, || command.spawn())?;
         std::thread::spawn(move || {
             let _ = child.wait();

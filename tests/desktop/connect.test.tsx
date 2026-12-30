@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  act,
+  waitFor,
+} from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { App } from "../../src/App";
@@ -351,4 +357,41 @@ it("shows sign-in immediately if the player signs out during startup verificatio
   expect(screen.getByLabelText("Email address")).toHaveFocus();
   await act(async () => finish());
   expect(screen.getByLabelText("Email address")).toHaveFocus();
+});
+
+it("sends a room invite and passes an incoming friend's room to the game", async () => {
+  card("dans-grove", true);
+  const code = "A12BC34DE56FA78BC90D";
+  const result = {
+    id: "123456ABCD99",
+    name: "Pip",
+    hosting: true,
+    friends: [
+      { id: "123456ABCDEF", name: "Mara", state: "friend", invite: code },
+    ],
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce({ status: "started" });
+  fireEvent.click(screen.getByText("Friends & invites"));
+  await screen.findByText("Mara");
+  click("Invite");
+  await screen.findByText(/Invitation sent/);
+  expect(invoke).toHaveBeenLastCalledWith("dispatch", {
+    request: expect.objectContaining({
+      operation: "friends",
+      game: "invite",
+      code: "123456ABCDEF",
+    }),
+  });
+  click("Join Grove");
+  await screen.findByText("Load your Grove to join.");
+  expect(invoke).toHaveBeenLastCalledWith("dispatch", {
+    request: expect.objectContaining({
+      operation: "join",
+      game: "dans-grove",
+      code,
+    }),
+  });
 });
