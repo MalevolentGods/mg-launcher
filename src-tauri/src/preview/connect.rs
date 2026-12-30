@@ -328,13 +328,33 @@ impl Library {
         }
         if operation == Friends {
             let op = game.ok_or(DOWN)?;
-            if !matches!(op.as_str(), "list" | "add" | "accept" | "remove" | "rename" | "invite" | "dismiss") || code.len()>18 {
+            if !matches!(
+                op.as_str(),
+                "list" | "add" | "accept" | "remove" | "rename" | "invite" | "dismiss"
+            ) || code.len() > 18
+            {
                 return Err(DOWN.into());
             }
             let session = self.online.lock().unwrap().session.clone().ok_or(DOWN)?;
-            let reply = post(&session.url, json!({"action":"friends","op":op,"target":code,"session":session.secret})).await.map_err(|_|DOWN)?;
-            if self.online.lock().unwrap().session.as_ref().map(|s| &s.secret) != Some(&session.secret) || !reply["friends"].is_array() {
-                return Err("Friends unavailable. Check the friend ID and your hosting status.".into());
+            let reply = post(
+                &session.url,
+                json!({"action":"friends","op":op,"target":code,"session":session.secret}),
+            )
+            .await
+            .map_err(|_| DOWN)?;
+            if self
+                .online
+                .lock()
+                .unwrap()
+                .session
+                .as_ref()
+                .map(|s| &s.secret)
+                != Some(&session.secret)
+                || !reply["friends"].is_array()
+            {
+                return Err(
+                    "Friends unavailable. Check the friend ID and your hosting status.".into(),
+                );
             }
             return Ok(reply);
         }
@@ -343,7 +363,12 @@ impl Library {
             if !matches!(game.as_str(), GAME | HEAVY) {
                 return Err(DOWN.into());
             }
-            if !code.is_empty() && (game != GAME || operation != Join || code.len()!=20 || !code.bytes().all(|b|b.is_ascii_hexdigit())) {
+            if !code.is_empty()
+                && (game != GAME
+                    || operation != Join
+                    || code.len() != 20
+                    || !code.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
                 return Err("Invalid invitation".into());
             }
             return self.launch_online(operation, ticket, game, code).await;
@@ -506,7 +531,11 @@ impl Library {
             if !eligible(&game, tag.as_deref()) {
                 return Err("Install a compatible version of this game.".into());
             }
-            let secret = if op == Operation::Host || (game == GAME && matches!(state.phase, Phase::SignedIn | Phase::Saved) && code.is_empty()) {
+            let secret = if op == Operation::Host
+                || (game == GAME
+                    && matches!(state.phase, Phase::SignedIn | Phase::Saved)
+                    && code.is_empty())
+            {
                 if !matches!(state.phase, Phase::SignedIn | Phase::Saved) {
                     return Ok(json!({"status":"login"}));
                 }
@@ -544,8 +573,18 @@ impl Library {
             None
         };
         let library = self.clone();
-        tokio::task::spawn_blocking(move || library.finish_launch(&game, &ticket, &url, tag, grant, &code, op == Operation::Host))
-            .await?
+        tokio::task::spawn_blocking(move || {
+            library.finish_launch(
+                &game,
+                &ticket,
+                &url,
+                tag,
+                grant,
+                &code,
+                op == Operation::Host,
+            )
+        })
+        .await?
     }
 
     fn finish_launch(
