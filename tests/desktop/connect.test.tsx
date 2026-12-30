@@ -37,9 +37,22 @@ function card(id = "dans-grove", signed = false, enabled = true) {
 }
 const click = (name: string) =>
   fireEvent.click(screen.getByRole("button", { name }));
+it.each([true, false])(
+  "places multiplayer above Play and Update (signed in: %s)",
+  (signed) => {
+    card("dans-grove", signed);
+    const play = screen.getByRole("button", { name: "Play" });
+    expect(
+      screen.getByRole("region", { name: "Optional online play" }),
+    ).toAppearBefore(play);
+    expect(play).toAppearBefore(screen.getByRole("button", { name: "Update" }));
+  },
+);
 it("does not contact Connect for local play or other games", () => {
   const send = card("other");
-  expect(screen.queryByText("Host online")).toBeNull();
+  expect(
+    screen.queryByRole("region", { name: "Optional online play" }),
+  ).toBeNull();
   click("Play");
   expect(send).toHaveBeenCalled();
   expect(invoke).not.toHaveBeenCalled();
@@ -272,6 +285,7 @@ it.each(["saved", "signedIn"] as const)(
             ],
           };
         }
+        if (request.operation === "friends") return { ...roster, friends: [] };
         return {
           status: request.operation === "logout" ? "signedOut" : "started",
         };
@@ -290,6 +304,7 @@ it.each(["saved", "signedIn"] as const)(
     click(
       status === "saved" ? "MG Connect Session saved" : "MG Connect Signed in",
     );
+    click("Manage profile");
     expect(screen.getByText("player@example.org")).toBeVisible();
     await act(async () => click("Sign out"));
     expect(invoke).toHaveBeenLastCalledWith("dispatch", {
@@ -359,33 +374,86 @@ it("shows sign-in immediately if the player signs out during startup verificatio
   expect(screen.getByLabelText("Email address")).toHaveFocus();
 });
 
-it("sends a room invite and passes an incoming friend's room to the game", async () => {
-  card("dans-grove", true);
-  const code = "A12BC34DE56FA78BC90D";
-  const result = {
-    id: "123456ABCD99",
-    name: "Pip",
-    hosting: true,
-    friends: [
-      { id: "123456ABCDEF", name: "Mara", state: "friend", invite: code },
-    ],
+const code = "A12BC34DE56FA78BC90D";
+const roster = {
+  id: "123456ABCD99",
+  name: "Pip",
+  hosting: true,
+  friends: [
+    { id: "123456ABCDEF", name: "Mara", state: "friend", invite: code },
+  ],
+};
+
+async function library(
+  game: "installed" | "absent" | "busy" | "missing" | "offline" = "installed",
+) {
+  const p = structuredClone(examples.live.products[0]);
+  const installed = game === "absent" ? null : "v1.0.0";
+  const product = {
+    ...p,
+    installed,
+    name: "Dan’s Grove",
+    id: "games:dans-grove",
+    review: "review",
+    details: {
+      ...p.details,
+      installed,
+      id: "dans-grove",
+      connect: !!installed && game !== "offline",
+    },
   };
   vi.mocked(invoke)
-    .mockResolvedValueOnce(result)
-    .mockResolvedValueOnce(result)
-    .mockResolvedValueOnce({ status: "started" });
-  fireEvent.click(screen.getByText("Friends & invites"));
-  await screen.findByText("Mara");
+    .mockReset()
+    .mockImplementation(async (name, args) => {
+      if (name === "subscribe") return;
+      const { request } = args as {
+        request: { command?: string; operation?: string; game?: string };
+      };
+      if (request.command === "catalogSnapshot")
+        return {
+          ...examples.live,
+          account: { status: "signedIn", email: "pip@example.org" },
+          products: game === "missing" ? [] : [product],
+          operations:
+            game === "busy"
+              ? [
+                  {
+                    productId: product.id,
+                    phase: "downloading",
+                    actions: [],
+                    total: 100,
+                    bytes: 10,
+                  },
+                ]
+              : [],
+        };
+      if (request.operation === "friends")
+        return request.game === "dismiss" ? { ...roster, friends: [] } : roster;
+      if (request.operation === "join") return { status: "started" };
+      return {};
+    });
+  render(<App />);
+  return screen.findByRole("button", { name: "MG Connect Signed in · New" });
+}
+
+it("keeps friends off the card and joins a Grove invitation from Settings", async () => {
+  const trigger = await library();
+  expect(screen.getByText("Host online")).toBeVisible();
+  expect(screen.queryByText("Friends & invites")).toBeNull();
+  expect(screen.queryByText("Mara")).toBeNull();
+  click("Settings");
+  expect(screen.queryByText("Host online")).toBeNull();
+  fireEvent.click(trigger);
   click("Invite");
   await screen.findByText(/Invitation sent/);
-  expect(invoke).toHaveBeenLastCalledWith("dispatch", {
+  expect(invoke).toHaveBeenCalledWith("dispatch", {
     request: expect.objectContaining({
       operation: "friends",
       game: "invite",
       code: "123456ABCDEF",
     }),
   });
-  click("Join Grove");
+  click("Join");
   await screen.findByText("Load your Grove to join.");
   expect(invoke).toHaveBeenLastCalledWith("dispatch", {
     request: expect.objectContaining({
@@ -394,4 +462,189 @@ it("sends a room invite and passes an incoming friend's room to the game", async
       code,
     }),
   });
+  fireEvent.keyDown(screen.getByText("Join"), { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
+it.each(["Discover", "Library", "Downloads", "Settings"])(
+  "opens an uninstalled game from %s without starting installation",
+  async (page) => {
+    const trigger = await library("absent");
+    fireEvent.change(screen.getByLabelText("Search catalog"), {
+      target: { value: "no match" },
+    });
+    click(page);
+    fireEvent.click(trigger);
+    click("View game");
+    expect(screen.getByRole("heading", { name: "Dan’s Grove" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Install" })).toBeEnabled();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(invoke).not.toHaveBeenCalledWith("dispatch", {
+      request: expect.objectContaining({ command: "enqueue" }),
+    });
+    expect(invoke).not.toHaveBeenCalledWith("dispatch", {
+      request: expect.objectContaining({ operation: "join" }),
+    });
+    click("Back");
+    expect(screen.getByLabelText("Search catalog")).toHaveValue("no match");
+  },
+);
+
+it.each([
+  ["missing", /unavailable in the catalog/],
+  ["busy", /Wait for the download/],
+  ["offline", /Online play is unavailable/],
+] as const)(
+  "explains a %s game and lets players dismiss the invitation",
+  async (game, reason) => {
+    const trigger = await library(game);
+    fireEvent.click(trigger);
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(screen.queryByText("Join")).toBeNull();
+    expect(screen.queryByText("View game")).toBeNull();
+    click("Dismiss invitation from Mara");
+    await screen.findByText("No pending invitations.");
+    expect(trigger).toHaveAccessibleName("MG Connect Signed in");
+    expect(invoke).toHaveBeenCalledWith("dispatch", {
+      request: expect.objectContaining({
+        operation: "friends",
+        game: "dismiss",
+        code: "123456ABCDEF",
+      }),
+    });
+  },
+);
+
+it("keeps a single friends poller and discards late results after switching accounts", async () => {
+  vi.useFakeTimers();
+  try {
+    const first = {
+      ...roster,
+      hosting: false,
+      friends: [{ name: "Jun", state: "incoming", id: "112233445566" }],
+    };
+    let finish!: (result: typeof roster) => void;
+    vi.mocked(invoke)
+      .mockReset()
+      .mockResolvedValueOnce(first)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValue({ ...roster, name: "Alex", friends: [] });
+    const control = (email: string) => (
+      <AccountControl
+        account={{ status: "signedIn", email }}
+        opening={false}
+        refresh={vi.fn()}
+      />
+    );
+    const view = render(control("first@example.org"));
+    await act(async () => {});
+    expect(screen.getByText("New")).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(45000));
+    expect(invoke).toHaveBeenCalledTimes(2);
+    click("MG Connect Signed in · New");
+    expect(screen.getByText("Jun")).toBeVisible();
+    expect(screen.queryByText("Invite")).toBeNull();
+    view.rerender(control("next@example.org"));
+    await act(async () => finish(roster));
+    expect(screen.getByText("Alex")).toBeVisible();
+    expect(screen.queryByText("Jun")).toBeNull();
+    expect(screen.queryByText("Mara")).toBeNull();
+    expect(invoke).toHaveBeenCalledTimes(3);
+    await act(async () => vi.advanceTimersByTimeAsync(20000));
+    expect(invoke).toHaveBeenCalledTimes(4);
+    view.rerender(
+      <AccountControl
+        account={{ status: "signedOut" }}
+        opening={false}
+        refresh={vi.fn()}
+      />,
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(90000));
+    expect(invoke).toHaveBeenCalledTimes(4);
+    expect(screen.queryByText("Alex")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("manages friends and the profile without an installed game", async () => {
+  const trigger = await library("missing");
+  await act(async () => fireEvent.click(trigger));
+  const send = async (label: string, game: string, code: string) => {
+    await act(async () => click(label));
+    expect(invoke).toHaveBeenLastCalledWith("dispatch", {
+      request: expect.objectContaining({ operation: "friends", game, code }),
+    });
+  };
+  click("Add friend");
+  const input = screen.getByLabelText("Friend ID");
+  fireEvent.change(input, { target: { value: "bad id" } });
+  expect(screen.getByText("Send request")).toBeDisabled();
+  fireEvent.change(input, { target: { value: "123456ABCDEF" } });
+  await send("Send request", "add", "123456ABCDEF");
+  click("More options for Mara");
+  await send("Remove friend", "remove", "123456ABCDEF");
+  click("Manage profile");
+  fireEvent.change(screen.getByLabelText("Display name"), {
+    target: { value: "New_Pip" },
+  });
+  await send("Save name", "rename", "New_Pip");
+  expect(screen.getByText("Add friend")).toBeVisible();
+});
+
+it("cancels a pending invitation launch when leaving MG Connect", async () => {
+  const trigger = await library();
+  await act(async () => fireEvent.click(trigger));
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise(() => {}));
+  click("Join");
+  const { request } = vi.mocked(invoke).mock.lastCall![1] as {
+    request: { ticket: string };
+  };
+  expect(screen.getByText("Join")).toBeDisabled();
+  fireEvent.pointerDown(document.body);
+  expect(invoke).toHaveBeenLastCalledWith("dispatch", {
+    request: { action: "connect", operation: "cancel", ticket: request.ticket },
+  });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
+it("shows friend requests while the menu is closed and removes New after acceptance", async () => {
+  const incoming = {
+    ...roster,
+    hosting: false,
+    friends: [{ name: "Jun", state: "incoming", id: "112233445566" }],
+  };
+  vi.mocked(invoke).mockReset().mockResolvedValue(incoming);
+  render(
+    <AccountControl
+      account={{ status: "signedIn", email: "pip@example.org" }}
+      opening={false}
+      refresh={vi.fn()}
+    />,
+  );
+  await screen.findByText("New");
+  await act(async () => click("MG Connect Signed in · New"));
+  vi.mocked(invoke).mockResolvedValueOnce({
+    ...incoming,
+    friends: [{ ...incoming.friends[0], state: "friend" }],
+  });
+  await act(async () => click("Accept"));
+  expect(invoke).toHaveBeenLastCalledWith("dispatch", {
+    request: expect.objectContaining({
+      operation: "friends",
+      game: "accept",
+      code: "112233445566",
+    }),
+  });
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByText("New")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "MG Connect Signed in" }),
+  ).toHaveFocus();
 });

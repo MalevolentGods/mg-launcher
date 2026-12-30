@@ -238,7 +238,13 @@ export function ProductCard({
                 )}
               </div>
             </div>
-            <div className="card-copy">
+            <div
+              className={
+                detail && installed && !plugin
+                  ? "card-copy self-stretch"
+                  : "card-copy"
+              }
+            >
               <div className="eyebrow text-primary">
                 {plugin && "VST3 · "}
                 {p.details.genre}
@@ -302,6 +308,24 @@ export function ProductCard({
               {live.progress && (
                 <div className="card-buttons">{live.progress}</div>
               )}
+              {!flipped &&
+                installed &&
+                !operation &&
+                p.source === "games" &&
+                p.details.connect &&
+                p.actions.includes("launch") && (
+                  <fieldset disabled={!canPlay}>
+                    <Online
+                      ref={stopOnline}
+                      key={installed}
+                      game={p.details.id}
+                      signed={
+                        account?.status === "signedIn" ||
+                        account?.status === "saved"
+                      }
+                    />
+                  </fieldset>
+                )}
               <div className="card-buttons">
                 {installed && !plugin && (
                   <Button disabled={!canPlay} onClick={() => void playLocal()}>
@@ -342,24 +366,6 @@ export function ProductCard({
                     </Button>
                   )}
               </div>
-              {!flipped &&
-                installed &&
-                !operation &&
-                p.source === "games" &&
-                p.details.connect &&
-                p.actions.includes("launch") && (
-                  <fieldset disabled={!canPlay}>
-                    <Online
-                      ref={stopOnline}
-                      key={installed}
-                      game={p.details.id}
-                      signed={
-                        account?.status === "signedIn" ||
-                        account?.status === "saved"
-                      }
-                    />
-                  </fieldset>
-                )}
             </div>
           </div>
           {installed && (

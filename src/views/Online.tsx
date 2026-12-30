@@ -10,21 +10,11 @@ import {
 import { online } from "../bridge/live";
 import { Button } from "../components/ui/button";
 
-import { Friends } from "./Friends";
 type Launch = "host" | "join";
-export function Online({
-  game,
-  signed,
-  ref,
-}: {
-  game: string;
-  signed: boolean;
-  ref: React.Ref<() => void>;
-}) {
+export function useOnlineLaunch(game: string) {
   const current = useRef("");
   const [pending, setPending] = useState(false);
   const [message, report] = useState("");
-  const retryCode = useRef<string | undefined>(undefined);
   const [retry, setRetry] = useState<Launch>();
   function cancel() {
     const ticket = current.current;
@@ -38,7 +28,6 @@ export function Online({
     setRetry(undefined);
   }
   useEffect(() => cancel, []);
-  useImperativeHandle(ref, () => clear);
 
   async function run(op: Launch, code?: string) {
     clear();
@@ -65,7 +54,6 @@ export function Online({
     } catch (e) {
       if (current.current === id) {
         report(String(e));
-        retryCode.current = code;
         setRetry(op);
       }
     } finally {
@@ -75,6 +63,20 @@ export function Online({
       }
     }
   }
+  return { pending, message, retry, run, clear };
+}
+
+export function Online({
+  game,
+  signed,
+  ref,
+}: {
+  game: string;
+  signed: boolean;
+  ref: React.Ref<() => void>;
+}) {
+  const { pending, message, retry, run, clear } = useOnlineLaunch(game);
+  useImperativeHandle(ref, () => clear);
   return (
     <section aria-label="Optional online play" className="connect-actions">
       {pending ? (
@@ -102,14 +104,11 @@ export function Online({
           </Button>
         </div>
       )}
-      {signed && game === "dans-grove" && (
-        <Friends join={(code) => run("join", code)} />
-      )}
       {message && (
         <p role="status">
           {message}
           {retry && (retry === "join" || signed) && (
-            <button onClick={() => run(retry, retryCode.current)}>
+            <button onClick={() => run(retry)}>
               <RotateCcw size={13} />
               Retry
             </button>

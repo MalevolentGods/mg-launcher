@@ -31,6 +31,7 @@
 }
 .connect-trigger > svg {
   color: var(--muted);
+  margin-left: auto;
 }
 .connect-avatar {
   width: 28px;
@@ -45,9 +46,12 @@
   font-weight: 700;
   color: var(--color-primary);
 }
-.connect-trigger[data-state="signedIn"] .connect-avatar {
-  background: #343d26;
-  color: var(--color-primary);
+.connect-trigger:is(
+  [data-state="signedIn"],
+  [data-state="saved"],
+  [data-state="warning"]
+) {
+  min-width: 202px;
 }
 .connect-trigger[data-state="signedIn"] small {
   color: #83eac3;
@@ -265,27 +269,191 @@
   }
 }
 
+.connect-trigger[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.connect-new,
+.connect-trigger[data-state="signedIn"] .connect-avatar,
+.friend-avatar {
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  font-weight: 800;
+}
+.connect-new {
+  padding: 2px 6px;
+  border-radius: 7px;
+  font-size: 10px;
+}
 .mg-friends {
-  min-width: 0;
-  border: 1px solid #ffffff24;
-  padding: 10px;
-  border-radius: 10px;
-  max-height: min(50vh, 380px);
-  overflow-y: auto;
-  overflow-wrap: anywhere;
-}
-.mg-friends summary {
-  font-weight: 600;
-  padding: 4px 0;
-}
-.mg-friends section {
-  border-top: 1px solid #ffffff24;
+  width: 370px;
+  max-height: calc(100vh - var(--nav-height) - 12px);
   display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 20px 12px;
+  background: #1e2126;
+}
+.mg-friends > * {
+  flex-shrink: 0;
+}
+.mg-friends .friend-content {
+  flex-shrink: 1;
+  min-height: 96px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 2px 2px;
+}
+.friend-content > * {
+  flex-shrink: 0;
+}
+.friend-content .friend-list {
+  flex-shrink: 1;
+  min-height: 65px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+.mg-friends button {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-shrink: 0;
+  font-weight: 700;
+  font-size: 12px;
+  min-height: 32px;
+}
+.mg-friends button[data-slot] {
+  padding-inline: 14px;
+  height: 34px;
+}
+.mg-friends button:not([data-slot]) {
+  color: var(--color-primary);
+}
+.mg-friends button:is(.friend-icon, .friend-id),
+.friend-footer button:first-child {
+  color: var(--muted);
+}
+.mg-friends .friend-icon {
+  justify-content: center;
+  width: 26px;
+  border-radius: 6px;
+}
+.mg-friends button:not([data-slot]):hover {
+  color: white;
+  text-decoration: underline;
+}
+.mg-friends .friend-icon:hover {
+  background: #ffffff12;
+}
+.mg-friends :focus-visible {
+  outline-offset: 0;
+}
+.friend-row,
+.mg-friends h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mg-friends h2 {
+  font-weight: 800;
+  font-size: 17px;
+  letter-spacing: -0.025em;
+}
+.mg-friends h2 span {
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  color: var(--color-primary);
+  background: #38412a;
+}
+.friend-account {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.friend-heading,
+.friend-footer {
+  justify-content: space-between;
+  padding-top: 8px;
+}
+.friend-footer {
+  border-top: 1px solid var(--line);
+}
+.friend-invitation {
+  padding: 15px 10px 15px 14px;
+  background: #282f28;
+  border: 1px solid #465540;
+  border-radius: 11px;
+}
+.friend-invitation p {
+  margin-top: 8px;
+}
+.friend-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+}
+.friend-label small,
+.friend-label .friend-id {
+  display: block;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  font-size: 11px;
+}
+.friend-label button.friend-id {
+  display: flex;
+  min-height: 20px;
+  font-weight: 500;
+  user-select: text;
+}
+.friend-account strong {
+  font-size: 16px;
+}
+.friend-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+.friend-account .friend-avatar {
+  width: 40px;
+  height: 40px;
+}
+.friend-list .friend-row {
+  min-height: 60px;
+  padding: 8px 4px 8px 0;
+  border-bottom: 1px solid #ffffff12;
+}
+.friend-invitation .friend-avatar,
+.friend-list .friend-avatar {
+  background: #c0aff8;
+}
+.friend-list .friend-row:nth-child(3n + 1) .friend-avatar {
+  background: #9edce2;
+}
+.friend-list .friend-row:nth-child(3n + 2) .friend-avatar {
+  background: #ffc887;
+}
+.mg-friends form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.mg-friends label {
+  grid-column: 1 / -1;
+  font-weight: 700;
 }
 .mg-friends input {
-  margin: 8px 0;
-  border-radius: 6px;
+  display: block;
+  margin-top: 5px;
+  width: 100%;
+  font-weight: 500;
+  padding: 10px;
+  background: var(--color-background);
+  border: 1px solid #41464d;
+  border-radius: 8px;
 }
