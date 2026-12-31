@@ -11,6 +11,7 @@ import {
 import { online } from "../bridge/live";
 import type { Account } from "../bridge/models";
 import { Button } from "../components/ui/button";
+import { Friends, useFriends, type Invitation } from "./Friends";
 import "./connect.css";
 
 const labels = {
@@ -25,10 +26,12 @@ const labels = {
 
 export function AccountControl({
   account,
+  invitation = { reason: "Dan’s Grove is unavailable in the catalog." },
   opening,
   refresh,
 }: {
   account?: Account;
+  invitation?: Invitation;
   opening: boolean;
   refresh: () => Promise<void>;
 }) {
@@ -41,6 +44,14 @@ export function AccountControl({
   const loading = status === "unconfigured" && opening;
   const form = status === "signedOut" || status === "expired";
   const expires = account?.expiresAt;
+  const session =
+    status === "signedIn" || status === "saved"
+      ? JSON.stringify([account?.email, expires])
+      : undefined;
+  const friends = useFriends(session, panel === "menu");
+  const hasNew =
+    session &&
+    friends.list?.friends.some((f) => f.invite || f.state === "incoming");
   const checking = useRef(false);
   async function check() {
     if (checking.current) return;
@@ -80,8 +91,16 @@ export function AccountControl({
     function outside(event: PointerEvent) {
       if (!box.current?.contains(event.target as Node)) show(undefined);
     }
+    function escape(event: KeyboardEvent) {
+      // A completed request can remove the focused button from the menu.
+      if (event.key === "Escape") close();
+    }
     document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
   }, [panel]);
   function close() {
     show(undefined);
@@ -91,6 +110,7 @@ export function AccountControl({
     fail("");
     try {
       await online("logout", crypto.randomUUID());
+      friends.clear();
       close();
     } catch {
       fail("Couldn’t sign out. Please retry.");
@@ -100,13 +120,21 @@ export function AccountControl({
     loading || (waiting && status === "unavailable") ? "checking" : status;
   const label =
     state === "signedIn" && account?.warning ? "This run only" : labels[state];
+  const accountInfo = (
+    <>
+      {account?.email && <p>{account.email}</p>}
+      {expires && (
+        <p>
+          {account?.legacy ? "12-hour session · " : ""}Expires{" "}
+          {new Date(expires).toLocaleString()}
+        </p>
+      )}
+    </>
+  );
   return (
     <div
       className="connect"
       ref={box}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && panel === "menu") close();
-      }}
       onBlur={(e) => {
         if (
           panel === "menu" &&
@@ -118,7 +146,7 @@ export function AccountControl({
     >
       <button
         className="connect-trigger"
-        aria-label={"MG Connect " + label}
+        aria-label={"MG Connect " + label + (hasNew ? " · New" : "")}
         ref={trigger}
         data-state={account?.warning ? "warning" : state}
         aria-expanded={!!panel}
@@ -130,21 +158,39 @@ export function AccountControl({
         }}
       >
         <span className="connect-avatar">
-          <UserRound size={16} />
+          {session && friends.list?.name ? (
+            friends.list.name.slice(0, 1).toUpperCase()
+          ) : (
+            <UserRound size={16} />
+          )}
         </span>
         <span>
           MG Connect<small aria-live="polite">{label}</small>
         </span>
+        {hasNew && !panel && <span className="connect-new">New</span>}
         <ChevronDown size={14} />
       </button>
       {panel === "menu" && (
         <div
-          className="connect-menu"
+          className={session ? "connect-menu mg-friends" : "connect-menu"}
           role="group"
           aria-label="MG Connect account"
         >
-          <strong>MG Connect</strong>
-          {account?.email && <p>{account.email}</p>}
+          {session ? (
+            <Friends
+              key={session}
+              friends={friends}
+              invitation={invitation}
+              close={close}
+              signOut={signOut}
+              accountInfo={accountInfo}
+            />
+          ) : (
+            <>
+              <strong>MG Connect</strong>
+              {accountInfo}
+            </>
+          )}
           {state === "checking" && <p role="status">Checking MG Connect…</p>}
           {state === "unconfigured" && (
             <p>Refresh the games catalog to connect.</p>
@@ -156,12 +202,6 @@ export function AccountControl({
             </p>
           )}
           {status === "saved" && <p>Hosting will confirm this session.</p>}
-          {expires && (
-            <p>
-              {account?.legacy ? "12-hour session · " : ""}Expires{" "}
-              {new Date(expires).toLocaleString()}
-            </p>
-          )}
           {(failure || account?.warning) && (
             <p role="alert">{failure || account?.warning}</p>
           )}
@@ -171,7 +211,7 @@ export function AccountControl({
               Refresh catalog
             </Button>
           )}
-          {(state === "unavailable" || failure) && (
+          {(state === "unavailable" || (failure && !session)) && (
             <Button variant="outline" disabled={waiting} onClick={check}>
               <RefreshCw size={15} />
               Retry
@@ -180,12 +220,14 @@ export function AccountControl({
           {form && (
             <Button onClick={() => show("login")}>{labels[status]}</Button>
           )}
-          {status !== "unconfigured" && (!form || account?.warning) && (
-            <Button variant="outline" onClick={signOut}>
-              <LogOut size={15} />
-              Sign out
-            </Button>
-          )}
+          {!session &&
+            status !== "unconfigured" &&
+            (!form || account?.warning) && (
+              <Button variant="outline" onClick={signOut}>
+                <LogOut size={15} />
+                Sign out
+              </Button>
+            )}
         </div>
       )}
       {panel === "login" && form && (
@@ -240,7 +282,9 @@ function Login({ expired, close }: { expired: boolean; close: () => void }) {
         !/[0-9]/.test(password) ||
         !/[\p{P}\p{S}]/u.test(password))
     ) {
-      report("Use 8 to 256 characters, including a number and a special character.");
+      report(
+        "Use 8 to 256 characters, including a number and a special character.",
+      );
       return;
     }
     const id = (current.current = crypto.randomUUID());
@@ -353,7 +397,8 @@ function Login({ expired, close }: { expired: boolean; close: () => void }) {
             </label>
             {sent && (
               <small id="password-help">
-                8+ characters with a number and a special character (e.g. ! or #).
+                8+ characters with a number and a special character (e.g. ! or
+                #).
               </small>
             )}
             <div className="connect-options">

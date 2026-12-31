@@ -14,7 +14,11 @@ Choose the version, select **Install** and review the unsigned build warning. On
 
 Choose **MG Connect** in the top bar to sign in, create an account or reset your password. You can do this before installing a game. If the launcher has no verified games catalog yet, choose **Refresh catalog**.
 
-**Keep me signed in** is selected by default. Open MG Connect to see when the session expires or to sign out. On the original service, sign-in lasts up to 12 hours and can end earlier if the service restarts. **Session saved** means the launcher will confirm it when you host. On the updated service, a new remembered sign-in lasts up to 30 days and the launcher checks it in the background at startup. Reopening the launcher never extends either deadline. Uncheck the box on a shared computer.
+**Keep me signed in** is selected by default. Open **MG Connect** to sign out. Choose **Manage profile** to see when the session expires or change your display name. On the original service, sign-in lasts up to 12 hours and can end earlier if the service restarts. **Session saved** means the launcher will confirm it when you host. On the updated service, a new remembered sign-in lasts up to 30 days and the launcher checks it in the background at startup. Reopening the launcher never extends either deadline. Uncheck the box on a shared computer.
+
+Open **MG Connect** from any page to copy your friend ID, add a friend by ID or respond to requests. **New** means a friend request or game invitation is waiting. To remove a friend, choose **…** beside their name and select **Remove friend**.
+
+For a **Dan’s Grove** invitation, choose **Join** and load your Grove. If the game isn’t installed, **View game** opens its page so you can review the installation. If you’re already hosting a Grove, open **MG Connect** and choose **Invite** beside a friend.
 
 On a compatible installation of **Dan’s Grove**, choose **Host online** after signing in, then open Party with **P** to host and copy your invite. To join, choose **Play online** when signed in or **Join by invite** as a guest and enter the code in Party. **Play** always starts a local game.
 

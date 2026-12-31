@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { AccountControl } from "./views/AccountControl";
+import type { Invitation } from "./views/Friends";
 import { ProductCard } from "./views/ProductCard";
 import { LiveBatch } from "./views/LiveActions";
 import { Downloads } from "./views/Downloads";
@@ -174,6 +175,34 @@ export function App() {
         op.productId === id && !["complete", "cancelled"].includes(op.phase),
     );
   const detail = catalog?.products.find((p) => p.id === nav.id);
+  // Friend invitations currently carry a Dan's Grove room code, not a product ID.
+  const grove = catalog?.products.find((p) => p.id === "games:dans-grove");
+  function invitation(): Invitation {
+    if (grove?.source !== "games")
+      return { reason: "Dan’s Grove is unavailable in the catalog." };
+    const operation = pending(grove.id);
+    if (operation)
+      return {
+        reason:
+          operation.phase === "failed" || operation.phase === "paused"
+            ? "Check Downloads to resolve the interrupted transfer."
+            : "Wait for the download or update to finish.",
+      };
+    if (!grove.installed) {
+      return {
+        viewGame: () => {
+          if (nav.page === "Downloads" || nav.page === "Settings")
+            nav.navigate("Discover");
+          nav.open(grove.id);
+        },
+      };
+    }
+    if (busy || updating)
+      return { reason: "The launcher is busy. Try again shortly." };
+    if (!grove.details.connect || !grove.actions.includes("launch"))
+      return { reason: "Online play is unavailable for this installation." };
+    return { join: true };
+  }
 
   const library = nav.page === "Library";
   const page =
@@ -204,6 +233,7 @@ export function App() {
       account={
         <AccountControl
           account={catalog?.account}
+          invitation={invitation()}
           opening={(!catalog && !error) || busy === "Checking games…"}
           refresh={refresh}
         />
