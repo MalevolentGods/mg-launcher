@@ -340,15 +340,16 @@ export function ReleaseReview({
         </>
       ) : uninstall ? (
         <p>
-          Remove the installed game files from this library. Saves outside the
-          game folder will stay on this device.
+          {p.category === "application"
+            ? "Remove the installed application files from this library. Documents outside the installation folder will stay on this device."
+            : "Remove the installed game files from this library. Saves outside the game folder will stay on this device."}
         </p>
       ) : (
         build && (
           <>
             <p className="text-amber-200 flex gap-2 items-center">
               <TriangleAlert size={18} />
-              Unsigned {build.beta ? "prerelease" : "game"}
+              Unsigned {build.beta ? "prerelease" : p.category}
             </p>
             <p>
               The catalog verifies the download. The operating system may warn
@@ -356,8 +357,9 @@ export function ReleaseReview({
             </p>
             {p.installed && (
               <p>
-                Back up your saves before switching versions. They may be
-                incompatible.
+                Back up your{" "}
+                {p.category === "application" ? "projects" : "saves"} before
+                switching versions. They may be incompatible.
               </p>
             )}
           </>

@@ -545,3 +545,18 @@ current plan has 131 tasks. Reconcile the expected ID range when revising it.
 Approval rows require an explicit Approved status and separate supporting
 records. The best automatic outcome is REVIEW REQUIRED. File presence
 does not verify signatures, identity, revision agreement or test outcomes.
+
+## Publishing standalone applications
+
+Register the product in the separate mg-catalog repository in `games.json` with
+`"category": "application"`. Supply the usual portable product fields
+(`repo`, `number`, `name`, `exe`, `genre` and `description`). Use a short
+descriptor such as "Audio editor" for `genre`. Omit `connect`. Package and sign
+the portable macOS app or Windows executable directory using the same release
+workflow as games. Keep user documents outside the managed installation.
+
+The publisher includes the category in the signed `preview.json` games array.
+Games and applications share product IDs, so choose a unique, stable ID across
+both categories. Internally both use the `games:` prefix for receipts, queue
+operations and preferences. The launcher treats missing categories as `game`.
+Older launchers display applications as games. Plugins use their own feed.

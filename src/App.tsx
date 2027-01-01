@@ -19,11 +19,18 @@ import {
 import type { CatalogSnapshot } from "./bridge/models";
 import "./preview.css";
 
+const productTypes = [
+  ["all", "All"],
+  ["game", "Games"],
+  ["application", "Applications"],
+  ["plugin", "Plugins"],
+] as const;
+
 export function App() {
   const nav = useNavigation();
   const [connection, reconnect] = useState(0);
   const [catalog, replace] = useState<CatalogSnapshot>();
-  const [filter, filterBy] = useState("All");
+  const [filter, filterBy] = useState<(typeof productTypes)[number][0]>("all");
   const [scope, limit] = useState("All products");
   const [query, search] = useState("");
   const [busy, working] = useState("Opening library…");
@@ -86,7 +93,7 @@ export function App() {
       reconnect((n) => n + 1);
       return;
     }
-    await run({ action: "refresh" }, "Checking games…");
+    await run({ action: "refresh" }, "Checking games and applications…");
     await run({ action: "pluginRefresh" }, "Checking plugins…");
   }
   useEffect(() => {
@@ -117,7 +124,7 @@ export function App() {
       )
         return defer(source, 1000);
       if (source === "games")
-        await run({ action: "refresh" }, "Checking games…");
+        await run({ action: "refresh" }, "Checking games and applications…");
       else await run({ action: "pluginRefresh" }, "Checking plugins…");
     }
     let stop: (() => void) | undefined;
@@ -178,7 +185,7 @@ export function App() {
   // Friend invitations currently carry a Dan's Grove room code, not a product ID.
   const grove = catalog?.products.find((p) => p.id === "games:dans-grove");
   function invitation(): Invitation {
-    if (grove?.source !== "games")
+    if (grove?.source !== "games" || grove.category === "application")
       return { reason: "Dan’s Grove is unavailable in the catalog." };
     const operation = pending(grove.id);
     if (operation)
@@ -224,8 +231,7 @@ export function App() {
     page?.products.filter((p) =>
       detail
         ? detail.id === p.id
-        : (filter === "All" || filter.toLowerCase() === p.source) &&
-          visible(p.name),
+        : (filter === "all" || filter === p.category) && visible(p.name),
     ) ?? [];
   return (
     <Shell
@@ -234,7 +240,9 @@ export function App() {
         <AccountControl
           account={catalog?.account}
           invitation={invitation()}
-          opening={(!catalog && !error) || busy === "Checking games…"}
+          opening={
+            (!catalog && !error) || busy === "Checking games and applications…"
+          }
           refresh={refresh}
         />
       }
@@ -315,10 +323,14 @@ export function App() {
           <section className="setting">
             <div>
               <h2>Catalog</h2>
-              <p>Games and plugins are verified independently.</p>
+              <p>
+                Games and applications share a signed catalog. Plugins are
+                verified separately.
+              </p>
               {catalog?.feeds.map((f) => (
                 <p key={f.source}>
-                  {f.source === "games" ? "Games" : "Plugins"} · {f.status}
+                  {f.source === "games" ? "Games and applications" : "Plugins"}{" "}
+                  · {f.status}
                   {f.sequence && f.sequence !== "0"
                     ? " · Revision " + f.sequence
                     : ""}
@@ -347,16 +359,16 @@ export function App() {
         <div
           role="group"
           aria-label="Product type"
-          className="preview-filters mb-5 flex gap-2"
+          className="preview-filters mb-5 flex flex-wrap gap-2"
         >
-          {["All", "Games", "Plugins"].map((f) => (
+          {productTypes.map(([f, label]) => (
             <Button
               key={f}
               aria-pressed={filter === f}
               variant={filter === f ? "default" : "outline"}
               onClick={() => filterBy(f)}
             >
-              {f}
+              {label}
             </Button>
           ))}
           {catalog && (
@@ -386,7 +398,7 @@ export function App() {
 
       {!busy && !shown.length && (
         <p>
-          {query || scope !== "All products" || filter !== "All"
+          {query || scope !== "All products" || filter !== "all"
             ? "No matching products."
             : library
               ? "Install a product from Discover to see it here."

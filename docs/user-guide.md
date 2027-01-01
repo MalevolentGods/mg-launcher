@@ -6,9 +6,11 @@ On macOS, extract the ZIP and put **MG Launcher Preview.app** in Applications. K
 
 ## Find and install products
 
-Use **Discover** to browse games and VST3 plugins. Select a title for details. Search and filters work together. **Favorite** saves a title for later. **Library** lists installed products. To see uninstalled favorites, use Discover.
+Use **Discover** to browse games, standalone applications and VST3 plugins. Select a title for details. Search and filters work together. **Favorite** saves a title for later. **Library** lists installed products. To see uninstalled favorites, use Discover.
 
 Choose the version, select **Install** and review the unsigned build warning. Only accept software you trust. Prereleases require a separate opt-in per product. A gray card explains when a product has no compatible release. If a refresh fails, the last verified catalog stays available. Check **Settings** for the status of each catalog.
+
+Select **Applications** in Discover or Library to find standalone software. Choose **Launch** to open an installed application. Applications share the games catalog and use the same download, verification, repair and update controls. MG Connect multiplayer controls only appear on eligible games.
 
 ## MG Connect and online play
 
@@ -30,17 +32,17 @@ If a check fails, open MG Connect and choose **Retry**. You can still play local
 
 **Downloads** shows progress, queued work and recent results. Two transfers can run at once. Pause or cancel a transfer, resume it later, or retry a failed item. Verification and replacement must finish before another change. If approval expires or the release changes, cancel the old job and review the build again.
 
-Close the game or plugin host before changing installed files. Use **Show folder** to inspect the installation and **Verify** to check it. When a local package is available, **Repair** can restore missing files. Changed or extra files block repair. Preserve personal files before resolving a conflict. If recovery pauses, close any application using the files and choose **Retry recovery** in Downloads, even if the product has disappeared from the catalog.
+Close the game, application or plugin host before changing installed files. Use **Show folder** to inspect the installation and **Verify** to check it. When a local package is available, **Repair** can restore missing files. Changed or extra files block repair. Preserve personal files before resolving a conflict. If recovery pauses, close any application using the files and choose **Retry recovery** in Downloads, even if the product has disappeared from the catalog.
 
-If an update or uninstall reports an unexpected game folder, move the folder shown in the message outside the installation and retry. You can still play a verified game if the extra folder is empty.
+If an update or uninstall reports an unexpected installation folder, move the folder shown in the message outside the installation and retry. You can still launch a verified game or application if the extra folder is empty.
 
 ## Updates and rollback
 
-Back up saves, projects and presets before changing versions. Older builds may not read newer data. Select an older published release for an online rollback. **Restore … offline** uses a retained local backup and can work after a release disappears. If the installed game is damaged, offline restore keeps the old files in a separate recovery folder and shows its path. Older installations may have no saved archive. Play and uninstall remain available for verified installed games.
+Back up saves, projects and presets before changing versions. Older builds may not read newer data. Select an older published release for an online rollback. **Restore … offline** uses a retained local backup and can work after a release disappears. If the installed game or application is damaged, offline restore keeps the old files in a separate recovery folder and shows its path. Older installations may have no saved archive. You can still launch or uninstall verified games and applications.
 
 **Update all** includes eligible stable updates across filters. Review each selection and check individual results in Downloads. **Skip** excludes that build from batch and automatic updates. Choose **Allow** to include it again.
 
-To keep a game current, select **Automatically update stable releases** on its card or in Settings. If an automatic update is deferred, check the message on the game card. Rolling back or restoring a game selects **Pin installed version**. Clear that setting when you're ready to update again.
+To keep a game or application current, select **Automatically update stable releases** on its card or in Settings. If an automatic update is deferred, check the message on the product card. Rolling back or restoring a game or application selects **Pin installed version**. Clear that setting when you're ready to update again.
 
 ## VST3 plugins
 

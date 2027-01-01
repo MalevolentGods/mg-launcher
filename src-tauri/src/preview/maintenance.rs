@@ -328,7 +328,7 @@ impl Library {
                     .prepare("SELECT 1 FROM mg_game_cleanup WHERE operation=?")?
                     .exists([&op])?
             {
-                db.execute("UPDATE mg_operations SET guidance='Retry recovery after closing the game.' WHERE id=?",[&op])?;
+                db.execute("UPDATE mg_operations SET guidance='Retry recovery after closing the program.' WHERE id=?",[&op])?;
             } else {
                 db.execute(
                     "UPDATE mg_operations SET phase='cancelled' WHERE id=? AND phase='prepared'",
@@ -349,7 +349,7 @@ fn game_work(
     action: &Action,
     digest: &str,
 ) -> Result<(String, Work)> {
-    let active = installed(db, id)?.ok_or("Game not installed")?;
+    let active = installed(db, id)?.ok_or("Product not installed")?;
     let product = format!("games:{id}");
     let root = root.to_owned();
     if matches!(action, Action::Restore) {
@@ -422,13 +422,13 @@ pub(super) fn game_idle(root: &Path, b: &Build) -> Result<()> {
         .join(&b.archive_sha256)
         .join(&b.root_name)
         .join(b.entry.as_ref().ok_or("Missing entry")?);
-    platform::launch::ensure_idle(&[exe]).map_err(|_| "Close the running game first".into())
+    platform::launch::ensure_idle(&[exe]).map_err(|_| "Close the running program first".into())
 }
 fn check_architecture(bundle: &Path, b: &Build) -> Result<()> {
     if !platform::trust::architecture(&fs::read(
         bundle.join(b.entry.as_ref().ok_or("Missing entry")?),
     )?) {
-        return Err("Incompatible game executable".into());
+        return Err("Incompatible executable".into());
     }
     Ok(())
 }

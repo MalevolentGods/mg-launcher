@@ -25,8 +25,18 @@ struct Catalog {
     sequence: u64,
     games: Vec<Game>,
 }
+// Both portable categories share the signed games feed and stable storage IDs.
+#[derive(Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum PortableCategory {
+    #[default]
+    Game,
+    Application,
+}
 #[derive(Deserialize)]
 struct Game {
+    #[serde(default)]
+    category: PortableCategory,
     #[serde(default)]
     connect: Value,
     id: String,
@@ -95,7 +105,10 @@ fn parse_catalog(payload: &[u8]) -> Result<Catalog> {
             || g.repo.split('/').count() != 2
             || !catalog::build::relative(&g.repo)
         {
-            return Err("Invalid game".into());
+            return Err("Invalid portable product".into());
+        }
+        if matches!(g.category, PortableCategory::Application) {
+            g.connect = Value::Null;
         }
         g.versions.append(&mut g.platform_versions);
         let mut versions = std::collections::HashSet::new();
@@ -103,7 +116,7 @@ fn parse_catalog(payload: &[u8]) -> Result<Catalog> {
             let v = r.version()?;
             r.beta |= !v.pre.is_empty();
             if !versions.insert(v) {
-                return Err("Duplicate game version".into());
+                return Err("Duplicate release version".into());
             }
             check_targets(r.builds.iter().map(|b| b.target))?;
             for b in &r.builds {
@@ -125,7 +138,7 @@ impl Catalog {
             .games
             .iter()
             .find(|g| g.id == id)
-            .ok_or("Unknown game")?)
+            .ok_or("Unknown portable product")?)
     }
 }
 impl Game {
@@ -266,7 +279,7 @@ impl Library {
                 db.execute("REPLACE INTO opts VALUES (?,?)", params![id, enabled])?;
             }
             Request::Play { id } => {
-                let b = installed(db, &id)?.ok_or("Install the game first")?;
+                let b = installed(db, &id)?.ok_or("Install the product first")?;
                 let bundle = self.check(&b)?;
                 let mut child = platform::launch::launch(&bundle, b.entry.as_ref().unwrap())?;
                 std::thread::spawn(move || {
@@ -275,7 +288,7 @@ impl Library {
             }
             Request::Uninstall { id, tag } => {
                 self.recover_game(db, &id)?;
-                let b = installed(db, &id)?.ok_or("No installed game")?;
+                let b = installed(db, &id)?.ok_or("Product not installed")?;
                 if current(db, &id)?.as_deref() != Some(&tag) {
                     return Err("Installed version changed".into());
                 }
@@ -327,7 +340,7 @@ impl Library {
                 versions.push(json!({"tag":r.tag,"beta":r.beta,"digest":b.archive_sha256,"size":b.archive_bytes,"disk":b.unpacked_bytes}));
             }
             games.push(
-                json!({"id":g.id,"title":g.name,"description":g.description,"genre":g.genre,
+                json!({"id":g.id,"category":g.category,"title":g.name,"description":g.description,"genre":g.genre,
        "connect":connect::configured(&g.id, &g.connect, online.as_deref()) && connect::eligible(&g.id,current(db,&g.id)?.as_deref()),
        "os":OS_NAME,"policy":games::policy(db,&g.id)?,"installed":current(db,&g.id)?,"enabled":enabled(db,&g.id)?,"versions":versions}),
             );
@@ -344,7 +357,7 @@ impl Library {
         let (_, tree) = Self::check_game_at(root.join(&b.archive_sha256), b)?;
         if let Some(path) = tree.extra {
             return Err(format!(
-                "Unexpected game folder at {}. Move it outside the installation and retry.",
+                "Unexpected installation folder at {}. Move it outside the installation and retry.",
                 path.display()
             )
             .into());
@@ -355,7 +368,7 @@ impl Library {
         let bundle = dir.join(&b.root_name);
         let exe = bundle.join(b.entry.as_ref().unwrap());
         platform::launch::ensure_idle(&[exe.canonicalize()?])
-            .map_err(|_| "Close the running game first")?;
+            .map_err(|_| "Close the running program first")?;
         let raw = fs::read(dir.join("inventory.json"))?;
         if catalog::sha(&raw) != b.inventory_sha256 || dir.canonicalize()? != dir {
             return Err("Invalid installed inventory".into());
@@ -404,7 +417,7 @@ impl Library {
                     || expected.remove(&path) != Some(hash(&mut File::open(&path)?)?)
                 {
                     return Err(format!(
-                        "Changed or additional game file at {}. Back it up before continuing.",
+                        "Changed or additional installed file at {}. Back it up before continuing.",
                         path.display()
                     )
                     .into());
@@ -414,7 +427,7 @@ impl Library {
             }
         }
         if !partial && !expected.is_empty() {
-            return Err("Missing game files".into());
+            return Err("Missing installed files".into());
         }
         Ok(tree)
     }
@@ -451,7 +464,7 @@ fn check_replacement(db: &Connection, id: &str) -> Result<()> {
         )?
         .exists([format!("games:{id}")])?
     {
-        return Err("Game replacement pending. Reopen the launcher to recover.".into());
+        return Err("Replacement pending. Reopen the launcher to recover.".into());
     }
     Ok(())
 }
@@ -978,6 +991,41 @@ mod tests {
             "entry":if mac {"Contents/MacOS/Pilot"} else {"Pilot.exe"},
             "archiveBytes":1,"unpackedBytes":1,"fileCount":1,"archiveSha256":digest,
             "inventorySha256":digest,"parts":[{"index":0,"assetName":"build.zip","bytes":1,"sha256":digest}]})
+    }
+
+    #[test]
+    fn application_uses_portable_actions_without_connect() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let lib = Library::new(root.path().into())?;
+        let db = lib.db.blocking_lock();
+        let mut app = json!({"id":"studio","category":"application","repo":"team/studio",
+            "name":"Studio","description":"","genre":"Audio","connect":"https://example.org",
+            "versions":[{"tag":"v1.0.0","beta":false,"builds":[portable(NATIVE)]}]});
+        let parse =
+            |row: &Value| parse_catalog(&serde_json::to_vec(&json!({"sequence":1,"games":[row]}))?);
+        let catalog = parse(&app)?;
+        assert!(catalog.game("studio")?.connect.is_null());
+        let snapshot = lib.describe(&db, catalog)?;
+        let view = crate::catalog_view::live(1, Ok(snapshot), Err("offline".into()));
+        let row = &serde_json::to_value(view)?["products"][0];
+        assert_eq!(row["category"], "application");
+        assert_eq!(row["id"], "games:studio");
+        assert_eq!(row["releases"][0]["action"], "install");
+        db.execute("INSERT INTO installed VALUES ('studio', 'v1.0.0', X'')", [])?;
+        let snapshot = lib.describe(&db, parse(&app)?)?;
+        let view = crate::catalog_view::live(2, Ok(snapshot), Err("offline".into()));
+        let installed = &serde_json::to_value(view)?["products"][0];
+        for action in ["launch", "automatic", "pin", "uninstall"] {
+            assert!(
+                installed["actions"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(action))
+            );
+        }
+        app["category"] = json!("plugin");
+        assert!(parse(&app).is_err());
+        Ok(())
     }
 
     #[test]

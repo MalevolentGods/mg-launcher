@@ -82,7 +82,7 @@ impl Selection {
                 .prepare("SELECT 1 FROM mg_game_cleanup WHERE product=?")?
                 .exists([id])?
         {
-            return Err("Check the game folder or finish recovery first.".into());
+            return Err("Check the installation folder or finish recovery first.".into());
         }
         Ok(Plan {
             name: game.name.clone(),
@@ -181,16 +181,16 @@ pub(super) fn collect(db: &Connection, root: &Path) -> Result<()> {
     Ok(())
 }
 pub(super) fn restart(db: &Connection, root: &Path) -> Result<()> {
-    db.execute("UPDATE mg_operations SET guidance='Retry interrupted game recovery.' WHERE phase='prepared' AND id IN (SELECT operation FROM mg_game_cleanup)",[])?;
+    db.execute("UPDATE mg_operations SET guidance='Retry interrupted installation recovery.' WHERE phase='prepared' AND id IN (SELECT operation FROM mg_game_cleanup)",[])?;
     // Interrupted additive maintenance can be repeated. Keep publication
-    // journals intact for game recovery.
+    // journals intact for installation recovery.
     db.execute(
         "UPDATE mg_operations SET phase='cancelled' WHERE phase='prepared' AND guidance IS NULL
         AND action IN ('repair','verify','restore') AND id NOT IN (SELECT operation FROM mg_jobs)
         AND id NOT IN (SELECT operation FROM mg_game_cleanup)",
         [],
     )?;
-    db.execute("UPDATE mg_operations SET guidance='Recovery pending. Reopen the launcher after closing the game or plugin host.'
+    db.execute("UPDATE mg_operations SET guidance='Recovery pending. Reopen the launcher after closing the program or plugin host.'
         WHERE phase='prepared' AND id IN (SELECT operation FROM mg_jobs WHERE state='replacing')",[])?;
     db.execute(
         "UPDATE mg_jobs SET state='paused' WHERE state IN ('queued','downloading','verifying')
@@ -482,7 +482,7 @@ impl Library {
                     if !platform::trust::architecture(&fs::read(
                         stage.path().join(&b.root_name).join(entry),
                     )?) {
-                        return Err("Incompatible game binary".into());
+                        return Err("Incompatible binary".into());
                     }
                     save_inventory(&mut file, stage.path())?;
                     if let Some(old) = prior {

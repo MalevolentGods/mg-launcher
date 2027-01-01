@@ -79,7 +79,7 @@ export function LauncherUpdates({
             </h2>
             <p className="mt-1 text-sm whitespace-pre-line">{next.notes}</p>
             <p className="text-xs text-zinc-400 mt-2">
-              The launcher will restart. Installed games and settings stay in
+              The launcher will restart. Installed products and settings stay in
               place. Resume paused transfers in Downloads after restart.
             </p>
           </div>

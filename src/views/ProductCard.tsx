@@ -1,9 +1,11 @@
+import { ApplicationArtwork } from "./ApplicationArtwork";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronRight,
   Download,
   Play,
+  AppWindow,
   Settings,
   Trash2,
 } from "lucide-react";
@@ -133,6 +135,7 @@ export function ProductCard({
     downloads,
   });
   const block = busy || live.running;
+  const application = p.category === "application";
   const plugin = p.source === "plugins" ? p.details : null;
   const installed = p.installed;
   const flipped = !!installed && face !== "front";
@@ -220,6 +223,8 @@ export function ProductCard({
             <div className="card-art">
               {plugin ? (
                 <PluginArtwork id={plugin.id} />
+              ) : application ? (
+                <ApplicationArtwork />
               ) : (
                 <GameArtwork id={p.details.id} />
               )}
@@ -247,6 +252,8 @@ export function ProductCard({
             >
               <div className="eyebrow text-primary">
                 {plugin && "VST3 · "}
+                {application &&
+                  (p.details.genre ? "Application · " : "Application")}
                 {p.details.genre}
               </div>
               {detail ? (
@@ -312,6 +319,7 @@ export function ProductCard({
                 installed &&
                 !operation &&
                 p.source === "games" &&
+                !application &&
                 p.details.connect &&
                 p.actions.includes("launch") && (
                   <fieldset disabled={!canPlay}>
@@ -329,8 +337,8 @@ export function ProductCard({
               <div className="card-buttons">
                 {installed && !plugin && (
                   <Button disabled={!canPlay} onClick={() => void playLocal()}>
-                    <Play size={16} />
-                    Play
+                    {application ? <AppWindow size={16} /> : <Play size={16} />}
+                    {application ? "Launch" : "Play"}
                   </Button>
                 )}
                 {update && update.digest !== p.declined && !operation && (

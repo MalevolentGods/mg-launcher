@@ -43,9 +43,6 @@
   .preview-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .preview-filters {
-    flex-wrap: wrap;
-  }
   .catalog-search {
     width: 100%;
   }

@@ -33,7 +33,7 @@ pub(super) fn set_policy(
     enabled: bool,
 ) -> Result<()> {
     let tx = db.unchecked_transaction()?;
-    installed(&tx, id)?.ok_or("Install the game first")?;
+    installed(&tx, id)?.ok_or("Install the product first")?;
     let mut p = policy(&tx, id)?;
     match setting {
         GameSetting::Auto => p.auto = enabled,
@@ -190,7 +190,7 @@ impl Library {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             _ => {
                 return Err(
-                    "Destination occupied. Preserve the existing game folder before retrying."
+                    "Destination occupied. Preserve the existing installation folder before retrying."
                         .into(),
                 );
             }
@@ -244,7 +244,7 @@ impl Library {
                     Ok(m) if m.is_dir() && !m.is_symlink() => {
                         record_outgoing(&tx, &self.root, id, op, old)?
                     }
-                    _ => return Err("Unexpected outgoing game path".into()),
+                    _ => return Err("Unexpected outgoing installation path".into()),
                 }
             }
             tx.execute(
@@ -407,7 +407,7 @@ impl Library {
         let mut q = db.prepare("SELECT id FROM installed")?;
         for row in q.query_map([], |r| r.get::<_, String>(0))? {
             if installed(db, &row?)?.is_some_and(|b| b.archive_sha256 == build.archive_sha256) {
-                return Err("Game directory still in use".into());
+                return Err("Installation directory still in use".into());
             }
         }
         Ok(())
@@ -424,13 +424,13 @@ impl Library {
         match path.symlink_metadata() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e.into()),
-            Ok(m) if m.is_symlink() => return Err("Linked game directory".into()),
+            Ok(m) if m.is_symlink() => return Err("Linked installation directory".into()),
             Ok(_) => {}
         }
         {
             let dir = Root::portable(&path)?;
             if dir.identity() != expected {
-                return Err("Game directory changed. Recovery paused.".into());
+                return Err("Installation directory changed. Recovery paused.".into());
             }
             self.ensure_unreferenced(db, build)?;
             maintenance::game_idle(&self.root, build)?;

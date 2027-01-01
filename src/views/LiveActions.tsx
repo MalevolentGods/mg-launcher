@@ -26,7 +26,7 @@ type Offer = {
   digest: string;
   review: string;
   bytes: number;
-  source: "games" | "plugins";
+  category: CatalogProduct["category"];
   from: string;
 };
 
@@ -50,7 +50,7 @@ export function updateFor(p: CatalogProduct): Offer | undefined {
     digest: v.digest,
     review: p.review,
     bytes: v.size,
-    source: p.source,
+    category: p.category,
   };
 }
 
@@ -231,7 +231,7 @@ export function useLiveActions({
         <p>
           {prompt.action === "repair"
             ? "Close the product and any plugin hosts. Restore missing files from the verified local package. Changed or additional files stop repair."
-            : "Switch to the previously installed unsigned game from its verified local archive. Back up your saves first."}
+            : `Switch to the previously installed unsigned ${p.category} from its verified local archive. Back up your ${p.category === "application" ? "projects" : "saves"} first.`}
         </p>
       </ReviewDialog>
     ),
@@ -362,8 +362,8 @@ export function LiveBatch({
           <h2 id="install-title">Review updates across the library</h2>
           <p>
             Filters do not limit this list. Only accept unsigned builds you
-            trust. Back up saves and projects. Close games, plugin hosts and
-            scanners.
+            trust. Back up saves and projects. Close games, applications, plugin
+            hosts and scanners.
           </p>
           {review.map((o) => (
             <label key={o.product} className="flex gap-2 my-3">
@@ -379,7 +379,11 @@ export function LiveBatch({
                 }
               />
               {o.name} · {o.from} → {o.tag} · {size(o.bytes)} ·{" "}
-              {o.source === "plugins" ? "Host approved VST3" : "Game"}
+              {o.category === "plugin"
+                ? "Host approved VST3"
+                : o.category === "application"
+                  ? "Application"
+                  : "Game"}
             </label>
           ))}
           {review.some(

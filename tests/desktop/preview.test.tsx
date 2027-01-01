@@ -8,7 +8,10 @@ import { App } from "../../src/App";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 function backend(
-  data: () => { games?: Partial<Game>[]; plugins?: Partial<Plugin>[] },
+  data: () => {
+    games?: (Partial<Game> & { category?: "application" | "game" })[];
+    plugins?: Partial<Plugin>[];
+  },
   offline = false,
 ) {
   let channel: { onmessage: (event: Event) => void };
@@ -38,6 +41,11 @@ function backend(
               source = plugin ? "plugins" : "games";
             return {
               source,
+              category: plugin
+                ? "plugin"
+                : "category" in details
+                  ? details.category
+                  : "game",
               id: source + ":" + details.id,
               review: "signed",
               name: details.title,
@@ -422,4 +430,57 @@ it("distinguishes prerelease consent and a failed refresh from missing platform 
       enabled: true,
     },
   });
+});
+
+it("filters, installs and launches a standalone application from the portable feed", async () => {
+  const user = userEvent.setup();
+  let installed: string | null = null;
+  backend(() => ({
+    games: [
+      { id: "pilot", title: "Pilot", versions: [] },
+      {
+        id: "studio",
+        title: "Studio",
+        category: "application",
+        genre: "Audio",
+        installed,
+        connect: true,
+        versions: [
+          {
+            tag: "v1.0.0",
+            beta: false,
+            digest: "app-build",
+            size: 100,
+            disk: 200,
+          },
+        ],
+      },
+    ],
+  }));
+  render(<App />);
+  expect(await screen.findByText("Studio")).toBeVisible();
+  await user.click(screen.getByText("Games"));
+  expect(screen.queryByText("Studio")).toBeNull();
+  expect(screen.getByText("Pilot")).toBeVisible();
+  await user.click(screen.getByText("Applications"));
+  expect(screen.queryByText("Pilot")).toBeNull();
+  await user.click(screen.getByText("Install"));
+  expect(screen.getByText("Unsigned application")).toBeVisible();
+  installed = "v1.0.0";
+  await user.click(screen.getByText("Accept and continue"));
+  expect(invoke).toHaveBeenCalledWith("dispatch", {
+    request: expect.objectContaining({
+      command: "enqueue",
+      product: "games:studio",
+      digest: "app-build",
+      consent: true,
+    }),
+  });
+  await user.click(screen.getByText("Library"));
+  await user.click(await screen.findByRole("button", { name: "Launch" }));
+  expect(invoke).toHaveBeenCalledWith("dispatch", {
+    request: { action: "play", id: "studio" },
+  });
+  expect(screen.queryByText("Play")).toBeNull();
+  expect(screen.queryByText("Join by invite")).toBeNull();
 });

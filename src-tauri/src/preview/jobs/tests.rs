@@ -889,7 +889,7 @@ async fn automatic_reports_errors_per_game_and_skips_declined_builds_quietly() -
         row["details"]["note"]
             .as_str()
             .unwrap()
-            .contains("game folder")
+            .contains("installation folder")
     );
     assert!(snapshot["feeds"][0]["warning"].is_null());
     lib.maintain(

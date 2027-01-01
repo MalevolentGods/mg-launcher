@@ -62,6 +62,7 @@ impl Product {
                 .unwrap_or_default()
                 .to_owned(),
             category: match source {
+                "games" if row["category"] == "application" => "application",
                 "games" => "game",
                 "plugins" => "plugin",
                 _ => row["category"].as_str().unwrap_or_default(),
