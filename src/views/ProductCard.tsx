@@ -224,7 +224,7 @@ export function ProductCard({
               {plugin ? (
                 <PluginArtwork id={plugin.id} />
               ) : application ? (
-                <ApplicationArtwork />
+                <ApplicationArtwork id={p.details.id} />
               ) : (
                 <GameArtwork id={p.details.id} />
               )}

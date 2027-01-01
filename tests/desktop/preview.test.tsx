@@ -439,8 +439,8 @@ it("filters, installs and launches a standalone application from the portable fe
     games: [
       { id: "pilot", title: "Pilot", versions: [] },
       {
-        id: "studio",
-        title: "Studio",
+        id: "malevolent-mucs",
+        title: "Malevolent Mucs",
         category: "application",
         genre: "Audio",
         installed,
@@ -458,9 +458,12 @@ it("filters, installs and launches a standalone application from the portable fe
     ],
   }));
   render(<App />);
-  expect(await screen.findByText("Studio")).toBeVisible();
+  expect(await screen.findByText("Malevolent Mucs")).toBeVisible();
+  expect(
+    screen.getByTitle("Malevolent Mucs stem splitter"),
+  ).toBeInTheDocument();
   await user.click(screen.getByText("Games"));
-  expect(screen.queryByText("Studio")).toBeNull();
+  expect(screen.queryByText("Malevolent Mucs")).toBeNull();
   expect(screen.getByText("Pilot")).toBeVisible();
   await user.click(screen.getByText("Applications"));
   expect(screen.queryByText("Pilot")).toBeNull();
@@ -471,7 +474,7 @@ it("filters, installs and launches a standalone application from the portable fe
   expect(invoke).toHaveBeenCalledWith("dispatch", {
     request: expect.objectContaining({
       command: "enqueue",
-      product: "games:studio",
+      product: "games:malevolent-mucs",
       digest: "app-build",
       consent: true,
     }),
@@ -479,7 +482,7 @@ it("filters, installs and launches a standalone application from the portable fe
   await user.click(screen.getByText("Library"));
   await user.click(await screen.findByRole("button", { name: "Launch" }));
   expect(invoke).toHaveBeenCalledWith("dispatch", {
-    request: { action: "play", id: "studio" },
+    request: { action: "play", id: "malevolent-mucs" },
   });
   expect(screen.queryByText("Play")).toBeNull();
   expect(screen.queryByText("Join by invite")).toBeNull();
